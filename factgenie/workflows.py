@@ -272,7 +272,7 @@ def get_annotation_files():
 
 def remove_annotations(app, file_path):
     """Remove annotations from the annotation index for a specific file"""
-    if app.db["annotation_index"] is not None:
+    if app.db["annotation_index"] is not None and "jsonl_file" in app.db["annotation_index"].columns:
         # Filter out annotations from the specified file
         app.db["annotation_index"] = app.db["annotation_index"][app.db["annotation_index"]["jsonl_file"] != file_path]
 
