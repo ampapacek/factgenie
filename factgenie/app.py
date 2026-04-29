@@ -303,6 +303,7 @@ def analyze():
     return render_template(
         "pages/analyze.html",
         campaigns=campaigns,
+        is_authenticated=is_authenticated,
         host_prefix=app.config["host_prefix"],
     )
 
@@ -325,12 +326,72 @@ def analyze_detail(campaign_id):
         if campaign_dataset_ids and not campaign_dataset_ids.issubset(visible_dataset_ids):
             return redirect(app.config["host_prefix"] + "/analyze")
 
-    statistics = analysis.compute_statistics(app, campaign)
+    statistics = analysis.compute_statistics(app, campaign, show_real_annotator_names=is_authenticated)
 
     return render_template(
         "pages/analyze_detail.html",
         statistics=statistics,
         campaign=campaign,
+        is_authenticated=is_authenticated,
+        host_prefix=app.config["host_prefix"],
+    )
+
+
+@app.route("/analyze/joint", methods=["GET"])
+@login_required
+def analyze_joint():
+    requested_campaign_ids = request.args.getlist("campaign_id")
+    campaigns = workflows.get_sorted_campaign_list(
+        app, modes=[CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL, CampaignMode.EXTERNAL]
+    )
+    campaign_index = workflows.generate_campaign_index(app, force_reload=True)
+    is_authenticated = _is_authenticated_viewer()
+
+    if not is_authenticated:
+        datasets = workflows.get_local_dataset_overview(app)
+        datasets = {k: v for k, v in datasets.items() if v["enabled"]}
+        datasets = _filter_datasets_for_viewer(datasets, is_authenticated=is_authenticated)
+        campaigns = _filter_campaigns_for_viewer(campaigns, visible_dataset_ids=set(datasets.keys()))
+
+    selected_campaign_ids = [
+        campaign_id for campaign_id in requested_campaign_ids if campaign_id in campaigns and campaign_id in campaign_index
+    ]
+    selected_campaign_entries = [
+        {
+            "id": campaign_id,
+            "mode": campaigns[campaign_id]["metadata"].get("mode"),
+            "created": campaigns[campaign_id]["metadata"].get("created"),
+        }
+        for campaign_id in selected_campaign_ids
+    ]
+
+    statistics = {}
+    metadata = {
+        "id": "joint",
+        "mode": "joint",
+        "config": {
+            "annotation_span_categories": [],
+        },
+    }
+    error_message = None
+
+    if not selected_campaign_ids:
+        error_message = "Select at least one visible campaign for joint analysis."
+    else:
+        try:
+            result = analysis.compute_joint_statistics(app, selected_campaign_ids, campaign_index)
+            statistics = result["statistics"]
+            metadata = result["metadata"]
+        except ValueError as exc:
+            error_message = str(exc)
+
+    return render_template(
+        "pages/analyze_joint.html",
+        statistics=statistics,
+        metadata=metadata,
+        selected_campaign_ids=selected_campaign_ids,
+        selected_campaign_entries=selected_campaign_entries,
+        error_message=error_message,
         host_prefix=app.config["host_prefix"],
     )
 

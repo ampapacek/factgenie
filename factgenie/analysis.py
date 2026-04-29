@@ -8,6 +8,7 @@ import re
 import sys
 import traceback
 from collections import defaultdict
+from itertools import combinations
 
 import pandas as pd
 
@@ -16,6 +17,144 @@ import factgenie.workflows as workflows
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 logger = logging.getLogger("factgenie")
+
+ANNOTATOR_PSEUDONYM_CITIES = [
+    "Tokyo",
+    "Paris",
+    "London",
+    "New York",
+    "Sydney",
+    "Berlin",
+    "Rome",
+    "Cairo",
+    "Mumbai",
+    "Mexico City",
+]
+
+
+def _campaign_display_name(campaign):
+    return str(campaign.metadata.get("id") or getattr(campaign, "campaign_id", "")).strip()
+
+
+def _normalize_joint_identity(value):
+    text = str(value or "").strip().lower()
+    return re.sub(r"[^a-z0-9]+", "_", text).strip("_")
+
+
+def _normalize_setup_identity(value):
+    return re.sub(r"[^a-z0-9]+", "", str(value or "").strip().lower())
+
+
+def _build_setup_alias_map(app):
+    output_index = app.db.get("output_index")
+    if output_index is None or output_index.empty:
+        return {}
+
+    alias_map = {}
+    global_normalized_lookup = defaultdict(list)
+    grouped = output_index.groupby(["dataset", "split"])
+    for (dataset, split), group in grouped:
+        available_setup_ids = sorted({str(value) for value in group["setup_id"].dropna().tolist() if str(value).strip()})
+        normalized_lookup = defaultdict(list)
+        for setup_id in available_setup_ids:
+            normalized_key = _normalize_setup_identity(setup_id)
+            normalized_lookup[normalized_key].append(setup_id)
+            global_normalized_lookup[normalized_key].append(setup_id)
+
+        for normalized_key, setup_ids in normalized_lookup.items():
+            if len(setup_ids) == 1:
+                alias_map[(dataset, split, normalized_key)] = setup_ids[0]
+
+    for normalized_key, setup_ids in global_normalized_lookup.items():
+        unique_setup_ids = sorted(set(setup_ids))
+        if len(unique_setup_ids) == 1:
+            alias_map[(None, None, normalized_key)] = unique_setup_ids[0]
+
+    return alias_map
+
+
+def _canonicalize_setup_ids(app, df):
+    if df.empty or "setup_id" not in df.columns or "dataset" not in df.columns or "split" not in df.columns:
+        return df
+
+    alias_map = _build_setup_alias_map(app)
+    if not alias_map:
+        return df
+
+    df = df.copy()
+    df["setup_id"] = df.apply(
+        lambda row: alias_map.get(
+            (row["dataset"], row["split"], _normalize_setup_identity(row["setup_id"])),
+            alias_map.get((None, None, _normalize_setup_identity(row["setup_id"])), row["setup_id"]),
+        ),
+        axis=1,
+    )
+    return df
+
+
+def _canonicalize_setup_labels_for_stats(df):
+    if df.empty or "setup_id" not in df.columns:
+        return df
+
+    canonical_labels = {}
+    ordered_setup_ids = []
+    for setup_id in df["setup_id"].tolist():
+        normalized = _normalize_setup_identity(setup_id)
+        if normalized not in canonical_labels:
+            canonical_labels[normalized] = setup_id
+            ordered_setup_ids.append(normalized)
+
+    df = df.copy()
+    df["setup_id"] = df["setup_id"].apply(
+        lambda value: canonical_labels.get(_normalize_setup_identity(value), value)
+    )
+    return df
+
+
+def _joint_annotator_identity(campaign, annotator_id, annotator_group):
+    campaign_id = _campaign_display_name(campaign)
+    mode = str(campaign.metadata.get("mode", "")).strip()
+    group_key = _normalize_annotator_group(annotator_group)
+    annotator_text = str(annotator_id or "").strip()
+
+    if mode in ["llm_eval", "llm_gen"]:
+        name = campaign_id
+        if group_key not in ["", "0"]:
+            name = f"{campaign_id} / group {group_key}"
+        key = f"{campaign_id}::group::{group_key or '0'}"
+        source = campaign_id
+        return key, name, source
+
+    if annotator_text and annotator_text.lower() not in ["unknown", "nan", "none"]:
+        key = f"{campaign_id}::annotator::{_normalize_joint_identity(annotator_text) or group_key or '0'}"
+        return key, annotator_text, campaign_id
+
+    name = campaign_id
+    if group_key not in ["", "0"]:
+        name = f"{campaign_id} / group {group_key}"
+    key = f"{campaign_id}::group::{group_key or '0'}"
+    return key, name, campaign_id
+
+
+def _decorate_joint_annotators(df, campaign):
+    if df.empty:
+        return df
+
+    df = df.copy()
+    if "annotator_id" not in df.columns:
+        df["annotator_id"] = ""
+    if "annotator_group" not in df.columns:
+        df["annotator_group"] = 0
+
+    identities = df.apply(
+        lambda row: _joint_annotator_identity(campaign, row.get("annotator_id"), row.get("annotator_group")), axis=1
+    )
+    identity_df = pd.DataFrame(
+        identities.tolist(),
+        columns=["joint_annotator_key", "joint_annotator_name", "joint_annotator_source"],
+        index=df.index,
+    )
+    return pd.concat([df, identity_df], axis=1)
 
 
 def generate_example_index(app, campaign):
@@ -250,7 +389,7 @@ def compute_extra_fields_stats(example_index):
             # count the occurrences of each value for each label
             for example in example_index[field]:
                 for d in example:
-                    extra_fields_stats[d["label"]][d["value"]] += 1
+                    extra_fields_stats[d["label"]][str(d["value"])] += 1
     except Exception as e:
         logger.error(f"Error while computing extra fields statistics: {e}")
         traceback.print_exc()
@@ -272,12 +411,19 @@ def _is_skip_selected(flags):
     return False
 
 
-def compute_annotator_stats(example_index, slider_label_order=None):
+def compute_annotator_stats(
+    example_index,
+    slider_label_order=None,
+    annotator_aliases=None,
+    show_real_annotator_names=True,
+):
     if example_index.empty:
         return None
 
+    annotator_aliases = annotator_aliases or {}
     df = example_index.copy()
     df["annotator_id"] = df["annotator_id"].fillna("unknown")
+    annotator_display_names = _build_annotator_public_name_map(df["annotator_id"].unique(), annotator_aliases)
 
     def count_spans(anns):
         return len(anns) if isinstance(anns, list) else 0
@@ -349,8 +495,9 @@ def compute_annotator_stats(example_index, slider_label_order=None):
     rows = []
     for _, row in base.iterrows():
         annotator_id = row["annotator_id"]
+        display_name = annotator_id if show_real_annotator_names else annotator_display_names.get(annotator_id, annotator_id)
         entry = {
-            "annotator_id": annotator_id,
+            "annotator_id": display_name,
             "example_count": int(row["example_count"]),
             "avg_spans": row["avg_spans"],
             "text_questions_count": int(row["text_questions_count"]),
@@ -549,6 +696,41 @@ def _load_campaign_annotator_alias_map(campaign):
         return {}
 
 
+def _city_alias_from_index(index):
+    if index < 0:
+        index = 0
+    base_index = index % len(ANNOTATOR_PSEUDONYM_CITIES)
+    suffix_index = (index // len(ANNOTATOR_PSEUDONYM_CITIES)) + 1
+    alias = ANNOTATOR_PSEUDONYM_CITIES[base_index]
+    if suffix_index > 1:
+        alias = f"{alias} {suffix_index}"
+    return alias
+
+
+def _next_available_city_alias(used_aliases):
+    index = 0
+    while True:
+        alias = _city_alias_from_index(index)
+        if alias not in used_aliases:
+            return alias
+        index += 1
+
+
+def _build_annotator_public_name_map(annotator_ids, alias_map):
+    public_names = {}
+    used_aliases = set()
+    normalized_ids = sorted({str(value or "").strip() for value in annotator_ids if str(value or "").strip()})
+
+    for annotator_id in normalized_ids:
+        alias = str(alias_map.get(annotator_id.lower(), "")).strip()
+        if not alias or alias in used_aliases:
+            alias = _next_available_city_alias(used_aliases)
+        public_names[annotator_id] = alias
+        used_aliases.add(alias)
+
+    return public_names
+
+
 def _extract_question_from_font_mono(raw_text):
     if not raw_text:
         return ""
@@ -574,7 +756,7 @@ def _make_question_preview(example):
     return _extract_question_from_font_mono(raw_text)
 
 
-def compute_question_coverage_stats(app, campaign, example_index):
+def compute_question_coverage_stats(app, campaign, example_index, show_real_annotator_names=True):
     key_cols = ["dataset", "split", "setup_id", "example_idx"]
     assignment_cols = key_cols + ["annotator_group_key"]
 
@@ -844,6 +1026,7 @@ def compute_question_coverage_stats(app, campaign, example_index):
                 }
 
     annotator_values = sorted(annotator_value_set, key=lambda value: value.lower())
+    annotator_public_names = _build_annotator_public_name_map(annotator_values, alias_map)
 
     # Question preview text for last column
     question_preview_map = {}
@@ -895,10 +1078,11 @@ def compute_question_coverage_stats(app, campaign, example_index):
         row_cell_details = {}
         row_done_count = 0
         for annotator_id in annotator_values:
+            public_key = annotator_id if show_real_annotator_names else annotator_public_names.get(annotator_id, annotator_id)
             cell = matrix_cells.get((output_key, annotator_id), {"state": "todo", "start": None, "end": None})
             status = cell["state"]
-            row_statuses[annotator_id] = status
-            row_cell_details[annotator_id] = cell
+            row_statuses[public_key] = status
+            row_cell_details[public_key] = cell
             if status == "done":
                 row_done_count += 1
 
@@ -918,14 +1102,20 @@ def compute_question_coverage_stats(app, campaign, example_index):
 
     annotator_columns = []
     for annotator_id in annotator_values:
-        done_count = sum(1 for row in matrix_rows if row["statuses"].get(annotator_id) == "done")
+        public_key = annotator_id if show_real_annotator_names else annotator_public_names.get(annotator_id, annotator_id)
+        done_count = sum(1 for row in matrix_rows if row["statuses"].get(public_key) == "done")
         alias = alias_map.get(annotator_id.lower(), "") if annotator_id else ""
+        annotator_name = annotator_id
+        annotator_alias = alias
+        if not show_real_annotator_names:
+            annotator_name = annotator_public_names.get(annotator_id, annotator_id)
+            annotator_alias = ""
         annotator_columns.append(
             {
-                "annotator_key": annotator_id,
-                "annotator_group_key": annotator_id,
-                "annotator_name": annotator_id,
-                "annotator_alias": alias,
+                "annotator_key": public_key,
+                "annotator_group_key": public_key,
+                "annotator_name": annotator_name,
+                "annotator_alias": annotator_alias,
                 "done_count": int(done_count),
             }
         )
@@ -954,17 +1144,21 @@ def compute_question_coverage_stats(app, campaign, example_index):
     }
 
 
-def compute_slider_stats(example_index, datasets, slider_label_order=None):
+def compute_slider_stats(example_index, datasets, slider_label_order=None, group_by_setup_only=False):
     slider_rows = []
-    setup_annotation_counts = (
-        example_index.groupby(["dataset", "split", "setup_id"])
-        .size()
-        .reset_index(name="annotation_count")
-    )
-    setup_annotation_count_map = {
-        (row["dataset"], row["split"], row["setup_id"]): int(row["annotation_count"])
-        for _, row in setup_annotation_counts.iterrows()
-    }
+    if group_by_setup_only:
+        setup_annotation_counts = example_index.groupby(["setup_id"]).size().reset_index(name="annotation_count")
+        setup_annotation_count_map = {row["setup_id"]: int(row["annotation_count"]) for _, row in setup_annotation_counts.iterrows()}
+    else:
+        setup_annotation_counts = (
+            example_index.groupby(["dataset", "split", "setup_id"])
+            .size()
+            .reset_index(name="annotation_count")
+        )
+        setup_annotation_count_map = {
+            (row["dataset"], row["split"], row["setup_id"]): int(row["annotation_count"])
+            for _, row in setup_annotation_counts.iterrows()
+        }
 
     for _, row in example_index.iterrows():
         sliders = row.get("sliders", [])
@@ -1012,38 +1206,69 @@ def compute_slider_stats(example_index, datasets, slider_label_order=None):
         return stats
 
     overall_df = build_stats_df(["label"])
-    by_example_df = build_stats_df(["dataset", "split", "setup_id", "example_idx", "label"])
+    if group_by_setup_only:
+        by_example_df = build_stats_df(["setup_id", "example_idx", "label"])
+    else:
+        by_example_df = build_stats_df(["dataset", "split", "setup_id", "example_idx", "label"])
     overall = overall_df.to_dict(orient="records")
 
     example_text_map = {}
     unique_examples = example_index[["dataset", "split", "example_idx"]].drop_duplicates()
-    for _, ex in unique_examples.iterrows():
-        dataset_id = ex["dataset"]
-        split = ex["split"]
-        example_idx = ex["example_idx"]
+    if group_by_setup_only:
+        grouped_examples = defaultdict(list)
+        for _, ex in unique_examples.iterrows():
+            grouped_examples[int(ex["example_idx"])].append((ex["dataset"], ex["split"]))
 
-        dataset = datasets.get(dataset_id)
-        if dataset is None:
+        for example_idx, pairs in grouped_examples.items():
             text = ""
-        else:
-            try:
-                text = _normalize_example_text(dataset.get_example(split, example_idx))
-            except Exception:
-                text = ""
+            for dataset_id, split in pairs:
+                dataset = datasets.get(dataset_id)
+                if dataset is None:
+                    continue
+                try:
+                    candidate = _normalize_example_text(dataset.get_example(split, example_idx))
+                except Exception:
+                    candidate = ""
+                if candidate:
+                    text = candidate
+                    break
+            example_text_map[example_idx] = {
+                "full": text,
+                "preview": _build_example_preview(text, word_count=5),
+            }
+    else:
+        for _, ex in unique_examples.iterrows():
+            dataset_id = ex["dataset"]
+            split = ex["split"]
+            example_idx = ex["example_idx"]
 
-        example_text_map[(dataset_id, split, example_idx)] = {
-            "full": text,
-            "preview": _build_example_preview(text, word_count=5),
-        }
+            dataset = datasets.get(dataset_id)
+            if dataset is None:
+                text = ""
+            else:
+                try:
+                    text = _normalize_example_text(dataset.get_example(split, example_idx))
+                except Exception:
+                    text = ""
+
+            example_text_map[(dataset_id, split, example_idx)] = {
+                "full": text,
+                "preview": _build_example_preview(text, word_count=5),
+            }
 
     by_setup = []
-    for (dataset, split, setup_id), group in by_example_df.groupby(["dataset", "split", "setup_id"]):
+    if group_by_setup_only:
+        grouped_by_setup = (("joint", "joint", setup_id, group) for setup_id, group in by_example_df.groupby("setup_id"))
+    else:
+        grouped_by_setup = ((dataset, split, setup_id, group) for (dataset, split, setup_id), group in by_example_df.groupby(["dataset", "split", "setup_id"]))
+
+    for dataset, split, setup_id, group in grouped_by_setup:
         rows_by_example = {}
         labels = set(group["label"].tolist())
 
         for _, row in group.iterrows():
             ex_idx = row["example_idx"]
-            ex_key = (dataset, split, ex_idx)
+            ex_key = ex_idx if group_by_setup_only else (dataset, split, ex_idx)
             text_data = example_text_map.get(ex_key, {"full": "", "preview": ""})
 
             if ex_idx not in rows_by_example:
@@ -1074,7 +1299,9 @@ def compute_slider_stats(example_index, datasets, slider_label_order=None):
                 "dataset": dataset,
                 "split": split,
                 "setup_id": setup_id,
-                "annotation_count": setup_annotation_count_map.get((dataset, split, setup_id), 0),
+                "annotation_count": setup_annotation_count_map.get(setup_id, 0)
+                if group_by_setup_only
+                else setup_annotation_count_map.get((dataset, split, setup_id), 0),
                 "slider_labels": labels_sorted,
                 "rows": rows,
             }
@@ -1086,12 +1313,18 @@ def compute_slider_stats(example_index, datasets, slider_label_order=None):
     }
 
 
-def compute_statistics(app, campaign):
+def compute_statistics(app, campaign, show_real_annotator_names=True):
     statistics = {}
 
     span_index = generate_span_index(app, campaign)
     example_index = generate_example_index(app, campaign)
-    coverage_stats = compute_question_coverage_stats(app, campaign, example_index)
+    annotator_aliases = _load_campaign_annotator_alias_map(campaign)
+    coverage_stats = compute_question_coverage_stats(
+        app,
+        campaign,
+        example_index,
+        show_real_annotator_names=show_real_annotator_names,
+    )
     if coverage_stats:
         statistics["coverage_stats"] = coverage_stats
 
@@ -1122,14 +1355,772 @@ def compute_statistics(app, campaign):
             for slider in campaign.metadata["config"].get("sliders", [])
             if isinstance(slider, dict) and slider.get("label")
         ]
-        slider_stats = compute_slider_stats(filtered_example_index, app.db["datasets_obj"], slider_label_order)
+        slider_stats = compute_slider_stats(
+            filtered_example_index,
+            app.db["datasets_obj"],
+            slider_label_order,
+            group_by_setup_only=True,
+        )
         if slider_stats:
             statistics["slider_stats"] = slider_stats
-        annotator_stats = compute_annotator_stats(filtered_example_index, slider_label_order)
+        annotator_stats = compute_annotator_stats(
+            filtered_example_index,
+            slider_label_order,
+            annotator_aliases=annotator_aliases,
+            show_real_annotator_names=show_real_annotator_names,
+        )
         if annotator_stats:
             statistics["annotator_stats"] = annotator_stats
 
     return statistics
+
+
+def generate_joint_example_index(app, selected_campaigns, campaigns, combinations=None):
+    frames = []
+
+    for campaign_id in selected_campaigns:
+        campaign = campaigns[campaign_id]
+        df = generate_example_index(app, campaign)
+        if df.empty:
+            continue
+
+        if combinations:
+            df = df[df.apply(lambda x: (x["dataset"], x["split"], x["setup_id"]) in combinations, axis=1)]
+        if df.empty:
+            continue
+
+        frames.append(_decorate_joint_annotators(df, campaign))
+
+    if not frames:
+        return pd.DataFrame(
+            columns=[
+                "campaign_id",
+                "dataset",
+                "split",
+                "setup_id",
+                "example_idx",
+                "annotator_group",
+                "annotator_id",
+                "joint_annotator_key",
+                "joint_annotator_name",
+                "joint_annotator_source",
+                "annotations",
+                "flags",
+                "options",
+                "sliders",
+                "text_fields",
+            ]
+        )
+
+    return _canonicalize_setup_ids(app, pd.concat(frames, ignore_index=True))
+
+
+def generate_joint_span_index(app, selected_campaigns, campaigns, combinations=None):
+    span_index = compute_span_index(app, selected_campaigns, campaigns, combinations=combinations)
+    if span_index.empty:
+        return span_index
+
+    decorated_frames = []
+    for campaign_id in selected_campaigns:
+        campaign = campaigns[campaign_id]
+        df = span_index[span_index["campaign_id"] == campaign_id].copy()
+        if df.empty:
+            continue
+        decorated_frames.append(_decorate_joint_annotators(df, campaign))
+
+    if not decorated_frames:
+        return pd.DataFrame(columns=list(span_index.columns) + ["joint_annotator_key", "joint_annotator_name"])
+
+    return _canonicalize_setup_ids(app, pd.concat(decorated_frames, ignore_index=True))
+
+
+def _safe_pearson(series_a, series_b):
+    if len(series_a) < 2 or len(series_b) < 2:
+        return None
+
+    values_a = pd.Series(series_a, dtype="float64")
+    values_b = pd.Series(series_b, dtype="float64")
+
+    if values_a.nunique(dropna=True) <= 1 or values_b.nunique(dropna=True) <= 1:
+        return None
+
+    corr = values_a.corr(values_b, method="pearson")
+    if pd.isna(corr):
+        return None
+    return round(float(corr), 3)
+
+
+def _compute_joint_pair_f1(span_index, example_list, ref_key, hyp_key):
+    metrics = {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "ref_count": 0,
+        "hyp_count": 0,
+        "hyp_length": 0,
+        "ref_length": 0,
+        "overlap_length": 0,
+    }
+
+    if example_list.empty or span_index.empty:
+        return metrics
+
+    for dataset, split, setup_id, example_idx in example_list.itertuples(index=False):
+        example_spans = span_index[
+            (span_index["dataset"] == dataset)
+            & (span_index["split"] == split)
+            & (span_index["setup_id"] == setup_id)
+            & (span_index["example_idx"] == example_idx)
+        ]
+
+        ref_spans = example_spans[example_spans["joint_annotator_key"] == ref_key]
+        hyp_spans = example_spans[example_spans["joint_annotator_key"] == hyp_key]
+
+        metrics["ref_count"] += ref_spans.shape[0]
+        metrics["hyp_count"] += hyp_spans.shape[0]
+
+        if ref_spans.empty:
+            continue
+
+        for _, ref_row in ref_spans.iterrows():
+            ref_start = int(ref_row["annotation_start"])
+            ref_end = int(ref_row["annotation_end"])
+            metrics["ref_length"] += max(ref_end - ref_start, 0)
+
+        if hyp_spans.empty:
+            continue
+
+        matched_pairs = set()
+        for _, hyp_row in hyp_spans.iterrows():
+            hyp_start = int(hyp_row["annotation_start"])
+            hyp_end = int(hyp_row["annotation_end"])
+            hyp_type = hyp_row["annotation_type"]
+            metrics["hyp_length"] += max(hyp_end - hyp_start, 0)
+
+            for hyp_pos in range(hyp_start, hyp_end):
+                for ref_id, ref_row in ref_spans.iterrows():
+                    ref_start = int(ref_row["annotation_start"])
+                    ref_end = int(ref_row["annotation_end"])
+                    ref_type = ref_row["annotation_type"]
+                    if hyp_type != ref_type:
+                        continue
+                    if ref_start <= hyp_pos < ref_end and (hyp_pos, ref_id) not in matched_pairs:
+                        matched_pairs.add((hyp_pos, ref_id))
+                        metrics["overlap_length"] += 1
+                        break
+
+    if metrics["hyp_length"] > 0:
+        metrics["precision"] = round(metrics["overlap_length"] / metrics["hyp_length"], 3)
+    if metrics["ref_length"] > 0:
+        metrics["recall"] = round(metrics["overlap_length"] / metrics["ref_length"], 3)
+    if metrics["precision"] + metrics["recall"] > 0:
+        metrics["f1"] = round(
+            2 * metrics["precision"] * metrics["recall"] / (metrics["precision"] + metrics["recall"]), 3
+        )
+
+    return metrics
+
+
+def _compute_joint_pair_pearson(span_index, example_list, annotator_a, annotator_b):
+    if example_list.empty:
+        return {
+            "micro_pearson": None,
+            "macro_pearson": None,
+        }
+
+    categories = sorted(span_index["annotation_type"].unique()) if not span_index.empty else []
+    if not categories:
+        return {
+            "micro_pearson": None,
+            "macro_pearson": None,
+        }
+
+    counts = []
+    for dataset, split, setup_id, example_idx in example_list.itertuples(index=False):
+        example_spans = span_index[
+            (span_index["dataset"] == dataset)
+            & (span_index["split"] == split)
+            & (span_index["setup_id"] == setup_id)
+            & (span_index["example_idx"] == example_idx)
+        ]
+
+        for annotator_idx, annotator_key in enumerate([annotator_a, annotator_b]):
+            annotator_spans = example_spans[example_spans["joint_annotator_key"] == annotator_key]
+            for category in categories:
+                counts.append(
+                    {
+                        "dataset": dataset,
+                        "split": split,
+                        "setup_id": setup_id,
+                        "example_idx": example_idx,
+                        "group_id": annotator_idx,
+                        "category": category,
+                        "count": int((annotator_spans["annotation_type"] == category).sum()),
+                    }
+                )
+
+    if not counts:
+        return {
+            "micro_pearson": None,
+            "macro_pearson": None,
+        }
+
+    counts_df = pd.DataFrame(counts)
+
+    pivot_micro = counts_df.pivot_table(
+        index=["dataset", "split", "setup_id", "example_idx", "category"],
+        columns="group_id",
+        values="count",
+        fill_value=0,
+    ).reset_index()
+    micro = _safe_pearson(pivot_micro.get(0, pd.Series(dtype="float64")), pivot_micro.get(1, pd.Series(dtype="float64")))
+
+    category_values = []
+    for category in categories:
+        pivot_cat = (
+            counts_df[counts_df["category"] == category]
+            .pivot_table(
+                index=["dataset", "split", "setup_id", "example_idx"],
+                columns="group_id",
+                values="count",
+                fill_value=0,
+            )
+            .reset_index()
+        )
+        corr = _safe_pearson(pivot_cat.get(0, pd.Series(dtype="float64")), pivot_cat.get(1, pd.Series(dtype="float64")))
+        if corr is not None:
+            category_values.append(corr)
+
+    macro = round(sum(category_values) / len(category_values), 3) if category_values else None
+
+    return {
+        "micro_pearson": micro,
+        "macro_pearson": macro,
+    }
+
+
+def compute_joint_agreement_stats(joint_span_index, joint_example_index):
+    if joint_example_index.empty:
+        return None
+
+    example_cols = [
+        "dataset",
+        "split",
+        "setup_id",
+        "example_idx",
+        "joint_annotator_key",
+        "joint_annotator_name",
+        "joint_annotator_source",
+    ]
+    example_df = joint_example_index[example_cols].drop_duplicates().copy()
+    if example_df.empty:
+        return None
+
+    annotators = (
+        example_df[["joint_annotator_key", "joint_annotator_name", "joint_annotator_source"]]
+        .drop_duplicates()
+        .sort_values(["joint_annotator_source", "joint_annotator_name", "joint_annotator_key"])
+        .to_dict(orient="records")
+    )
+
+    pair_rows = []
+    for first, second in combinations(annotators, 2):
+        first_examples = example_df[example_df["joint_annotator_key"] == first["joint_annotator_key"]][
+            ["dataset", "split", "setup_id", "example_idx"]
+        ].drop_duplicates()
+        second_examples = example_df[example_df["joint_annotator_key"] == second["joint_annotator_key"]][
+            ["dataset", "split", "setup_id", "example_idx"]
+        ].drop_duplicates()
+        common_examples = pd.merge(first_examples, second_examples, how="inner")
+
+        common_count = int(len(common_examples))
+        if common_count > 0:
+            f1_metrics = _compute_joint_pair_f1(
+                joint_span_index, common_examples, first["joint_annotator_key"], second["joint_annotator_key"]
+            )
+            pearson_metrics = _compute_joint_pair_pearson(
+                joint_span_index, common_examples, first["joint_annotator_key"], second["joint_annotator_key"]
+            )
+        else:
+            f1_metrics = {
+                "precision": None,
+                "recall": None,
+                "f1": None,
+            }
+            pearson_metrics = {
+                "micro_pearson": None,
+                "macro_pearson": None,
+            }
+
+        pair_rows.append(
+            {
+                "annotator_a": first["joint_annotator_name"],
+                "source_a": first["joint_annotator_source"],
+                "annotator_b": second["joint_annotator_name"],
+                "source_b": second["joint_annotator_source"],
+                "common_examples": common_count,
+                "precision": f1_metrics["precision"],
+                "recall": f1_metrics["recall"],
+                "f1": f1_metrics["f1"],
+                "micro_pearson": pearson_metrics["micro_pearson"],
+                "macro_pearson": pearson_metrics["macro_pearson"],
+            }
+        )
+
+    return {
+        "annotators": annotators,
+        "pairs": pair_rows,
+    }
+
+
+def compute_joint_question_coverage_stats(app, selected_campaigns, campaign_index, joint_example_index):
+    key_cols = ["dataset", "split", "setup_id", "example_idx"]
+    assignment_cols = key_cols + ["joint_annotator_key"]
+
+    expected_frames = []
+    assignment_frames = []
+
+    for campaign_id in selected_campaigns:
+        campaign = campaign_index[campaign_id]
+        campaign_db = getattr(campaign, "db", pd.DataFrame())
+        if not isinstance(campaign_db, pd.DataFrame) or campaign_db.empty or not set(key_cols).issubset(campaign_db.columns):
+            continue
+
+        assignment_source = campaign_db.copy()
+        if "annotator_group" not in assignment_source.columns:
+            assignment_source["annotator_group"] = 0
+        if "annotator_id" not in assignment_source.columns:
+            assignment_source["annotator_id"] = ""
+        if "status" not in assignment_source.columns:
+            assignment_source["status"] = "free"
+        if "start" not in assignment_source.columns:
+            assignment_source["start"] = None
+        if "end" not in assignment_source.columns:
+            assignment_source["end"] = None
+
+        assignment_source["example_idx"] = pd.to_numeric(assignment_source["example_idx"], errors="coerce")
+        assignment_source = assignment_source.dropna(subset=key_cols)
+        if assignment_source.empty:
+            continue
+
+        assignment_source["example_idx"] = assignment_source["example_idx"].astype(int)
+        if campaign.metadata.get("mode") not in ["llm_eval", "llm_gen"]:
+            assignment_source["annotator_id"] = assignment_source["annotator_id"].fillna("").astype(str).str.strip()
+            assignment_source = assignment_source[assignment_source["annotator_id"] != ""]
+            if assignment_source.empty:
+                continue
+        assignment_source = _canonicalize_setup_ids(app, assignment_source)
+        assignment_source = _decorate_joint_annotators(assignment_source, campaign)
+        assignment_source["start"] = pd.to_numeric(assignment_source["start"], errors="coerce")
+        assignment_source["end"] = pd.to_numeric(assignment_source["end"], errors="coerce")
+
+        grouped = (
+            assignment_source.groupby(assignment_cols)
+            .agg(
+                joint_annotator_name=("joint_annotator_name", _first_non_empty_value),
+                joint_annotator_source=("joint_annotator_source", _first_non_empty_value),
+                assignment_status=("status", _aggregate_assignment_status),
+                start=("start", "min"),
+                end=("end", "max"),
+            )
+            .reset_index()
+        )
+        assignment_frames.append(grouped)
+        expected_frames.append(grouped[assignment_cols + ["joint_annotator_name", "joint_annotator_source"]].drop_duplicates())
+
+    if expected_frames:
+        expected = pd.concat(expected_frames, ignore_index=True)
+    else:
+        expected = pd.DataFrame(columns=assignment_cols + ["joint_annotator_name", "joint_annotator_source"])
+
+    if expected.empty and not joint_example_index.empty and set(key_cols).issubset(joint_example_index.columns):
+        expected = (
+            joint_example_index[key_cols + ["joint_annotator_key", "joint_annotator_name", "joint_annotator_source"]]
+            .drop_duplicates()
+            .copy()
+        )
+
+    if expected.empty:
+        return None
+
+    if assignment_frames:
+        assignment_details = pd.concat(assignment_frames, ignore_index=True)
+    else:
+        assignment_details = pd.DataFrame(
+            columns=assignment_cols + ["joint_annotator_name", "joint_annotator_source", "assignment_status", "start", "end"]
+        )
+
+    if joint_example_index.empty:
+        submitted_agg = pd.DataFrame(
+            columns=assignment_cols
+            + [
+                "joint_annotator_name",
+                "joint_annotator_source",
+                "has_annotations_including_skipped",
+                "has_annotations_excluding_skipped",
+                "skip_selected",
+                "span_count_including_skipped",
+                "span_count_excluding_skipped",
+            ]
+        )
+    else:
+        submitted = joint_example_index.copy()
+        submitted["annotations"] = submitted["annotations"].apply(lambda value: value if isinstance(value, list) else [])
+        submitted["flags"] = submitted["flags"].apply(lambda value: value if isinstance(value, list) else [])
+        submitted["has_annotations"] = submitted["annotations"].apply(lambda anns: len(anns) > 0)
+        submitted["skip_selected"] = submitted["flags"].apply(_is_skip_selected)
+        submitted["span_count"] = submitted["annotations"].apply(len)
+        submitted["has_annotations_including_skipped"] = submitted["has_annotations"]
+        submitted["has_annotations_excluding_skipped"] = submitted["has_annotations"] & (~submitted["skip_selected"])
+        submitted["span_count_including_skipped"] = submitted["span_count"]
+        submitted["span_count_excluding_skipped"] = submitted.apply(
+            lambda row: row["span_count"] if not row["skip_selected"] else 0, axis=1
+        )
+        submitted_agg = (
+            submitted.groupby(assignment_cols)
+            .agg(
+                joint_annotator_name=("joint_annotator_name", _first_non_empty_value),
+                joint_annotator_source=("joint_annotator_source", _first_non_empty_value),
+                has_annotations_including_skipped=("has_annotations_including_skipped", "max"),
+                has_annotations_excluding_skipped=("has_annotations_excluding_skipped", "max"),
+                skip_selected=("skip_selected", "max"),
+                span_count_including_skipped=("span_count_including_skipped", "max"),
+                span_count_excluding_skipped=("span_count_excluding_skipped", "max"),
+            )
+            .reset_index()
+        )
+
+    coverage_df = expected.merge(submitted_agg, on=assignment_cols, how="left", suffixes=("", "_submitted"))
+    for field in ["joint_annotator_name", "joint_annotator_source"]:
+        submitted_field = f"{field}_submitted"
+        if submitted_field in coverage_df.columns:
+            coverage_df[field] = coverage_df[field].fillna(coverage_df[submitted_field])
+            coverage_df = coverage_df.drop(columns=[submitted_field])
+
+    bool_cols = [
+        "has_annotations_including_skipped",
+        "has_annotations_excluding_skipped",
+        "skip_selected",
+    ]
+    int_cols = [
+        "span_count_including_skipped",
+        "span_count_excluding_skipped",
+    ]
+    for col in bool_cols:
+        coverage_df[col] = coverage_df[col].astype("boolean").fillna(False).astype(bool)
+    for col in int_cols:
+        coverage_df[col] = pd.to_numeric(coverage_df[col], errors="coerce").fillna(0).astype(int)
+
+    question_df = (
+        coverage_df.groupby(key_cols)
+        .agg(
+            expected_annotators=("joint_annotator_key", "nunique"),
+            annotated_annotators_including_skipped=("has_annotations_including_skipped", "sum"),
+            annotated_annotators_excluding_skipped=("has_annotations_excluding_skipped", "sum"),
+            skipped_annotators=("skip_selected", "sum"),
+            span_count_including_skipped=("span_count_including_skipped", "sum"),
+            span_count_excluding_skipped=("span_count_excluding_skipped", "sum"),
+        )
+        .reset_index()
+    )
+
+    int_question_cols = [
+        "example_idx",
+        "expected_annotators",
+        "annotated_annotators_including_skipped",
+        "annotated_annotators_excluding_skipped",
+        "skipped_annotators",
+        "span_count_including_skipped",
+        "span_count_excluding_skipped",
+    ]
+    for col in int_question_cols:
+        question_df[col] = question_df[col].astype(int)
+
+    question_df["missing_annotators_including_skipped"] = (
+        question_df["expected_annotators"] - question_df["annotated_annotators_including_skipped"]
+    ).clip(lower=0)
+    question_df["missing_annotators_excluding_skipped"] = (
+        question_df["expected_annotators"] - question_df["annotated_annotators_excluding_skipped"]
+    ).clip(lower=0)
+    question_df["status_including_skipped"] = question_df.apply(
+        lambda row: _coverage_status(row["annotated_annotators_including_skipped"], row["expected_annotators"]), axis=1
+    )
+    question_df["status_excluding_skipped"] = question_df.apply(
+        lambda row: _coverage_status(row["annotated_annotators_excluding_skipped"], row["expected_annotators"]), axis=1
+    )
+    question_df = question_df.sort_values(["dataset", "split", "example_idx", "setup_id"])
+
+    questions_without_annotations_excluding_skipped = question_df[
+        (question_df["annotated_annotators_excluding_skipped"] == 0) & (question_df["skipped_annotators"] == 0)
+    ][
+        [
+            "dataset",
+            "split",
+            "setup_id",
+            "example_idx",
+            "expected_annotators",
+            "annotated_annotators_excluding_skipped",
+            "missing_annotators_excluding_skipped",
+            "skipped_annotators",
+        ]
+    ].copy()
+
+    matrix_cells = {}
+    annotator_lookup = {}
+
+    if not assignment_details.empty:
+        for _, assignment_row in assignment_details.iterrows():
+            annotator_key = assignment_row["joint_annotator_key"]
+            output_key = (
+                assignment_row["dataset"],
+                assignment_row["split"],
+                assignment_row["setup_id"],
+                int(assignment_row["example_idx"]),
+            )
+            annotator_lookup[annotator_key] = {
+                "annotator_name": assignment_row.get("joint_annotator_name", annotator_key),
+                "annotator_alias": assignment_row.get("joint_annotator_source", ""),
+            }
+            matrix_cells[(output_key, annotator_key)] = {
+                "state": _matrix_state_from_assignment_status(assignment_row.get("assignment_status", "free")),
+                "start": _normalize_timestamp_value(assignment_row.get("start")),
+                "end": _normalize_timestamp_value(assignment_row.get("end")),
+            }
+
+    if not joint_example_index.empty:
+        ann_df = joint_example_index[
+            key_cols + ["joint_annotator_key", "joint_annotator_name", "joint_annotator_source", "annotations", "flags"]
+        ].copy()
+        ann_df["annotations"] = ann_df["annotations"].apply(lambda value: value if isinstance(value, list) else [])
+        ann_df["flags"] = ann_df["flags"].apply(lambda value: value if isinstance(value, list) else [])
+        ann_df["has_annotations"] = ann_df["annotations"].apply(lambda anns: len(anns) > 0)
+        ann_df["skip_selected"] = ann_df["flags"].apply(_is_skip_selected)
+        ann_df["has_annotations_excluding_skipped"] = ann_df["has_annotations"] & (~ann_df["skip_selected"])
+
+        ann_agg = (
+            ann_df.groupby(key_cols + ["joint_annotator_key"])
+            .agg(
+                joint_annotator_name=("joint_annotator_name", _first_non_empty_value),
+                joint_annotator_source=("joint_annotator_source", _first_non_empty_value),
+                has_annotations_excluding_skipped=("has_annotations_excluding_skipped", "max"),
+                skip_selected=("skip_selected", "max"),
+            )
+            .reset_index()
+        )
+
+        for _, ann_row in ann_agg.iterrows():
+            output_key = (
+                ann_row["dataset"],
+                ann_row["split"],
+                ann_row["setup_id"],
+                int(ann_row["example_idx"]),
+            )
+            annotator_key = ann_row["joint_annotator_key"]
+            annotator_lookup[annotator_key] = {
+                "annotator_name": ann_row.get("joint_annotator_name", annotator_key),
+                "annotator_alias": ann_row.get("joint_annotator_source", ""),
+            }
+            if bool(ann_row["has_annotations_excluding_skipped"]):
+                status = "done"
+            elif bool(ann_row["skip_selected"]):
+                status = "skipped"
+            else:
+                status = "todo"
+            existing_cell = matrix_cells.get((output_key, annotator_key), {})
+            matrix_cells[(output_key, annotator_key)] = {
+                "state": status,
+                "start": existing_cell.get("start"),
+                "end": existing_cell.get("end"),
+            }
+
+    annotator_keys = sorted(
+        annotator_lookup.keys(),
+        key=lambda key: (
+            annotator_lookup[key].get("annotator_alias", "").lower(),
+            annotator_lookup[key].get("annotator_name", "").lower(),
+        ),
+    )
+
+    question_preview_map = {}
+    datasets_obj = app.db.get("datasets_obj", {}) if app else {}
+    if not question_df.empty:
+        question_keys = (
+            question_df[["dataset", "split", "example_idx"]]
+            .drop_duplicates()
+            .sort_values(["dataset", "split", "example_idx"])
+        )
+        for _, q_row in question_keys.iterrows():
+            dataset_id = q_row["dataset"]
+            split = q_row["split"]
+            example_idx = int(q_row["example_idx"])
+            dataset_obj = datasets_obj.get(dataset_id)
+            preview = ""
+            if dataset_obj is not None:
+                try:
+                    preview = _make_question_preview(dataset_obj.get_example(split, example_idx))
+                except Exception:
+                    preview = ""
+            question_preview_map[(dataset_id, split, example_idx)] = preview
+
+    matrix_rows = []
+    question_group_keys = (
+        question_df[["dataset", "split", "example_idx"]]
+        .drop_duplicates()
+        .sort_values(["dataset", "split", "example_idx"])
+        .reset_index(drop=True)
+    )
+    question_group_keys["group_idx"] = question_group_keys.index
+    question_group_map = {
+        (row["dataset"], row["split"], int(row["example_idx"])): int(row["group_idx"]) for _, row in question_group_keys.iterrows()
+    }
+
+    for _, row in question_df.iterrows():
+        dataset = row["dataset"]
+        split = row["split"]
+        setup_id = row["setup_id"]
+        example_idx = int(row["example_idx"])
+        output_key = (dataset, split, setup_id, example_idx)
+        question_key = (dataset, split, example_idx)
+
+        row_statuses = {}
+        row_cell_details = {}
+        row_done_count = 0
+        for annotator_key in annotator_keys:
+            cell = matrix_cells.get((output_key, annotator_key), {"state": "todo", "start": None, "end": None})
+            status = cell["state"]
+            row_statuses[annotator_key] = status
+            row_cell_details[annotator_key] = cell
+            if status == "done":
+                row_done_count += 1
+
+        matrix_rows.append(
+            {
+                "dataset": dataset,
+                "split": split,
+                "setup_id": setup_id,
+                "example_idx": example_idx,
+                "row_done_count": int(row_done_count),
+                "group_parity": int(question_group_map.get(question_key, 0) % 2),
+                "question_preview": question_preview_map.get(question_key, ""),
+                "statuses": row_statuses,
+                "cell_details": row_cell_details,
+            }
+        )
+
+    annotator_columns = []
+    for annotator_key in annotator_keys:
+        done_count = sum(1 for row in matrix_rows if row["statuses"].get(annotator_key) == "done")
+        annotator_meta = annotator_lookup.get(annotator_key, {})
+        annotator_name = annotator_meta.get("annotator_name", annotator_key)
+        annotator_alias = annotator_meta.get("annotator_alias", "")
+        if annotator_alias == annotator_name:
+            annotator_alias = ""
+        annotator_columns.append(
+            {
+                "annotator_key": annotator_key,
+                "annotator_group_key": annotator_key,
+                "annotator_name": annotator_name,
+                "annotator_alias": annotator_alias,
+                "done_count": int(done_count),
+            }
+        )
+
+    return {
+        "summary_including_skipped": _compute_coverage_summary(
+            question_df, "annotated_annotators_including_skipped", "span_count_including_skipped"
+        ),
+        "summary_excluding_skipped": _compute_coverage_summary(
+            question_df, "annotated_annotators_excluding_skipped", "span_count_excluding_skipped"
+        ),
+        "distribution_including_skipped": _compute_coverage_distribution(
+            question_df, "annotated_annotators_including_skipped"
+        ),
+        "distribution_excluding_skipped": _compute_coverage_distribution(
+            question_df, "annotated_annotators_excluding_skipped"
+        ),
+        "questions": question_df.to_dict(orient="records"),
+        "questions_without_annotations_excluding_skipped": questions_without_annotations_excluding_skipped.to_dict(
+            orient="records"
+        ),
+        "matrix": {
+            "annotators": annotator_columns,
+            "rows": matrix_rows,
+        },
+    }
+
+
+def compute_joint_statistics(app, selected_campaigns, campaigns):
+    if not selected_campaigns:
+        raise ValueError("No campaigns selected.")
+
+    if not assert_common_categories(selected_campaigns, campaigns):
+        raise ValueError("Selected campaigns do not share the same span categories.")
+
+    category_config = campaigns[selected_campaigns[0]].metadata["config"]["annotation_span_categories"]
+    example_index = generate_joint_example_index(app, selected_campaigns, campaigns)
+    span_index = generate_joint_span_index(app, selected_campaigns, campaigns)
+    stats_example_index = _canonicalize_setup_labels_for_stats(example_index)
+    stats_span_index = _canonicalize_setup_labels_for_stats(span_index)
+
+    statistics = {}
+    if not stats_span_index.empty:
+        annotation_counts = compute_ann_counts(stats_span_index)
+        annotation_counts = compute_avg_ann_counts(annotation_counts, stats_example_index)
+        annotation_counts = compute_prevalence(annotation_counts, stats_example_index)
+        annotation_counts = annotation_counts.fillna(0.0)
+        statistics["ann_counts"] = {
+            "full": annotation_counts.to_dict(orient="records"),
+            "span": aggregate_ann_counts(annotation_counts, "span"),
+            "setup": aggregate_ann_counts(annotation_counts, "setup"),
+            "dataset": aggregate_ann_counts(annotation_counts, "dataset"),
+        }
+
+    if not stats_example_index.empty:
+        filtered_example_index = stats_example_index
+        if "flags" in stats_example_index.columns:
+            filtered_example_index = stats_example_index[~stats_example_index["flags"].apply(_is_skip_selected)].copy()
+
+        statistics["extra_fields"] = compute_extra_fields_stats(filtered_example_index)
+        slider_label_order = []
+        for campaign_id in selected_campaigns:
+            for slider in campaigns[campaign_id].metadata["config"].get("sliders", []):
+                label = slider.get("label") if isinstance(slider, dict) else None
+                if label and label not in slider_label_order:
+                    slider_label_order.append(label)
+
+        slider_stats = compute_slider_stats(
+            filtered_example_index,
+            app.db["datasets_obj"],
+            slider_label_order,
+            group_by_setup_only=True,
+        )
+        if slider_stats:
+            statistics["slider_stats"] = slider_stats
+
+        annotator_df = filtered_example_index.copy()
+        annotator_df["annotator_id"] = annotator_df["joint_annotator_name"]
+        annotator_stats = compute_annotator_stats(annotator_df, slider_label_order)
+        if annotator_stats:
+            statistics["annotator_stats"] = annotator_stats
+
+    coverage_stats = compute_joint_question_coverage_stats(app, selected_campaigns, campaigns, example_index)
+    if coverage_stats:
+        statistics["coverage_stats"] = coverage_stats
+
+    agreement_stats = compute_joint_agreement_stats(span_index, example_index)
+    if agreement_stats:
+        statistics["agreement_stats"] = agreement_stats
+
+    return {
+        "statistics": statistics,
+        "metadata": {
+            "id": "joint-" + "-".join(selected_campaigns),
+            "mode": "joint",
+            "config": {
+                "annotation_span_categories": category_config,
+            },
+        },
+    }
 
 
 def compute_span_index(app, selected_campaigns, campaigns, combinations=None):

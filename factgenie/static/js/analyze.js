@@ -177,6 +177,18 @@ const spanTableColumns = ['example_count', 'annotation_type', 'ann_count', 'avg_
 const setupTableColumns = ['setup_id', 'example_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
 const datasetTableColumns = ['dataset', 'split', 'example_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
 const sliderOverallColumns = ['label', 'count', 'min_value', 'max_value', 'avg_value', 'std_value'];
+const agreementTableColumns = [
+    'annotator_a',
+    'source_a',
+    'annotator_b',
+    'source_b',
+    'common_examples',
+    'precision',
+    'recall',
+    'f1',
+    'micro_pearson',
+    'macro_pearson',
+];
 const sliderMetrics = [
     { key: 'count', label: 'Count' },
     { key: 'avg_value', label: 'Avg' },
@@ -481,7 +493,9 @@ function renderSliderSetupTables(sliderStats) {
     $('#slider-stats-empty').hide();
 
     sliderStats.by_setup.forEach((setup, index) => {
-        const title = `${setup.dataset} / ${setup.split} / ${setup.setup_id}`;
+        const title = (setup.dataset === 'joint' && setup.split === 'joint')
+            ? `${setup.setup_id}`
+            : `${setup.dataset} / ${setup.split} / ${setup.setup_id}`;
         const tableId = `slider-setup-table-${index}`;
 
         container.append(`<div class="mt-4 text-muted small">Dataset and setup</div>`);
@@ -580,6 +594,16 @@ function renderAnnotatorTable(annotatorStats) {
     populateTable('annotator-table', rows, columns);
 }
 
+function renderAgreementTable(agreementStats) {
+    if (!agreementStats || !agreementStats.pairs || agreementStats.pairs.length === 0) {
+        $('#agreement-stats-empty').show();
+        return;
+    }
+
+    $('#agreement-stats-empty').hide();
+    populateTable('agreement-table', agreementStats.pairs, agreementTableColumns);
+}
+
 function buildBrowseUrl(row) {
     const params = new URLSearchParams({
         dataset: row.dataset,
@@ -601,6 +625,10 @@ function normalizeCoverageAnnotatorKey(value) {
 function buildCoverageCellBrowseUrl(row, annotatorId, status) {
     const browseUrl = buildBrowseUrl(row);
     if (!['done', 'skipped'].includes(status)) {
+        return browseUrl;
+    }
+
+    if (metadata?.mode === 'joint') {
         return browseUrl;
     }
 
@@ -1023,8 +1051,34 @@ function renderCoverageMatrix(coverageStats) {
     });
 }
 
+function updateJointAnalysisButton() {
+    const button = $('#open-joint-analysis-btn');
+    if (button.length === 0) {
+        return;
+    }
+
+    const selectedCampaigns = getSelectedCampaigns();
+    button.prop('disabled', selectedCampaigns.length < 2);
+}
+
+function openJointAnalysis() {
+    const selectedCampaigns = getSelectedCampaigns();
+    if (selectedCampaigns.length < 2) {
+        return;
+    }
+
+    const params = new URLSearchParams();
+    selectedCampaigns.forEach((campaignId) => params.append('campaign_id', campaignId));
+    window.location.href = `${url_prefix}/analyze/joint?${params.toString()}`;
+}
+
 
 $(document).ready(function () {
+    if ($('#open-joint-analysis-btn').length > 0) {
+        updateJointAnalysisButton();
+        $('#open-joint-analysis-btn').on('click', openJointAnalysis);
+    }
+
     // if we are on a detail page, populate the tables
     if ($('#full-table').length > 0) {
         const statistics = window.statistics;
@@ -1058,8 +1112,18 @@ $(document).ready(function () {
             $('#coverage-stats-empty').show();
             $('#coverage-stats-content').hide();
         }
+        if (statistics.agreement_stats) {
+            renderAgreementTable(statistics.agreement_stats);
+        } else {
+            $('#agreement-stats-empty').show();
+        }
     }
 });
 
 
-$(document).on('change', '.btn-check-campaign', updateComparisonData);
+$(document).on('change', '.btn-check-campaign', function () {
+    updateJointAnalysisButton();
+    if ($('#common-categories').length > 0 || $('#selectedDatasetsContent').length > 0) {
+        updateComparisonData();
+    }
+});
