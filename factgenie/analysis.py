@@ -648,7 +648,11 @@ def compute_rag_mistake_stats(
             "setup_id": example["setup_id"],
         }
         # Preselect this campaign's annotator in Browse; the same annotator ID may exist in other campaigns.
-        annotator_key = _browse_annotator_key(getattr(campaign, "campaign_id", None), example.pop("raw_annotator_id"))
+        # The key contains the real annotator ID, so it stays out of the link when names are hidden.
+        raw_annotator_id = example.pop("raw_annotator_id")
+        annotator_key = None
+        if show_real_annotator_names:
+            annotator_key = _browse_annotator_key(getattr(campaign, "campaign_id", None), raw_annotator_id)
         if annotator_key:
             params["ann_campaign"] = annotator_key
         host_prefix = getattr(app, "config", {}).get("host_prefix", "")

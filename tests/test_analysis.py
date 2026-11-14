@@ -322,6 +322,29 @@ def _text_list_fixture():
     return campaign, example_index
 
 
+def test_rag_summary_browse_links_hide_the_annotator_when_names_are_hidden(monkeypatch):
+    campaign, example_index = _text_list_fixture()
+    monkeypatch.setattr(analysis, "_load_campaign_annotator_alias_map", lambda campaign: {})
+    span_index = pd.DataFrame(columns=["setup_id", "annotation_type"])
+    defaults = analysis._get_rag_summary_defaults(span_index, campaign, example_index)
+
+    stats = analysis.compute_rag_mistake_stats(
+        app=SimpleNamespace(),
+        campaign=campaign,
+        show_real_annotator_names=False,
+        span_index=span_index,
+        defaults=defaults,
+        example_index=example_index,
+    )
+
+    examples = [example for row in stats for example in row["examples"]]
+    assert examples
+    for example in examples:
+        assert "ann_campaign" not in example["browse_url"]
+        assert "alice" not in example["browse_url"]
+        assert "alice" not in str(example["annotator_id"])
+
+
 def test_rag_summary_classifies_text_list_items_by_choice_codes(monkeypatch):
     campaign, example_index = _text_list_fixture()
     monkeypatch.setattr(analysis, "_load_campaign_annotator_alias_map", lambda campaign: {})
