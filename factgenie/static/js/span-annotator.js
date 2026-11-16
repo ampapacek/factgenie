@@ -130,6 +130,14 @@ class SpanAnnotator {
         this._renderAnnotations(objectId);
     }
 
+    // empties the spans of a document and its undo history, so that Undo cannot bring them back
+    clearAnnotations(objectId) {
+        this.documents.get(objectId).annotations = [];
+        this.history.delete(objectId);
+        this.currentHistoryIndex.delete(objectId);
+        this._renderAnnotations(objectId);
+    }
+
     getAnnotations(objectId) {
         return this.documents.get(objectId)?.annotations || [];
     }

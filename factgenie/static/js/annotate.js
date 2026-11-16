@@ -200,6 +200,7 @@ function goToAnnotation(example_idx) {
         }
     }
 
+    exampleSkip.show(example_idx);
 }
 
 function goToPage(page) {
@@ -274,10 +275,11 @@ function loadAnnotations() {
 }
 
 function markAnnotationAsComplete() {
+    const skipped = annotation_set[current_example_idx].skipped === true;
     // check whether all the selects have been filled (the default value is not selected)
     const allSelectsFilled = $(".crowdsourcing-option").find("select option:selected").filter(function () { return $(this).val() == ""; }).length == 0;
 
-    if (!allSelectsFilled) {
+    if (!skipped && !allSelectsFilled) {
         alert("Please select all the options before marking the annotation as complete.");
         return;
     }
@@ -285,7 +287,7 @@ function markAnnotationAsComplete() {
     // check whether no .slider-crowdsourcing-value contains its data-default-value
     const allSlidersFilled = $(".slider-crowdsourcing-value").filter(function () { return $(this).text() == $(this).attr('data-default-value'); }).length == 0;
 
-    if (!allSlidersFilled) {
+    if (!skipped && !allSlidersFilled) {
         alert("Please set all the sliders before marking the annotation as complete.");
         return;
     }
