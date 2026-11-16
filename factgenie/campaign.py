@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import ast
+import contextlib
 import glob
 import json
 import logging
@@ -155,23 +156,34 @@ class ExternalCampaign(Campaign):
 
 
 class HumanCampaign(Campaign):
-    def __init__(self, campaign_id, scheduler):
+    def __init__(self, campaign_id, scheduler, lock=None):
         super().__init__(campaign_id)
+        self.lock = lock if lock is not None else contextlib.nullcontext()
 
         scheduler.add_job(
             self.check_idle_time, "interval", minutes=1, id=f"idle_time_{self.campaign_id}", replace_existing=True
         )
 
     def check_idle_time(self):
-        current_time = datetime.now()
-        for _, example in self.db.iterrows():
-            if (
-                example.status == ExampleStatus.ASSIGNED
-                and (current_time - datetime.fromtimestamp(example.start)).total_seconds()
-                > self.metadata["config"]["idle_time"] * 60
-            ):
-                logger.info(f"Freeing example {example.example_idx} for {self.campaign_id} due to idle time")
-                db_index = example.name
+        # runs in the scheduler thread: take the app lock and reload the table, so that we do not overwrite
+        # what the request threads have written in the meantime
+        with self.lock:
+            self.load_db()
+            current_time = datetime.now()
+            idle_indexes = []
+
+            for db_index, example in self.db.iterrows():
+                if (
+                    example.status == ExampleStatus.ASSIGNED
+                    and (current_time - datetime.fromtimestamp(example.start)).total_seconds()
+                    > self.metadata["config"]["idle_time"] * 60
+                ):
+                    idle_indexes.append(db_index)
+
+            for db_index in idle_indexes:
+                logger.info(
+                    f"Freeing example {self.db.loc[db_index, 'example_idx']} for {self.campaign_id} due to idle time"
+                )
                 self.clear_output_by_idx(db_index)
 
     def get_stats(self):

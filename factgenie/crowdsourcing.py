@@ -354,10 +354,11 @@ def make_seed(start, service_ids):
 
 
 def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
-    db = campaign.db
-
     # simple locking over the CSV file to prevent double writes
     with app.db["lock"]:
+        # reload the table: another thread or process may have changed it
+        campaign.load_db()
+        db = campaign.db
         annotator_id = service_ids["annotator_id"]
 
         logger.info(f"Acquiring lock for {annotator_id}")
@@ -400,6 +401,7 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
 
     with app.db["lock"]:
+        campaign.load_db()
         db = campaign.db
         batch_idx = annotation_set[0]["batch_idx"]
 

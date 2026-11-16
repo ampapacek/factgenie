@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 import factgenie.crowdsourcing as crowdsourcing
-from factgenie.campaign import ExampleStatus
+from factgenie.campaign import ExampleStatus, HumanCampaign
 
 
 def make_db(n_examples, examples_per_batch, annotators_per_example, monkeypatch):
@@ -108,3 +108,69 @@ def test_batch_selection_gets_a_real_seed(monkeypatch):
     batch = crowdsourcing.get_annotator_batch(FakeApp(), campaign, {"annotator_id": "c"})
     assert len(batch) == 1
     assert isinstance(seeds[0], int)
+
+
+class RecordingLock:
+    """A lock that remembers whether it is held, so that tests can see what runs inside it."""
+
+    def __init__(self):
+        self.held = False
+
+    def __enter__(self):
+        self.held = True
+
+    def __exit__(self, *args):
+        self.held = False
+
+
+class StopHere(Exception):
+    pass
+
+
+class ReloadRecorder(FakeCampaign):
+    """Records whether load_db ran while the lock was held, then stops the function under test."""
+
+    def __init__(self, db, lock):
+        super().__init__(db)
+        self.lock = lock
+        self.reloaded_inside_lock = None
+
+    def load_db(self):
+        self.reloaded_inside_lock = self.lock.held
+        raise StopHere
+
+
+def test_get_annotator_batch_reloads_inside_the_lock():
+    app = FakeApp()
+    app.db["lock"] = RecordingLock()
+    campaign = ReloadRecorder(make_two_group_db(), app.db["lock"])
+    with pytest.raises(StopHere):
+        crowdsourcing.get_annotator_batch(app, campaign, {"annotator_id": "c"})
+    assert campaign.reloaded_inside_lock is True
+
+
+def test_save_annotations_reloads_inside_the_lock(monkeypatch, tmp_path):
+    app = FakeApp()
+    app.db["lock"] = RecordingLock()
+    campaign = ReloadRecorder(make_two_group_db(), app.db["lock"])
+    monkeypatch.setattr(crowdsourcing, "CAMPAIGN_DIR", str(tmp_path))
+    monkeypatch.setattr(crowdsourcing.workflows, "load_campaign", lambda app, campaign_id: campaign)
+    with pytest.raises(StopHere):
+        crowdsourcing.save_annotations(app, "campaign", [{"batch_idx": 0}], "a")
+    assert campaign.reloaded_inside_lock is True
+
+
+def test_check_idle_time_reloads_inside_the_lock():
+    lock = RecordingLock()
+    campaign = object.__new__(HumanCampaign)
+    campaign.lock = lock
+    campaign.db = make_two_group_db()
+    campaign.metadata = {"config": {"idle_time": 1}}
+    reloaded = []
+
+    def load_db():
+        reloaded.append(lock.held)
+
+    campaign.load_db = load_db
+    campaign.check_idle_time()
+    assert reloaded == [True]
