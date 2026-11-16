@@ -10,7 +10,6 @@ import yaml
 from factgenie import campaign_config as cc
 from factgenie import workflows
 
-
 PLAIN = {"output_format": "plain", "citation_display": None}
 
 
