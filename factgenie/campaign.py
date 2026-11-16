@@ -202,12 +202,19 @@ class HumanCampaign(Campaign):
         }
 
     def clear_output(self, idx):
-        self.load_db()
-        examples_for_batch = self.db[self.db["batch_idx"] == idx]
+        # reload and write inside the lock, so that we do not overwrite what the request threads have written
+        with self.lock:
+            self.load_db()
+            examples_for_batch = self.db[self.db["batch_idx"] == idx]
 
-        for _, example in examples_for_batch.iterrows():
-            db_index = example.name
-            self.clear_output_by_idx(db_index)
+            for _, example in examples_for_batch.iterrows():
+                db_index = example.name
+                self.clear_output_by_idx(db_index)
+
+    def clear_all_outputs(self):
+        with self.lock:
+            self.load_db()
+            super().clear_all_outputs()
 
     def get_overview(self):
         self.load_db()

@@ -174,3 +174,37 @@ def test_check_idle_time_reloads_inside_the_lock():
     campaign.load_db = load_db
     campaign.check_idle_time()
     assert reloaded == [True]
+
+
+def make_clearing_campaign(lock, tmp_path):
+    campaign = object.__new__(HumanCampaign)
+    campaign.lock = lock
+    campaign.dir = str(tmp_path)
+    campaign.db_path = str(tmp_path / "db.csv")
+    campaign.metadata = {}
+    campaign.update_metadata = lambda: None
+    campaign.db = make_two_group_db()
+    campaign.events = []
+
+    def load_db():
+        campaign.events.append(("load", lock.held))
+
+    def update_db(db):
+        campaign.events.append(("write", lock.held))
+
+    campaign.load_db = load_db
+    campaign.update_db = update_db
+    return campaign
+
+
+def test_clear_all_outputs_reloads_and_writes_inside_the_lock(tmp_path):
+    campaign = make_clearing_campaign(RecordingLock(), tmp_path)
+    campaign.clear_all_outputs()
+    assert campaign.events == [("load", True), ("write", True)]
+
+
+def test_clear_output_reloads_and_writes_inside_the_lock(tmp_path):
+    campaign = make_clearing_campaign(RecordingLock(), tmp_path)
+    campaign.clear_output(0)
+    assert campaign.events[0] == ("load", True)
+    assert campaign.events[1:] and all(event == ("write", True) for event in campaign.events[1:])
