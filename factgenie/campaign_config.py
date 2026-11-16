@@ -10,6 +10,7 @@ camelCase, and `from_form` is the one place that translates it.
 - `normalize(config, mode, warnings=None)`: a stored-spelling config (YAML file, CLI, edit dialog).
 - `complete(config, mode)`: fills defaults on load; never raises.
 - `llm_subset(config)`: the part of a crowdsourcing config an LLM evaluation campaign can use.
+- `dataset_rendering(dataset_config, warnings=None)`: the rendering keys of a `datasets.yml` entry.
 
 `from_form` and `normalize` collect every problem and raise one `ConfigError`. Unknown keys are not problems: they
 are kept (or ignored, for a form key) and reported as "<path>: unknown key" in the optional `warnings` list.
@@ -38,6 +39,7 @@ IGNORED_FORM_KEYS = {"purpose"}
 SORT_ORDERS = ("shuffle-all", "sort-example-ids-shuffle-setups", "sort-example-ids-keep-setups", "keep-all")
 SERVICES = ("local", "prolific", "mturk")
 GRANULARITIES = ("words", "chars")
+OUTPUT_FORMATS = ("plain", "markdown")
 
 
 class _Required:
@@ -530,3 +532,22 @@ def llm_subset(config):
         else:
             left_out.append(f"{key}: unknown key")
     return subset, left_out
+
+
+def dataset_rendering(dataset_config, warnings=None):
+    """
+    The rendering keys of a dataset (its entry in `datasets.yml`), with defaults filled. They decide what Browse can
+    show. The file has no form and no other checks, so a value outside the lists is reported as a warning (appended to
+    `warnings`) and replaced by the fallback the page would use.
+    """
+    dataset_config = dataset_config if isinstance(dataset_config, dict) else {}
+    out = {}
+    output_format = dataset_config.get("output_format")
+    if output_format is None:
+        output_format = "plain"
+    elif output_format not in OUTPUT_FORMATS:
+        if warnings is not None:
+            warnings.append(f"output_format: must be one of {', '.join(OUTPUT_FORMATS)} ({output_format!r}), using 'plain'")
+        output_format = "plain"
+    out["output_format"] = output_format
+    return out

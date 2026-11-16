@@ -18,6 +18,7 @@ import yaml
 from flask import make_response
 from slugify import slugify
 
+import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 from factgenie import (
     CAMPAIGN_DIR,
@@ -468,6 +469,11 @@ def get_local_dataset_overview(app):
         else:
             example_count = {}
 
+        rendering_warnings = []
+        rendering = campaign_config.dataset_rendering(dataset_config, rendering_warnings)
+        for warning in rendering_warnings:
+            logger.warning(f"Dataset {dataset_id} in datasets.yml: {warning}")
+
         overview[dataset_id] = {
             "class": class_name,
             "params": params,
@@ -476,6 +482,7 @@ def get_local_dataset_overview(app):
             "name": name,
             "description": description,
             "example_count": example_count,
+            **rendering,
         }
 
     return overview

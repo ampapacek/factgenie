@@ -474,6 +474,28 @@ const SpanRenderers = {
         return rendered;
     },
 
+    // Renders text without atoms (the Browse box without annotations).
+    // Returns { root, problems }, where problems lists failed unit checks.
+    renderStatic(rawText, format = 'plain', options = {}) {
+        const rendered = this.render(rawText, format, options);
+        let lastContainer = null;
+        let textNode = null;
+        rendered.units.forEach(unit => {
+            if (unit.display === '\n') {
+                unit.container.append(document.createElement('br'));
+                textNode = null;
+                return;
+            }
+            if (unit.container !== lastContainer || !textNode) {
+                textNode = document.createTextNode('');
+                unit.container.append(textNode);
+            }
+            textNode.data += unit.display;
+            lastContainer = unit.container;
+        });
+        return { root: rendered.root, problems: this.checkUnits(rendered) };
+    },
+
     // Checks of the units of a rendering: they lie inside the text, are in
     // raw order, do not overlap, and show their raw characters (or the
     // decoded form of an escape or of exactly one entity). A unit with a

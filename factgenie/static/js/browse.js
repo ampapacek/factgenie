@@ -21,6 +21,55 @@ var splitInstance = Split(['#centerpanel', '#rightpanel'], {
     gutterSize: 1,
 });
 
+// Rendered/Raw view of the outputs, remembered per browser. "Rendered" uses
+// the dataset's output_format (see SpanRenderers.settings); "Raw" shows the
+// text as stored. Datasets without a rendered view have no switch.
+const OUTPUT_VIEW_STORAGE_KEY = "factgenie.browse.outputView";
+
+function loadOutputView() {
+    try {
+        return localStorage.getItem(OUTPUT_VIEW_STORAGE_KEY) === "raw" ? "raw" : "rendered";
+    } catch {
+        return "rendered";
+    }
+}
+
+var outputView = loadOutputView();
+
+function currentDatasetSettings() {
+    return SpanRenderers.settings(datasets?.[$("#dataset-select").val()]);
+}
+
+// Renderer options for the output boxes: { format, citations }.
+function currentRenderOptions() {
+    const settings = currentDatasetSettings();
+    if (outputView === "raw" || !settings.hasRenderedView) {
+        return { format: "plain", citations: null };
+    }
+    return { format: settings.format, citations: settings.citations };
+}
+
+function updateOutputViewToggle() {
+    const button = $("#toggle-output-view-btn");
+    button.closest(".page-item").toggle(currentDatasetSettings().hasRenderedView);
+    button.find("small").text(outputView === "raw" ? "Show rendered outputs" : "Show raw outputs");
+}
+
+function toggleOutputView() {
+    outputView = outputView === "raw" ? "rendered" : "raw";
+    try {
+        localStorage.setItem(OUTPUT_VIEW_STORAGE_KEY, outputView);
+    } catch {
+        // the choice then lasts only for this page
+    }
+    updateOutputViewToggle();
+    if (window.generated_outputs) {
+        createOutputBoxes(window.generated_outputs);
+        showSelectedCampaigns();
+        updateDisplayedAnnotations();
+    }
+}
+
 function changeDataset() {
     $("#dataset-spinner").show();
     const dataset = $('#dataset-select').val();
@@ -302,6 +351,7 @@ function fetchExample(dataset, split, example_idx) {
 
         total_examples = datasets[dataset].example_count[split];
         $("#total-examples").html(total_examples - 1);
+        updateOutputViewToggle();
 
         window.generated_outputs = data.generated_outputs;
 
@@ -319,14 +369,26 @@ function fetchExample(dataset, split, example_idx) {
     });
 }
 
+function unverifiedRenderingNotice(problems) {
+    return $('<div>', {
+        class: "small text-warning-emphasis mb-1 md-unverified",
+        title: "The rendered text failed the offset checks; see the browser console. Use the raw view to be sure.",
+    }).text(`Unverified rendering (${problems.length} check problem${problems.length === 1 ? "" : "s"})`);
+}
+
 function getAnnotatedOutput(output, annId, annotations) {
     const setup_id = output.setup_id;
 
     // show the output as stored, so that the text matches the one the spans were made on
     const content = output.output;
+    const renderOptions = currentRenderOptions();
+    const rendered = renderOptions.format !== "plain";
 
-    var placeholder = $('<pre>', { id: `out-${setup_id}-${annId}-placeholder`, class: `font-mono out-placeholder out-${annId}-placeholder` });
+    var placeholder = rendered
+        ? $('<div>', { id: `out-${setup_id}-${annId}-placeholder`, class: `out-placeholder out-${annId}-placeholder md-rendered` })
+        : $('<pre>', { id: `out-${setup_id}-${annId}-placeholder`, class: `font-mono out-placeholder out-${annId}-placeholder` });
     var annotated_content;
+    var problems = [];
 
     if (annotations !== null && annotations !== undefined) {
         const annotation_span_categories = annotations.annotation_span_categories;
@@ -339,17 +401,35 @@ function getAnnotatedOutput(output, annId, annotations) {
 
         const parId = `out-text-${annId}-par`;
 
-        annotated_content = $('<p>', { id: parId });
-        spanAnnotator.addDocument(parId, annotated_content, false, content);
+        annotated_content = $(rendered ? '<div>' : '<p>', { id: parId });
+        spanAnnotator.addDocument(parId, annotated_content, false, content, renderOptions);
         spanAnnotator.addAnnotations(parId, annotations.annotations);
+        problems = spanAnnotator.getDocumentCheck(parId)?.problems || [];
     } else {
         // we do not have outputs for the particular campaign -> grey out the text
         if (annId != "original") {
             placeholder.css("color", "#c2c2c2");
         }
-        annotated_content = content;
+        if (currentDatasetSettings().hasRenderedView) {
+            const result = SpanRenderers.renderStatic(content, renderOptions.format, renderOptions);
+            annotated_content = result.root;
+            problems = result.problems;
+            if (problems.length > 0) {
+                console.warn(`[FactGenie spans] Rendering checks failed for ${setup_id}/${annId} (${renderOptions.format}):`, problems);
+            }
+        } else {
+            // datasets without a rendered view keep the HTML display
+            annotated_content = content;
+        }
     }
-    placeholder.html(annotated_content);
+    if (typeof annotated_content === "string") {
+        placeholder.html(annotated_content);
+    } else {
+        placeholder.empty().append(annotated_content);
+    }
+    if (problems.length > 0 && (rendered || renderOptions.citations)) {
+        placeholder.prepend(unverifiedRenderingNotice(problems));
+    }
     // placeholder.hide();
     return placeholder;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Tests for the span annotator and the output renderers.
 // Usage: node tests/js/test_renderers.js (after `npm ci` in tests/js)
-const { createWindow, runner, assertEqual } = require('./lib/env');
+const { createWindow, readStatic, runner, assertEqual } = require('./lib/env');
 
 const window = createWindow(undefined, ['SpanAnnotator', 'SpanRenderers']);
 const { test, finish } = runner();
@@ -331,6 +331,51 @@ test('a plain click on a link does not navigate; ctrl/cmd+click opens it', () =>
     assertEqual(fire('click', { metaKey: true }), true, 'cmd+click navigates');
     assertEqual(fire('click', { ctrlKey: true }), true, 'ctrl+click navigates');
     assertEqual(annotator.getAnnotations('p0').length, 0, 'annotations after cmd+click');
+    $(window.document.body).empty();
+});
+
+// Part B: Browse.
+
+test('settings: the output format', () => {
+    const settings = config => window.SpanRenderers.settings(config);
+    assertEqual(settings({ output_format: 'markdown' }), { format: 'markdown', citations: null, hasRenderedView: true });
+    assertEqual(settings({}), { format: 'plain', citations: null, hasRenderedView: false });
+    assertEqual(settings(null), { format: 'plain', citations: null, hasRenderedView: false });
+    assertEqual(settings({ output_format: 'html' }).format, 'plain', 'unknown format');
+});
+
+test('a static rendering shows the units without atoms', () => {
+    const { root, problems } = window.SpanRenderers.renderStatic('# T\n\nHello **world**\nnext', 'markdown');
+    const div = window.document.createElement('div');
+    div.append(root);
+    assertEqual(problems, []);
+    assertEqual(div.querySelectorAll('.annotatable').length, 0, 'atoms');
+    assertEqual(div.querySelector('h1').textContent, 'T');
+    assertEqual(div.querySelector('strong').textContent, 'world');
+    assertEqual(div.querySelectorAll('br').length, 1, 'line break');
+});
+
+function loadPageFunction(file, name) {
+    const source = readStatic(file);
+    const match = source.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
+    if (!match) {
+        throw new Error(`${name}() not found in ${file}`);
+    }
+    window.eval(`${match[0]}; window.${name} = ${name};`);
+}
+
+test('Browse uses the dataset settings in the rendered view only', () => {
+    ['currentDatasetSettings', 'currentRenderOptions'].forEach(name => loadPageFunction('browse.js', name));
+    $('<select id="dataset-select"><option value="md">md</option><option value="plain">plain</option></select>').appendTo(window.document.body);
+    window.datasets = { md: { output_format: 'markdown' }, plain: { output_format: 'plain' } };
+    window.eval('var outputView = "rendered";');
+    $('#dataset-select').val('md');
+    assertEqual(window.currentRenderOptions(), { format: 'markdown', citations: null }, 'markdown dataset');
+    window.eval('outputView = "raw";');
+    assertEqual(window.currentRenderOptions(), { format: 'plain', citations: null }, 'raw view');
+    window.eval('outputView = "rendered";');
+    $('#dataset-select').val('plain');
+    assertEqual(window.currentRenderOptions(), { format: 'plain', citations: null }, 'plain dataset');
     $(window.document.body).empty();
 });
 
