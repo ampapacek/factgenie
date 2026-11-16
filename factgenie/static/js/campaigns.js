@@ -403,6 +403,11 @@ function gatherConfig() {
         config.options = getOptions();
         config.sliders = getSliders();
         config.textFields = getKeys($("#textFields"));
+        config.skip = $("#skipAllowed").is(":checked") ? {
+            label: ($("#skipLabel").val() || "").trim(),
+            reason: $("#skipReason").is(":checked"),
+            reasonLabel: ($("#skipReasonLabel").val() || "").trim(),
+        } : null;
     } else if (window.mode == "llm_eval" || window.mode == "llm_gen") {
         config.promptStrat = $("#prompt-strat").val();
         config.modelName = $("#model-name").val();
@@ -723,6 +728,14 @@ function updateCampaignConfig(campaignId) {
     });
 }
 
+function fillSkipFields(skip) {
+    $("#skipAllowed").prop("checked", !!skip);
+    $("#skipLabel").val(skip?.label || "");
+    $("#skipReason").prop("checked", skip?.reason === true);
+    $("#skipReasonLabel").val(skip?.reason_label || "");
+    $("#skip-fields").toggle(!!skip);
+}
+
 function updateCrowdsourcingConfig() {
     const crowdsourcingConfig = $('#crowdsourcingConfig').val();
 
@@ -740,9 +753,11 @@ function updateCrowdsourcingConfig() {
         $("#options").empty();
         $("#sliders").empty();
         $("#textFields").empty();
+        fillSkipFields(undefined);
         return;
     }
     const cfg = window.configs[crowdsourcingConfig];
+    fillSkipFields(cfg.skip);
 
     const annotatorInstructions = cfg.annotator_instructions;
     const finalMessage = cfg.final_message;
