@@ -47,6 +47,10 @@ class AlreadyRunning(Exception):
     pass
 
 
+class RunActive(Exception):
+    """The requested change is refused because a live run owns the campaign."""
+
+
 @contextlib.contextmanager
 def _locked(campaign):
     """Exclusive lock across threads and processes for the campaign's run state."""
@@ -103,6 +107,94 @@ def status(app, campaign):
         "total": len(db),
         "error": metadata.get("last_error"),
     }
+
+
+def _row_key(mode, row):
+    setup_id = str(row.get("setup_id", ""))
+    if mode == CampaignMode.LLM_EVAL:
+        return (row["dataset"], row["split"], setup_id, row["example_idx"])
+    return (row["dataset"], row["split"], row["example_idx"])
+
+
+def finished_results(campaign):
+    """
+    Finished examples with their saved result, in the order in which they finished, computed from db.csv and the
+    saved files (so any worker can answer). Stops at the first finished example whose record is not saved yet
+    (the run loop marks the example finished just before it saves the record), so the list only ever grows.
+    """
+    campaign.load_metadata()
+    campaign.load_db()
+    db = campaign.db
+    if db.empty:
+        return []
+
+    mode = campaign.metadata.get("mode")
+    records = {}
+    for record in campaign.get_finished_examples():
+        value = str(record.get("annotations", [])) if mode == CampaignMode.LLM_EVAL else str(record.get("output", ""))
+        records[_row_key(mode, record)] = value
+
+    finished = db[db["status"] == ExampleStatus.FINISHED].sort_values("end", kind="stable", na_position="last")
+
+    results = []
+    for _, row in finished.iterrows():
+        key = _row_key(mode, row)
+        if key not in records:
+            break
+        results.append(
+            {
+                "dataset": row["dataset"],
+                "split": row["split"],
+                "setup_id": str(row.get("setup_id", "")),
+                "example_idx": int(row["example_idx"]),
+                "record": records[key],
+            }
+        )
+    return results
+
+
+def status_with_results(app, campaign, seen=None):
+    """
+    The status reply. If the client says how many results it already has (`seen`), the reply also carries
+    the new ones: `results` (only those after the first `seen`) and `seen` (the count to send next time).
+    """
+    reply = status(app, campaign)
+    if seen is not None:
+        results = finished_results(campaign)
+        reply["results"] = results[seen:]
+        reply["seen"] = len(results)
+    return reply
+
+
+def is_run_alive(campaign):
+    return is_alive(_read_metadata(campaign))
+
+
+def refuse_if_alive(campaign):
+    if is_run_alive(campaign):
+        raise RunActive(f"Campaign {campaign.campaign_id} is running. Pause it first.")
+
+
+def clear_outputs(campaign, idx=None):
+    """Clear all outputs (idx=None) or the output of one example, from fresh files. Refused during a live run."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if is_alive(metadata):
+            raise RunActive(f"Campaign {campaign.campaign_id} is running. Pause it before clearing outputs.")
+        campaign.metadata = metadata
+        campaign.load_db()
+        if idx is None:
+            campaign.clear_all_outputs()
+        else:
+            campaign.clear_output(idx)
+
+
+def update_config(campaign, config):
+    """Replace the config in the current file content, leaving the run state as the run loop wrote it."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        metadata["config"] = config
+        _write_metadata(campaign, metadata)
 
 
 def cleanup(app, campaign):

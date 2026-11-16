@@ -162,7 +162,7 @@
   window.campaigns = "{{ campaigns }}";
   window.llm_examples = "{{ overview | length }}";
   window.mode = "{{ mode }}";
-  window.llm_finished_on_load = {{ finished_examples | length }};
+  window.llm_results_seen = {{ results_seen }};
 
   $(document).ready(function () {
     if ("{{ metadata.status }}" == "running") {

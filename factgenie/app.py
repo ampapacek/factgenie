@@ -254,7 +254,14 @@ def clear_campaign():
     campaign_id = data.get("campaignId")
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    campaign.clear_all_outputs()
+
+    if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        try:
+            llm_runs.clear_outputs(campaign)
+        except llm_runs.RunActive as e:
+            return utils.error(str(e))
+    else:
+        campaign.clear_all_outputs()
 
     return utils.success()
 
@@ -267,7 +274,14 @@ def clear_output():
     idx = int(data.get("idx"))
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    campaign.clear_output(idx)
+
+    if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        try:
+            llm_runs.clear_outputs(campaign, idx)
+        except llm_runs.RunActive as e:
+            return utils.error(str(e))
+    else:
+        campaign.clear_output(idx)
 
     return utils.success()
 
@@ -356,6 +370,13 @@ def crowdsourcing_new():
 def delete_campaign():
     data = request.get_json()
     campaign_id = data.get("campaignId")
+
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is not None and campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        try:
+            llm_runs.refuse_if_alive(campaign)
+        except llm_runs.RunActive as e:
+            return utils.error(str(e))
 
     shutil.rmtree(os.path.join(CAMPAIGN_DIR, campaign_id))
     symlink_dir = os.path.join(TEMPLATES_DIR, "campaigns", campaign_id)
@@ -589,12 +610,16 @@ def llm_campaign_detail(campaign_id):
     # a run whose heartbeat is too old is shown as idle
     metadata = dict(campaign.metadata, status=run_status["status"])
 
+    # counted before the overview is read, so the page never misses a result (a repeated one is harmless)
+    results_seen = len(llm_runs.finished_results(campaign))
+
     overview = campaign.get_overview()
 
     finished_examples = [x for x in overview if x["status"] == ExampleStatus.FINISHED]
 
     return render_template(
         f"pages/llm_campaign_detail.html",
+        results_seen=results_seen,
         mode=mode,
         campaign_id=campaign_id,
         overview=overview,
@@ -678,10 +703,8 @@ def llm_campaign_update_config():
 
     config = llm_campaign.parse_campaign_config(config)
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    # another worker may have changed the run state since this campaign was cached
-    campaign.load_metadata()
-    campaign.metadata["config"] = config
-    campaign.update_metadata()
+    # re-reads the file under the run lock: another worker may have changed the run state since caching
+    llm_runs.update_config(campaign, config)
 
     return utils.success()
 
@@ -693,7 +716,8 @@ def llm_campaign_status(campaign_id):
     if campaign is None:
         return utils.error(f"Unknown campaign {campaign_id}")
 
-    return jsonify(success=True, **llm_runs.status(app, campaign))
+    seen = request.args.get("seen", type=int)
+    return jsonify(success=True, **llm_runs.status_with_results(app, campaign, seen))
 
 
 @app.route("/llm_campaign/pause", methods=["POST"])

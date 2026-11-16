@@ -208,3 +208,86 @@ def test_temperature_hint_for_unsupported_params():
 
     other = llm_runs.format_error(row, ValueError("something else failed"))
     assert "something else failed" in other and "temperature" not in other
+
+
+def finish_examples(setup, indexes):
+    """Mark examples finished the way the run loop does: db row first, record file second."""
+    db = pd.read_csv(setup.dir / "db.csv")
+    for n, i in enumerate(indexes):
+        db.loc[db.example_idx == i, ["status", "end"]] = [ExampleStatus.FINISHED, 100.0 + n]
+    db.to_csv(setup.dir / "db.csv", index=False)
+
+
+def save_record(setup, i):
+    with open(setup.dir / "files" / "records.jsonl", "a") as f:
+        f.write(json.dumps({"dataset": "ds", "split": "test", "example_idx": i, "output": f"out {i}"}) + "\n")
+
+
+def test_status_returns_only_new_finished_examples(setup):
+    (setup.dir / "files").mkdir(exist_ok=True)
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="other")
+
+    # without `seen` the reply stays small
+    assert "results" not in llm_runs.status_with_results(setup.app, setup.campaign)
+
+    first = llm_runs.status_with_results(setup.app, setup.campaign, seen=0)
+    assert first["results"] == [] and first["seen"] == 0
+
+    finish_examples(setup, [1])
+    save_record(setup, 1)
+    reply = llm_runs.status_with_results(setup.app, setup.campaign, seen=0)
+    assert [r["example_idx"] for r in reply["results"]] == [1]
+    assert reply["results"][0]["record"] == "out 1" and reply["results"][0]["dataset"] == "ds"
+    assert reply["seen"] == 1 and reply["finished"] == 1
+
+    finish_examples(setup, [1, 0])
+    # example 0 is finished in db.csv but its record is not saved yet: it is not announced
+    assert llm_runs.status_with_results(setup.app, setup.campaign, seen=1)["results"] == []
+    save_record(setup, 0)
+    reply = llm_runs.status_with_results(setup.app, setup.campaign, seen=1)
+    assert [r["example_idx"] for r in reply["results"]] == [0]
+    assert reply["seen"] == 2
+    assert llm_runs.status_with_results(setup.app, setup.campaign, seen=2)["results"] == []
+
+
+def test_clearing_outputs_is_refused_during_a_live_run(setup):
+    finish_examples(setup, [0])
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="other")
+
+    with pytest.raises(llm_runs.RunActive):
+        llm_runs.clear_outputs(setup.campaign)
+    with pytest.raises(llm_runs.RunActive):
+        llm_runs.clear_outputs(setup.campaign, 0)
+    with pytest.raises(llm_runs.RunActive):
+        llm_runs.refuse_if_alive(setup.campaign)
+
+    assert llm_runs.status(setup.app, setup.campaign)["finished"] == 1
+    assert read_metadata(setup)["status"] == CampaignStatus.RUNNING
+
+
+def test_clearing_outputs_works_when_idle_and_for_a_dead_run(setup):
+    finish_examples(setup, [0, 1])
+    write_metadata(setup, status=CampaignStatus.FINISHED)
+    llm_runs.clear_outputs(setup.campaign)
+    assert llm_runs.status(setup.app, setup.campaign)["finished"] == 0
+    assert read_metadata(setup)["status"] == CampaignStatus.IDLE
+
+    finish_examples(setup, [0, 1])
+    stale = time.time() - llm_runs.HEARTBEAT_LIMIT_SECONDS - 1
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=stale)
+    llm_runs.clear_outputs(setup.campaign)
+    assert llm_runs.status(setup.app, setup.campaign)["finished"] == 0
+
+
+def test_stale_cached_campaign_does_not_reset_a_running_campaign(setup):
+    # the cached object was read while the campaign was idle; a run started on another worker since
+    cached = setup.campaign
+    assert cached.metadata["status"] == CampaignStatus.IDLE
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="other")
+
+    llm_runs.update_config(cached, {"model": "changed-model"})
+
+    metadata = read_metadata(setup)
+    assert metadata["config"] == {"model": "changed-model"}
+    assert metadata["status"] == CampaignStatus.RUNNING
+    assert metadata["run_id"] == "other" and "heartbeat" in metadata

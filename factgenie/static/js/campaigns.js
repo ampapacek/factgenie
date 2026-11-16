@@ -14,6 +14,11 @@ function clearCampaign(campaignId) {
         }),
         success: function (response) {
             console.log(response);
+
+            if (response.success !== true) {
+                alert(response.error);
+                return;
+            }
             window.location.reload();
         }
     });
@@ -452,9 +457,21 @@ function stopLLMCampaignPolling(campaignId) {
     delete llmStatusPollers[campaignId];
 }
 
+// Shows one finished example in its row of the detail page (the rows exist only on that page).
+function showResult(example) {
+    const rowId = `${example.dataset}-${example.split}-${example.setup_id}-${example.example_idx}`;
+    $(`#annotPre${CSS.escape(rowId)}`).text(example.record);
+    $(`#annotCard${CSS.escape(rowId)}`).show();
+    $(`#clearOutput${CSS.escape(rowId)}`).show();
+    $(`#statusBtn${CSS.escape(rowId)}`).removeClass("bg-free").addClass("bg-finished").text("finished");
+}
+
 function pollLLMCampaignStatus(campaignId) {
+    // the detail page tells the server how many results it already shows and gets only the new ones
+    const query = window.llm_results_seen !== undefined ? `?seen=${window.llm_results_seen}` : "";
+
     $.get({
-        url: `${url_prefix}/llm_campaign/status/${campaignId}`,
+        url: `${url_prefix}/llm_campaign/status/${campaignId}${query}`,
         success: function (response) {
             if (response.success !== true) {
                 console.log(JSON.stringify(response));
@@ -462,6 +479,11 @@ function pollLLMCampaignStatus(campaignId) {
                 return;
             }
             showProgress(campaignId, response.finished, response.total);
+
+            if (response.results !== undefined) {
+                response.results.forEach(showResult);
+                window.llm_results_seen = response.seen;
+            }
 
             if (response.status === "running") {
                 return;
@@ -479,11 +501,6 @@ function pollLLMCampaignStatus(campaignId) {
             if (response.error) {
                 $("#log-area").text(response.error);
                 alert(response.error);
-            }
-
-            // the detail page shows the outputs of finished examples: reload it to show the new ones
-            if (window.llm_finished_on_load !== undefined && response.finished != window.llm_finished_on_load) {
-                location.reload();
             }
         }
     });
