@@ -23,6 +23,7 @@ from slugify import slugify
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import factgenie.analysis as analysis
+import factgenie.campaign_config as campaign_config
 import factgenie.crowdsourcing as crowdsourcing
 import factgenie.llm_campaign as llm_campaign
 import factgenie.llm_runs as llm_runs
@@ -330,16 +331,19 @@ def crowdsourcing_create():
     campaign_data = data.get("campaignData")
     config = data.get("config")
 
-    config = crowdsourcing.parse_crowdsourcing_config(config)
+    warnings = []
 
     try:
+        config = crowdsourcing.parse_crowdsourcing_config(config, data.get("baseConfig"), warnings)
         crowdsourcing.create_crowdsourcing_campaign(app, campaign_id, config, campaign_data)
         workflows.load_campaign(app, campaign_id=campaign_id)
+    except campaign_config.ConfigError as e:
+        return utils.error(str(e))
     except Exception as e:
         traceback.print_exc()
         return utils.error(f"Error while creating campaign: {e}")
 
-    return utils.success()
+    return jsonify(success=True, warnings=warnings)
 
 
 @app.route("/crowdsourcing/new", methods=["GET", "POST"])
@@ -580,21 +584,25 @@ def llm_campaign_create():
     campaign_data = data.get("campaignData")
     config = data.get("config")
 
-    if mode == CampaignMode.LLM_EVAL:
-        config = llm_campaign.parse_llm_eval_config(config)
-    elif mode == CampaignMode.LLM_GEN:
-        config = llm_campaign.parse_llm_gen_config(config)
+    warnings = []
 
     datasets = app.db["datasets_obj"]
 
     try:
+        if mode == CampaignMode.LLM_EVAL:
+            config = llm_campaign.parse_llm_eval_config(config, data.get("baseConfig"), warnings)
+        elif mode == CampaignMode.LLM_GEN:
+            config = llm_campaign.parse_llm_gen_config(config, data.get("baseConfig"), warnings)
+
         llm_campaign.create_llm_campaign(app, mode, campaign_id, config, campaign_data, datasets)
         workflows.load_campaign(app, campaign_id=campaign_id)
+    except campaign_config.ConfigError as e:
+        return utils.error(str(e))
     except Exception as e:
         traceback.print_exc()
         return utils.error(f"Error while creating campaign: {e}")
 
-    return utils.success()
+    return jsonify(success=True, warnings=warnings)
 
 
 @app.route("/llm_eval/detail/<campaign_id>", methods=["GET", "POST"])
@@ -703,10 +711,17 @@ def llm_campaign_update_config():
 
     config = llm_campaign.parse_campaign_config(config)
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    warnings = []
+
+    try:
+        config = campaign_config.normalize(config, campaign.metadata["mode"], warnings)
+    except campaign_config.ConfigError as e:
+        return utils.error(str(e))
+
     # re-reads the file under the run lock: another worker may have changed the run state since caching
     llm_runs.update_config(campaign, config)
 
-    return utils.success()
+    return jsonify(success=True, warnings=warnings)
 
 
 @app.route("/llm_campaign/validate_model", methods=["POST"])
@@ -790,18 +805,24 @@ def save_config():
     config = data.get("config")
     mode = data.get("mode")
 
-    if mode == CampaignMode.LLM_EVAL:
-        config = llm_campaign.parse_llm_eval_config(config)
-    elif mode == CampaignMode.LLM_GEN:
-        config = llm_campaign.parse_llm_gen_config(config)
-    elif mode == CampaignMode.CROWDSOURCING:
-        config = crowdsourcing.parse_crowdsourcing_config(config)
-    else:
-        return utils.error(f"Invalid mode: {mode}")
+    base = data.get("baseConfig")
+    warnings = []
+
+    try:
+        if mode == CampaignMode.LLM_EVAL:
+            config = llm_campaign.parse_llm_eval_config(config, base, warnings)
+        elif mode == CampaignMode.LLM_GEN:
+            config = llm_campaign.parse_llm_gen_config(config, base, warnings)
+        elif mode == CampaignMode.CROWDSOURCING:
+            config = crowdsourcing.parse_crowdsourcing_config(config, base, warnings)
+        else:
+            return utils.error(f"Invalid mode: {mode}")
+    except campaign_config.ConfigError as e:
+        return utils.error(str(e))
 
     utils.save_config(filename, config, mode=mode)
 
-    return utils.success()
+    return jsonify(success=True, warnings=warnings)
 
 
 @app.route("/save_generation_outputs", methods=["GET", "POST"])

@@ -1,0 +1,483 @@
+import copy
+import glob
+import os
+
+import pytest
+import yaml
+
+from factgenie import campaign_config as cc
+from factgenie.campaign_config import (
+    ConfigError,
+    complete,
+    from_form,
+    llm_subset,
+    normalize,
+)
+
+CONFIG_DIR = os.path.join(os.path.dirname(cc.__file__), "config")
+MODE_DIRS = {"crowdsourcing": "crowdsourcing", "llm_eval": "llm-eval", "llm_gen": "llm-gen"}
+
+CATEGORY = {"name": "Wrong", "color": "rgb(214, 39, 40)", "description": "Contradicts the data."}
+
+# Payloads shaped as `gatherConfig` in campaigns.js sends them.
+FORM_C = {
+    "annotatorInstructions": "Mark the errors.",
+    "finalMessage": "",
+    "examplesPerBatch": "5",
+    "annotatorsPerExample": "2",
+    "idleTime": "",
+    "annotationGranularity": "words",
+    "annotationOverlapAllowed": False,
+    "annotateReason": True,
+    "service": "local",
+    "sortOrder": "keep-all",
+    "annotationSpanCategories": [CATEGORY],
+    "flags": ["The text is empty."],
+    "options": [{"label": "Fluency", "values": ["bad", "ok", "good"]}],
+    "sliders": [{"label": "Quality", "min": "0", "max": "10", "step": "1"}],
+    "textFields": ["Comment"],
+}
+FORM_E = {
+    "promptStrat": "default",
+    "modelName": "llama3",
+    "apiProvider": "ollama",
+    "promptTemplate": "Find errors in {text}.",
+    "systemMessage": "",
+    "annotationOverlapAllowed": False,
+    "apiUrl": "http://localhost:11434/api/",
+    "modelArguments": {"temperature": "0"},
+    "extraArguments": {"with_reason": True, "with_occurence_index": False},
+    "annotationSpanCategories": [CATEGORY],
+    "annotationGranularity": "chars",
+    "purpose": "metric",
+}
+FORM_G = {
+    "promptStrat": "default",
+    "modelName": "gpt-4o-mini",
+    "apiProvider": "openai",
+    "promptTemplate": "Describe {data}.",
+    "systemMessage": "You write text.",
+    "annotationOverlapAllowed": False,
+    "apiUrl": "",
+    "modelArguments": {},
+    "extraArguments": {},
+    "startWith": "",
+    "purpose": "gen",
+}
+
+# Output of upstream's parsers (`parse_crowdsourcing_config`, `parse_llm_eval_config`, `parse_llm_gen_config`
+# at b4bfc9a) on the payloads above, recorded before the parsers were changed.
+UPSTREAM_C = {
+    "annotate_reason": True,
+    "annotation_granularity": "words",
+    "annotation_overlap_allowed": False,
+    "annotation_span_categories": [CATEGORY],
+    "annotator_instructions": "Mark the errors.",
+    "annotators_per_example": 2,
+    "examples_per_batch": 5,
+    "final_message": "",
+    "flags": ["The text is empty."],
+    "idle_time": 120,
+    "options": [{"label": "Fluency", "values": ["bad", "ok", "good"]}],
+    "service": "local",
+    "sliders": [{"label": "Quality", "max": "10", "min": "0", "step": "1"}],
+    "sort_order": "keep-all",
+    "text_fields": ["Comment"],
+}
+UPSTREAM_E = {
+    "annotation_granularity": "chars",
+    "annotation_overlap_allowed": False,
+    "span_matching": "exact",
+    "annotation_span_categories": [CATEGORY],
+    "api_provider": "ollama",
+    "api_url": "http://localhost:11434/api/",
+    "extra_args": {"with_occurence_index": False, "with_reason": True},
+    "model": "llama3",
+    "model_args": {"temperature": "0"},
+    "prompt_strat": "default",
+    "prompt_template": "Find errors in {text}.",
+    "system_msg": "",
+}
+UPSTREAM_G = {
+    "api_provider": "openai",
+    "api_url": "",
+    "extra_args": {},
+    "model": "gpt-4o-mini",
+    "model_args": {},
+    "prompt_strat": "default",
+    "prompt_template": "Describe {data}.",
+    "start_with": "",
+    "system_msg": "You write text.",
+}
+
+
+def stored_c(**changes):
+    config = copy.deepcopy(UPSTREAM_C)
+    config.update(changes)
+    return config
+
+
+def stored_e(**changes):
+    config = copy.deepcopy(UPSTREAM_E)
+    config.update(changes)
+    return config
+
+
+def problems_of(config, mode):
+    with pytest.raises(ConfigError) as e:
+        normalize(config, mode)
+    return e.value.problems
+
+
+# -----------------
+# The table and the tracked YAML files
+# -----------------
+
+
+@pytest.mark.parametrize(
+    "path", sorted(glob.glob(os.path.join(CONFIG_DIR, "*", "*.yaml"))), ids=lambda p: os.path.relpath(p, CONFIG_DIR)
+)
+def test_tracked_yaml_files_pass(path):
+    mode = {v: k for k, v in MODE_DIRS.items()}[os.path.basename(os.path.dirname(path))]
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    warnings = []
+    normalize(config, mode, warnings)
+    assert warnings == []
+
+
+def test_table_rows_have_known_modes_and_stored_names():
+    for name, row in cc.KEYS.items():
+        assert row.name == name
+        assert set(row.modes) <= set(cc.MODES)
+    forms = [row.form for row in cc.KEYS.values() if row.form]
+    assert len(forms) == len(set(forms))
+
+
+# -----------------
+# from_form against upstream's parsers
+# -----------------
+
+
+@pytest.mark.parametrize(
+    "payload, mode, expected",
+    [(FORM_C, "crowdsourcing", UPSTREAM_C), (FORM_E, "llm_eval", UPSTREAM_E), (FORM_G, "llm_gen", UPSTREAM_G)],
+    ids=["crowdsourcing", "llm_eval", "llm_gen"],
+)
+def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
+    warnings = []
+    assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
+    assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
+
+
+def test_form_differs_from_upstream_on_purpose():
+    # Upstream left a missing granularity of a crowdsourcing config as None; the default is now "words".
+    payload = {k: v for k, v in FORM_C.items() if k != "annotationGranularity"}
+    assert from_form(payload, "crowdsourcing")["annotation_granularity"] == "words"
+    # Upstream turned 0 into the default; now it is refused.
+    with pytest.raises(ConfigError) as e:
+        from_form({**FORM_C, "examplesPerBatch": "0"}, "crowdsourcing")
+    assert e.value.problems == ["examples_per_batch: must be at least 1 (0)"]
+
+
+def test_form_base_keys_survive_and_form_wins():
+    base = stored_c(data_view_width=70, examples_per_batch=20, annotator_instructions="From the file.")
+    out = from_form(FORM_C, "crowdsourcing", base=base)
+    assert out["data_view_width"] == 70
+    assert out["examples_per_batch"] == 5
+    assert out["annotator_instructions"] == "Mark the errors."
+
+    # an empty int field keeps the file's value
+    assert from_form({**FORM_C, "examplesPerBatch": ""}, "crowdsourcing", base=base)["examples_per_batch"] == 20
+
+
+def test_form_unknown_key_is_ignored_and_reported():
+    warnings = []
+    out = from_form({**FORM_C, "saveMod": "x"}, "crowdsourcing", warnings=warnings)
+    assert "saveMod" not in out and "save_mod" not in out
+    assert warnings == ["saveMod: unknown key"]
+
+
+def test_base_unknown_key_is_kept_and_reported():
+    warnings = []
+    out = from_form(FORM_C, "crowdsourcing", base=stored_c(save_mod="x"), warnings=warnings)
+    assert out["save_mod"] == "x"
+    assert warnings == ["save_mod: unknown key"]
+
+
+def test_form_bad_int_is_a_problem():
+    with pytest.raises(ConfigError) as e:
+        from_form({**FORM_C, "idleTime": "soon"}, "crowdsourcing")
+    assert e.value.problems == ["idle_time: must be an integer"]
+
+
+# -----------------
+# normalize
+# -----------------
+
+
+def test_normalize_unknown_key_is_kept_with_warning():
+    warnings = []
+    out = normalize(stored_c(save_mod="x"), "crowdsourcing", warnings)
+    assert out["save_mod"] == "x"
+    assert warnings == ["save_mod: unknown key"]
+
+
+def test_normalize_key_of_another_mode_is_unknown():
+    warnings = []
+    out = normalize(stored_e(service="local"), "llm_eval", warnings)
+    assert out["service"] == "local"
+    assert warnings == ["service: unknown key"]
+
+
+def test_unknown_key_switch_makes_it_an_error(monkeypatch):
+    monkeypatch.setattr(cc, "UNKNOWN_KEY_IS_ERROR", True)
+    assert problems_of(stored_c(save_mod="x"), "crowdsourcing") == ["save_mod: unknown key"]
+
+
+def test_all_problems_in_one_error():
+    config = stored_c(
+        save_mod="x",
+        annotate_reason="yes",
+        service="email",
+        sliders=[{"label": "Quality", "min": 5, "max": 1, "step": 1}],
+        annotation_span_categories=[{"name": "Wrong", "description": ""}],
+    )
+    with pytest.raises(ConfigError) as e:
+        normalize(config, "crowdsourcing")
+    assert sorted(e.value.problems) == sorted(
+        [
+            "annotate_reason: must be true or false",
+            "service: must be one of local, prolific, mturk ('email')",
+            "sliders[0]: min must be below max (5 >= 1)",
+            "annotation_span_categories[0].color: required",
+        ]
+    )
+    message = str(e.value)
+    assert message.startswith("Campaign config is not valid (4 problems):\n- ")
+    assert "\n- sliders[0]: min must be below max (5 >= 1)" in message
+
+
+def test_single_problem_message():
+    with pytest.raises(ConfigError) as e:
+        normalize(stored_c(sort_order="random"), "crowdsourcing")
+    assert str(e.value).startswith("Campaign config is not valid (1 problem):\n- sort_order: must be one of")
+
+
+def test_required_keys():
+    config = stored_e()
+    del config["model"]
+    del config["annotation_span_categories"]
+    assert sorted(problems_of(config, "llm_eval")) == ["annotation_span_categories: required", "model: required"]
+
+
+def test_llm_eval_needs_a_category():
+    assert problems_of(stored_e(annotation_span_categories=[]), "llm_eval") == [
+        "annotation_span_categories: needs at least one category"
+    ]
+    assert normalize(stored_c(annotation_span_categories=[]), "crowdsourcing")["annotation_span_categories"] == []
+
+
+def test_model_args_inner_keys_are_free():
+    out = normalize(stored_e(model_args={"anything": [1, 2]}, extra_args={"x": None}), "llm_eval")
+    assert out["model_args"] == {"anything": [1, 2]}
+
+
+def test_registries():
+    assert problems_of(stored_e(api_provider="nosuch"), "llm_eval")[0].startswith("api_provider: must be one of")
+    assert problems_of(stored_e(prompt_strat="nosuch"), "llm_eval")[0].startswith("prompt_strat: must be one of")
+    # deprecated suffixes are accepted and stored as sent
+    assert normalize(stored_e(api_provider="ollama_metric"), "llm_eval")["api_provider"] == "ollama_metric"
+
+
+def test_type_is_renamed_with_warning():
+    config = stored_e()
+    config["type"] = config.pop("api_provider")
+    warnings = []
+    out = normalize(config, "llm_eval", warnings)
+    assert out["api_provider"] == "ollama" and "type" not in out
+    assert warnings == ["type: deprecated, renamed to api_provider"]
+
+
+def test_defaults_filled_and_null_means_default():
+    config = {"service": "local", "sort_order": "keep-all", "flags": None}
+    out = normalize(config, "crowdsourcing")
+    assert out["examples_per_batch"] == 10
+    assert out["annotation_granularity"] == "words"
+    assert out["flags"] == []
+    assert out["final_message"] is None
+    assert "data_view_width" not in out
+
+
+def test_sliders_accept_numbers_and_numeric_strings_stored_as_sent():
+    sliders = [{"label": "A", "min": "0", "max": 1.5, "step": "0.5"}]
+    assert normalize(stored_c(sliders=sliders), "crowdsourcing")["sliders"] == sliders
+    problems = problems_of(stored_c(sliders=[{"label": "A", "min": "", "max": "x", "step": 0}]), "crowdsourcing")
+    assert sorted(problems) == sorted(
+        [
+            "sliders[0]: step must be above 0 (0)",
+            "sliders[0].max: must be a number",
+            "sliders[0].min: must be a number",
+        ]
+    )
+
+
+def test_data_view_width():
+    assert normalize(stored_c(data_view_width=60), "crowdsourcing")["data_view_width"] == 60
+    assert problems_of(stored_c(data_view_width=100), "crowdsourcing") == [
+        "data_view_width: must be a number above 0 and below 100 (100)"
+    ]
+
+
+def test_element_unknown_key_is_kept_with_warning():
+    category = {**CATEGORY, "shortcut": "w"}
+    warnings = []
+    out = normalize(stored_c(annotation_span_categories=[category]), "crowdsourcing", warnings)
+    assert out["annotation_span_categories"] == [category]
+    assert warnings == ["annotation_span_categories[0].shortcut: unknown key"]
+
+
+def test_other_modes_pass_through():
+    config = {"anything": 1}
+    assert normalize(config, "external") is config
+    assert from_form(config, "external") is config
+    assert complete(config, "external") is config
+
+
+def test_not_a_mapping():
+    assert problems_of(["a"], "llm_gen") == ["(config): must be a mapping"]
+
+
+# -----------------
+# complete
+# -----------------
+
+
+def test_complete_fills_defaults_and_keeps_unknown_keys():
+    config = {"service": "local", "save_mod": "x", "final_message": "Bye."}
+    out = complete(config, "crowdsourcing")
+    assert out["save_mod"] == "x"
+    assert out["final_message"] == "Bye."
+    assert out["annotation_granularity"] == "words"
+    assert out["flags"] == []
+    assert "sort_order" not in out
+    assert config == {"service": "local", "save_mod": "x", "final_message": "Bye."}
+
+
+def test_complete_never_raises():
+    broken = {"examples_per_batch": "many", "sliders": "none", "annotation_granularity": None}
+    out = complete(broken, "crowdsourcing")
+    assert out["examples_per_batch"] == "many"
+    assert out["annotation_granularity"] == "words"
+    assert complete(None, "llm_eval") is None
+    assert complete(["x"], "llm_gen") == ["x"]
+
+
+# -----------------
+# llm_subset
+# -----------------
+
+
+def test_llm_subset():
+    config = normalize(
+        stored_c(annotation_span_categories=[{**CATEGORY, "shortcut": "w"}], data_view_width=60, annotate_reason=True),
+        "crowdsourcing",
+    )
+    subset, left_out = llm_subset(config)
+    assert subset == {
+        "system_msg": "Mark the errors.",
+        "extra_args": {"with_reason": True},
+        "annotation_granularity": "words",
+        "annotation_overlap_allowed": False,
+        "annotation_span_categories": [CATEGORY],
+    }
+    assert sorted(left_out) == sorted(
+        [
+            "annotation_span_categories[0].shortcut: not used by LLM evaluation",
+            "annotators_per_example: not used by LLM evaluation",
+            "examples_per_batch: not used by LLM evaluation",
+            "final_message: not used by LLM evaluation",
+            "flags: not used by LLM evaluation",
+            "idle_time: not used by LLM evaluation",
+            "options: not used by LLM evaluation",
+            "service: not used by LLM evaluation",
+            "sliders: not used by LLM evaluation",
+            "sort_order: not used by LLM evaluation",
+            "text_fields: not used by LLM evaluation",
+            "data_view_width: not used by LLM evaluation",
+        ]
+    )
+
+
+def test_llm_subset_names_unknown_keys():
+    _, left_out = llm_subset({"save_mod": "x"})
+    assert left_out == ["save_mod: unknown key"]
+
+
+# -----------------
+# skip and reason presets
+# -----------------
+
+
+def test_skip_accepted_with_defaults():
+    out = normalize(stored_c(skip={}), "crowdsourcing")
+    assert out["skip"] == {"label": "Skip this example", "reason": False}
+    skip = {"label": "Cannot judge", "reason": True, "reason_label": "Why?"}
+    assert normalize(stored_c(skip=skip), "crowdsourcing")["skip"] == skip
+    assert "skip" not in normalize(stored_c(), "crowdsourcing")
+
+
+def test_skip_rejected():
+    assert problems_of(stored_c(skip=[{"label": "A"}]), "crowdsourcing") == ["skip: must be a mapping"]
+    assert sorted(problems_of(stored_c(skip={"label": "", "reason": "yes"}), "crowdsourcing")) == [
+        "skip.label: must be a non-empty string",
+        "skip.reason: must be true or false",
+    ]
+    warnings = []
+    normalize(stored_e(skip={}), "llm_eval", warnings)
+    assert warnings == ["skip: unknown key"]
+
+
+def test_reason_presets_accepted():
+    presets = [{"label": "Wrong number", "code": "num", "group": "facts"}, {"label": "Typo"}]
+    category = {**CATEGORY, "reason_presets": presets}
+    warnings = []
+    out = normalize(stored_c(annotation_span_categories=[category]), "crowdsourcing", warnings)
+    assert out["annotation_span_categories"][0]["reason_presets"] == presets  # stored as sent
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "presets, problem",
+    [
+        ([{"label": "A", "code": "a b"}], "[0].code: must be a non-empty string without whitespace"),
+        ([{"label": "A", "code": "a[1]"}], "[0].code: must be a non-empty string without whitespace"),
+        ([{"label": "A", "code": "x"}, {"label": "B", "code": "x"}], "[1]: code 'x' is already used by"),
+        ([{"label": "A"}, {"label": "B", "code": "A"}], "[1]: code 'A' is already used by"),
+        ([{"label": "A", "group": "two words"}], "[0].group: must be an identifier"),
+        ([{"code": "a"}], "[0].label: required"),
+        ("A, B", ": must be a list"),
+    ],
+)
+def test_reason_presets_rejected(presets, problem):
+    category = {**CATEGORY, "reason_presets": presets}
+    problems = problems_of(stored_c(annotation_span_categories=[category]), "crowdsourcing")
+    assert len(problems) == 1
+    assert problems[0].startswith("annotation_span_categories[0].reason_presets" + problem)
+
+
+def test_llm_subset_drops_skip_and_presets():
+    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    config = normalize(stored_c(annotation_span_categories=[category], skip={}), "crowdsourcing")
+    subset, left_out = llm_subset(config)
+    assert subset["annotation_span_categories"] == [CATEGORY]
+    assert "skip: not used by LLM evaluation" in left_out
+    assert "annotation_span_categories[0].reason_presets: not used by LLM evaluation" in left_out
+
+
+def test_span_matching_is_checked_and_survives_the_form():
+    base = {"span_matching": "fuzzy"}
+    assert from_form(copy.deepcopy(FORM_E), "llm_eval", base)["span_matching"] == "fuzzy"
+
+    with pytest.raises(ConfigError, match="span_matching"):
+        normalize({**copy.deepcopy(UPSTREAM_E), "span_matching": "loose"}, "llm_eval")

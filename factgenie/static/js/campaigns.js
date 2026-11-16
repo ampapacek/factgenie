@@ -67,7 +67,8 @@ function submitLLMCampaignCreate(campaignId, campaignData, config) {
         data: JSON.stringify({
             campaignId: campaignId,
             campaignData: campaignData,
-            config: config
+            config: config,
+            baseConfig: selectedBaseConfig()
         }),
         success: function (response) {
             console.log(response);
@@ -75,6 +76,7 @@ function submitLLMCampaignCreate(campaignId, campaignData, config) {
             if (response.success !== true) {
                 alert(response.error);
             } else {
+                showConfigWarnings(response);
                 window.location.href = `${url_prefix}/${mode}`;
             }
         }
@@ -266,6 +268,7 @@ function createHumanCampaign() {
         data: JSON.stringify({
             campaignId: campaignId,
             config: config,
+            baseConfig: selectedBaseConfig(),
             campaignData: campaignData
         }),
         success: function (response) {
@@ -274,6 +277,7 @@ function createHumanCampaign() {
             if (response.success !== true) {
                 alert(response.error);
             } else {
+                showConfigWarnings(response);
                 window.location.href = `${url_prefix}/crowdsourcing`;
             }
         }
@@ -366,6 +370,18 @@ function duplicateEval(inputDuplicateId, campaignId) {
     });
 }
 
+
+function selectedBaseConfig() {
+    // the selected YAML config, so that its keys without a form field reach the campaign; {} for "[None]"
+    const selected = $("#crowdsourcingConfig").val() || $("#llmConfig").val();
+    return (window.configs && window.configs[selected]) || {};
+}
+
+function showConfigWarnings(response) {
+    if (response.warnings && response.warnings.length > 0) {
+        alert("The config was accepted, with warnings:\n" + response.warnings.join("\n"));
+    }
+}
 
 function gatherConfig() {
     var config = {};
@@ -529,7 +545,8 @@ function saveConfig(mode) {
         data: JSON.stringify({
             mode: mode,
             filename: filename,
-            config: config
+            config: config,
+            baseConfig: selectedBaseConfig()
         }),
         success: function (response) {
             console.log(response);
@@ -537,6 +554,7 @@ function saveConfig(mode) {
             if (response.success !== true) {
                 alert(response.error);
             } else {
+                showConfigWarnings(response);
                 // change color of the button save-cfg-submit to green for a second with the label "Saved!", then back to normal
                 $("#save-cfg-submit").removeClass("btn-primary").addClass("btn-success").text("Saved!");
                 setTimeout(function () {
@@ -685,6 +703,11 @@ function updateCampaignConfig(campaignId) {
         }),
         success: function (response) {
             console.log(response);
+            if (response.success !== true) {
+                alert(response.error);
+                return;
+            }
+            showConfigWarnings(response);
             $(".update-config-btn").removeClass("btn-danger").addClass("btn-success").text("Saved!");
 
             setTimeout(function () {

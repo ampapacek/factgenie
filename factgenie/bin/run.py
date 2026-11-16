@@ -262,13 +262,14 @@ def create_llm_campaign(
     campaign_id: str, dataset_ids: str, splits: str, setup_ids: str, mode: str, config_file: str, overwrite: bool
 ):
     """Create a new LLM campaign."""
+    import logging
     from pathlib import Path
     from pprint import pprint as pp
 
     import yaml
     from slugify import slugify
 
-    from factgenie import llm_campaign, workflows
+    from factgenie import campaign_config, llm_campaign, workflows
     from factgenie.workflows import get_sorted_campaign_list, load_campaign
 
     if mode == CampaignMode.LLM_EVAL and not setup_ids:
@@ -337,6 +338,11 @@ def create_llm_campaign(
     if not config:
         config_names = [Path(x).stem for x in configs.keys()]
         raise ValueError(f"Config {config_file} not found. Available configs: {config_names}")
+
+    warnings = []
+    config = campaign_config.normalize(config, mode, warnings)
+    for warning in warnings:
+        logging.getLogger("factgenie").warning(f"Config {config_file}: {warning}")
 
     llm_campaign.create_llm_campaign(app, mode, campaign_id, config, campaign_data, datasets, overwrite=overwrite)
 
