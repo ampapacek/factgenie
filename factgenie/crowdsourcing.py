@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import datetime
+import hashlib
 import json
 import logging
 import os
@@ -346,6 +347,12 @@ def get_examples_for_batch(db, batch_idx):
     return annotator_batch
 
 
+def make_seed(start, service_ids):
+    # 32 bits of a hash of the start time and the service ids (what numpy accepts as a random state)
+    digest = hashlib.sha256((str(start) + str(list(service_ids.values()))).encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big")
+
+
 def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
     db = campaign.db
 
@@ -355,7 +362,7 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
 
         logger.info(f"Acquiring lock for {annotator_id}")
         start = int(time.time())
-        seed = random.seed(str(start) + str(service_ids.values()))
+        seed = make_seed(start, service_ids)
 
         if not batch_idx:
             # usual case: an annotator opened the annotation page, we need to select the batch

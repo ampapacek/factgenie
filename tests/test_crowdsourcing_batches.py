@@ -1,3 +1,5 @@
+import threading
+
 import pandas as pd
 import pytest
 
@@ -66,3 +68,43 @@ def test_no_batch_left_when_only_taken_examples_are_free():
     db.loc[3, ["annotator_id", "status"]] = ["b", ExampleStatus.FINISHED]
     with pytest.raises(ValueError):
         crowdsourcing.select_batch(db, 0, "a")
+
+
+class FakeCampaign:
+    def __init__(self, db):
+        self.db = db
+        self.updated = 0
+
+    def load_db(self):
+        pass
+
+    def update_db(self, db):
+        self.updated += 1
+
+
+class FakeApp:
+    def __init__(self):
+        self.db = {"lock": threading.Lock()}
+
+
+def test_make_seed_is_a_32_bit_number():
+    seed = crowdsourcing.make_seed(1700000000, {"annotator_id": "a"})
+    assert isinstance(seed, int)
+    assert 0 <= seed < 2**32
+    assert seed == crowdsourcing.make_seed(1700000000, {"annotator_id": "a"})
+    assert seed != crowdsourcing.make_seed(1700000001, {"annotator_id": "a"})
+    assert seed != crowdsourcing.make_seed(1700000000, {"annotator_id": "b"})
+
+
+def test_batch_selection_gets_a_real_seed(monkeypatch):
+    seeds = []
+
+    def fake_select_batch(db, seed, annotator_id):
+        seeds.append(seed)
+        return 2
+
+    monkeypatch.setattr(crowdsourcing, "select_batch", fake_select_batch)
+    campaign = FakeCampaign(make_two_group_db())
+    batch = crowdsourcing.get_annotator_batch(FakeApp(), campaign, {"annotator_id": "c"})
+    assert len(batch) == 1
+    assert isinstance(seeds[0], int)
