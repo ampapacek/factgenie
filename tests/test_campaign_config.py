@@ -88,6 +88,7 @@ UPSTREAM_E = {
     "annotation_granularity": "chars",
     "annotation_overlap_allowed": False,
     "span_matching": "exact",
+    "additional_context_sources": [],
     "annotation_span_categories": [CATEGORY],
     "api_provider": "ollama",
     "api_url": "http://localhost:11434/api/",

@@ -170,6 +170,21 @@ def suggest_openrouter_models(model_name, model_ids, limit=3):
     return [normalized_to_original[match] for match in lower_matches]
 
 
+def load_additional_context_for_example(app, dataset_id, split, example_idx, config):
+    """The outputs of the `additional_context_sources` setups for one example, as {field: output}."""
+    context = {}
+    for source in (config or {}).get("additional_context_sources") or []:
+        output = workflows.get_output_for_setup(
+            dataset_id, split, example_idx, source["setup_id"], app=app, force_reload=False
+        )
+        if output is None:
+            raise ValueError(
+                f"Missing additional context output {source['setup_id']!r} for {dataset_id}/{split}/{example_idx}."
+            )
+        context[source["field"]] = output["output"]
+    return context
+
+
 def validate_openrouter_model(model_name):
     model_name = (model_name or "").strip()
 

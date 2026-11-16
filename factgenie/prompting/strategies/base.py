@@ -27,7 +27,7 @@ class PromptingStrategy(abc.ABC):
         self.completion_extra_kwargs = {}
 
     @abc.abstractmethod
-    def get_output(self, api: ModelAPI, data, text=None) -> dict:
+    def get_output(self, api: ModelAPI, data, text=None, **extra_fields) -> dict:
         """
         Abstract method that each subclass must implement to get output from the model.
 
@@ -35,6 +35,7 @@ class PromptingStrategy(abc.ABC):
             api: The ModelAPI instance to use for calling the model
             data: The source data to be used in the prompt (if present)
             text: The text to be annotated (annotation tasks only)
+            extra_fields: Additional prompt variables, e.g. a `context` dict of per-example outputs of other setups
 
         Returns:
             A dictionary containing:
@@ -48,8 +49,8 @@ class PromptingStrategy(abc.ABC):
         # TODO: Add the description for what the list of annotations looks like (inside """... Returns: ...""").
         pass
 
-    def __call__(self, api: ModelAPI, data, text=None):
-        return self.get_output(api, data, text)
+    def __call__(self, api: ModelAPI, data, text=None, **extra_fields):
+        return self.get_output(api, data, text, **extra_fields)
 
 
 class MissingRequirementException(Exception):
@@ -91,6 +92,8 @@ class SequentialStrategy(PromptingStrategy):
             expected_outputs = {self.OUTPUT}
         elif self.mode == CampaignMode.LLM_EVAL:
             current_keys = {self.DATA, self.TEXT}
+            if self.config.get("additional_context_sources"):
+                current_keys.add("context")
 
             if self.is_question_answering():
                 expected_outputs = {self.OPTIONS}
@@ -146,10 +149,10 @@ class SequentialStrategy(PromptingStrategy):
 
         logger.info(f"Sequence for '{type(self)}' is valid.")
 
-    def get_output(self, api: ModelAPI, data, text=None):
+    def get_output(self, api: ModelAPI, data, text=None, **extra_fields):
         try:
             # Initial condition
-            current = [{"data": data}]
+            current = [{**extra_fields, "data": data}]
             if text is not None:
                 current[0]["text"] = text
 
