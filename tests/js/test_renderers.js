@@ -222,4 +222,116 @@ test('the same words selected in either view store the same span', () => {
     assertEqual(stored('plain'), stored('markdown'));
 });
 
+// Part B: checks, hidden-annotation markers, read-only documents, links.
+
+function assertChecksPass(text, options = { format: 'markdown' }) {
+    for (const granularity of ['words', 'chars']) {
+        const result = renderDocument(text, granularity, options);
+        const check = result.annotator.getDocumentCheck('doc');
+        assertEqual([check.ok, check.problems], [true, []], `checks of ${JSON.stringify(text)} (${granularity})`);
+        assertEqual(result.warnings, [], `warnings (${granularity})`);
+    }
+}
+
+test('checks pass on code blocks, fences and inline code', () => {
+    ['    a\n      b', '```\na\n~~~', '~~~~\na\n~~~\n~~~~', '    ```\n    a', '- x\n\n      ```\n      a',
+        '>     ```\n>     a', '```\na\n    ```', '```\na\n    ```\n```', 'x ``  a  `` y', 'x `  ` y'].forEach(text => assertChecksPass(text));
+});
+
+test('checks pass on emoji, entities, escapes, tables and lists', () => {
+    ['a 😀 **b** 𝒳 c', 'x &amp; y &#128512; &nbsp;z', '&#128; hello &amp;', '\\*a\\* \\_b\\_ 1\\. c', 'wo**rd** x',
+        '| a | b |\n|---|---|\n| 1 | 2 |', '|a|b|\n|-|-|\n|1|2|', '- a\n  - nested **b**\n1. x\n2. y',
+        '# Title\n\nSome *text* with [a link](https://example.org) and <i>html</i>.\n\n> quote\n\n---\n\n- [ ] task'].forEach(text => assertChecksPass(text));
+});
+
+test('checks pass on plain text', () => {
+    ['', ' lead', 'trail ', 'a  b\tc\n\nd \n e', 'x <b>y</b> &amp; "q"', 'emoji 😀 x'].forEach(text => assertChecksPass(text, { format: 'plain' }));
+});
+
+test('a unit the renderer could not align fails the checks', () => {
+    const rendered = window.SpanRenderers.render('abc def', 'plain');
+    rendered.units = [{ ...rendered.units[0], end: 7, display: 'abc def', unaligned: true }];
+    assertEqual(window.SpanRenderers.checkUnits(rendered).map(p => p.check), [2]);
+});
+
+test('only a complete entity counts as decoded text', () => {
+    const check = (raw, display) => {
+        const rendered = window.SpanRenderers.render(raw, 'plain');
+        rendered.units = [{ start: 0, end: rendered.chars.length, container: rendered.root, display }];
+        return window.SpanRenderers.checkUnits(rendered).length;
+    };
+    assertEqual(check('&amp;', '&'), 0, '&amp;');
+    assertEqual(check('&#x41;', 'A'), 0, '&#x41;');
+    assertEqual(check('&amp;', 'x'), 1, 'wrong value');
+    assertEqual(check('&#128; hello &amp;', '� hello &'), 1, 'several entities and text');
+    assertEqual(check('&bogus;', 'x'), 1, 'unknown name');
+});
+
+test('read-only documents ignore annotating and erasing', () => {
+    const { annotator, box, paragraph } = annotationPageDoc('Hello world', 'words', { format: 'markdown' });
+    annotator.addAnnotations('p0', [{ type: 0, start: 0, text: 'Hello' }]);
+    annotator.setDocumentReadOnly('p0', true);
+    assertEqual(box.hasClass('annotate-box-readonly'), true);
+    const first = paragraph.find('.annotatable').first();
+    first.trigger($.Event('mousedown', { button: 0 }));
+    assertEqual(annotator.isSelecting, false, 'selecting');
+    first.trigger($.Event('mousedown', { button: 2 }));
+    assertEqual(annotator.getAnnotations('p0').length, 1, 'annotations');
+    annotator.setDocumentReadOnly('p0', false);
+    assertEqual(box.hasClass('annotate-box-readonly'), false);
+    $(window.document.body).empty();
+});
+
+test('a marker for a hidden annotation can be removed', () => {
+    const text = 'See [docs](https://example.org) now';
+    const { annotator, paragraph } = annotationPageDoc(text, 'chars', { format: 'markdown' });
+    const url = { type: 0, start: 11, text: 'https://example.org' };
+    annotator.addAnnotations('p0', [url, { type: 0, start: 0, text: 'See' }]);
+    const marker = () => paragraph.find('.annotation-marker');
+    assertEqual(marker().length, 1, 'markers');
+    assertEqual(annotator.getDocumentCheck('p0').hiddenAnnotations, [url], 'hidden');
+    assertEqual(marker().hasClass('annotation-marker-editable'), true, 'editable');
+    marker().trigger($.Event('mousedown', { button: 0 }));
+    assertEqual(annotator.isSelecting, false, 'selecting');
+    marker().trigger($.Event('mousedown', { button: 2 }));
+    assertEqual(annotator.getAnnotations('p0').map(a => a.text), ['See']);
+    assertEqual(marker().length, 0, 'markers after removal');
+    annotator.undo('p0');
+    assertEqual(annotator.getAnnotations('p0').length, 2, 'undo');
+    // read-only views keep the marker passive
+    annotator.setDocumentReadOnly('p0', true);
+    assertEqual(marker().hasClass('annotation-marker-editable'), false, 'read-only');
+    marker().trigger($.Event('mousedown', { button: 2 }));
+    assertEqual(annotator.getAnnotations('p0').length, 2, 'read-only removal');
+    $(window.document.body).empty();
+});
+
+test('a plain view marks an annotation that no atom shows', () => {
+    // words mode: a span starting inside a word is not on any atom's start
+    const { annotator, paragraph } = annotationPageDoc('Hello world', 'words', { format: 'plain' });
+    annotator.addAnnotations('p0', [{ type: 0, start: 2, text: 'llo' }, { type: 0, start: 6, text: 'world' }]);
+    assertEqual(highlighted(paragraph), [6]);
+    const marker = paragraph.find('.annotation-marker');
+    assertEqual(marker.length, 1, 'markers');
+    assertEqual(marker.next().attr('data-index'), '6', 'placed before the next atom');
+    $(window.document.body).empty();
+});
+
+test('a plain click on a link does not navigate; ctrl/cmd+click opens it', () => {
+    const { annotator, paragraph } = annotationPageDoc('See [docs](https://example.org) now', 'words', { format: 'markdown' });
+    const link = paragraph.find('a.md-link');
+    assertEqual(link.attr('title'), 'Ctrl/Cmd+click to open the link', 'title');
+    const linkAtom = link.find('.annotatable')[0];
+    const fire = (type, init = {}) => linkAtom.dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init }));
+    // (creating the annotation needs layout; not checked here)
+    assertEqual(fire('click'), false, 'plain click navigates');
+    fire('mousedown', { metaKey: true });
+    assertEqual(annotator.isSelecting, false, 'selecting after cmd+mousedown');
+    fire('mouseup', { metaKey: true });
+    assertEqual(fire('click', { metaKey: true }), true, 'cmd+click navigates');
+    assertEqual(fire('click', { ctrlKey: true }), true, 'ctrl+click navigates');
+    assertEqual(annotator.getAnnotations('p0').length, 0, 'annotations after cmd+click');
+    $(window.document.body).empty();
+});
+
 finish();

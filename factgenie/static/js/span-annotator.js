@@ -115,6 +115,7 @@ class SpanAnnotator {
             element: $element,
             text: text,
             annotations: [],
+            readOnly: false,
             dynamic: Boolean(dynamic)
         });
         this._renderDocument(objectId, options);
@@ -139,15 +140,102 @@ class SpanAnnotator {
         const format = options.format || 'plain';
         const rendered = SpanRenderers.render(doc.text, format, options);
         this._createSpans(doc.text, rendered);
+        const check = this._checkDocument(rendered);
+        if (!check.ok) {
+            console.warn(`[FactGenie spans] Rendering checks failed for ${objectId} (${format}):`, check.problems);
+        }
 
         // native append: moving a large fragment through jQuery is slow
         doc.element.empty();
         doc.element[0]?.appendChild(rendered.root);
+        if (doc.dynamic) {
+            doc.element.find('a[href]').attr('title', 'Ctrl/Cmd+click to open the link');
+        }
 
         doc.format = format;
         doc.units = rendered.units;
         // plain documents keep the original highlighting rule
         doc.exactPlain = format === 'plain' && !rendered.units.some(unit => unit.kind);
+        doc.check = check;
+    }
+
+    // A read-only document shows its annotations but cannot be annotated.
+    setDocumentReadOnly(objectId, readOnly) {
+        const doc = this.documents.get(objectId);
+        if (!doc) {
+            return;
+        }
+        doc.readOnly = Boolean(readOnly);
+        doc.element.parent().toggleClass('annotate-box-readonly', doc.readOnly);
+        // the marker tooltips mention the actions
+        this._renderAnnotations(objectId);
+    }
+
+    // Result of the checks of the current rendering: { ok, problems, hiddenAnnotations }.
+    getDocumentCheck(objectId) {
+        return this.documents.get(objectId)?.check || null;
+    }
+
+    // Checks on the atoms of a rendered document, after the unit checks
+    // (SpanRenderers.checkUnits):
+    // 1. atoms are in raw order, do not overlap and lie inside the text;
+    // 2. each atom's data-content equals the raw slice at its index;
+    // 3. every visible character is inside exactly one atom (or is whitespace
+    //    between atoms), and the atoms show the units in raw order.
+    _checkDocument(rendered) {
+        const chars = rendered.chars;
+        const problems = SpanRenderers.checkUnits(rendered);
+        const atoms = [];
+        rendered.root.querySelectorAll('.annotatable').forEach(span => {
+            const start = Number(span.dataset.index);
+            const content = String(span.dataset.content ?? '');
+            const last = atoms[atoms.length - 1];
+            if (last && last.start === start) {
+                if (last.content !== content) {
+                    problems.push({ check: 2, message: 'fragments of one atom differ', start });
+                }
+                return;
+            }
+            atoms.push({ start, end: start + this._stringLength(content), content });
+        });
+
+        let previousEnd = 0;
+        atoms.forEach(atom => {
+            if (!Number.isInteger(atom.start) || atom.start < previousEnd || atom.end > chars.length) {
+                problems.push({ check: 1, message: 'atom out of order, overlapping or outside the text', start: atom.start, content: atom.content });
+            }
+            previousEnd = Math.max(previousEnd, atom.end);
+            if (chars.slice(atom.start, atom.end).join('') !== atom.content) {
+                problems.push({ check: 2, message: 'data-content differs from the raw text', start: atom.start, content: atom.content });
+            }
+        });
+
+        let atomIndex = 0;
+        rendered.units.forEach(unit => {
+            while (atomIndex < atoms.length && atoms[atomIndex].end <= unit.start) {
+                atomIndex++;
+            }
+            const atom = atoms[atomIndex];
+            const inAtom = atom && atom.start <= unit.start && unit.end <= atom.end;
+            const isWhitespace = /^\s+$/.test(chars.slice(unit.start, unit.end).join(''));
+            if (!inAtom && !isWhitespace) {
+                problems.push({ check: 3, message: 'visible character outside atoms', start: unit.start, display: unit.display });
+            }
+        });
+
+        const expected = rendered.units.map(unit => unit.display === '\n' ? '' : unit.display).join('');
+        let shown = '';
+        const walker = document.createTreeWalker(rendered.root, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            if (walker.currentNode.parentElement?.closest('.annotatable, .whitespace')) {
+                shown += walker.currentNode.data;
+            }
+        }
+        if (shown !== expected) {
+            problems.push({ check: 3, message: 'shown text differs from the rendered units' });
+        }
+
+        return { ok: problems.length === 0, problems, hiddenAnnotations: [] };
     }
 
     getDocumentText(objectId) {
@@ -313,8 +401,21 @@ class SpanAnnotator {
         });
 
         $element.on('mousedown', (e) => {
-            // Skip annotation logic in select mode
-            if (this.currentType === -2) {
+            // Ctrl/Cmd+click on a link opens it (see the click handler)
+            if ((e.ctrlKey || e.metaKey) && $(e.target).closest('a[href]').length > 0) {
+                return;
+            }
+            // Skip annotation logic in select mode and read-only documents
+            if (this.currentType === -2 || this.documents.get(objectId).readOnly) {
+                return;
+            }
+            // a marker stands in for annotations with no visible atom:
+            // right-click or the eraser removes them
+            const $marker = $(e.target).closest('.annotation-marker');
+            if ($marker.length > 0) {
+                if (e.button === 2 || this.currentType === -1) {
+                    this._removeAnnotations(objectId, $marker.data('annotations') || []);
+                }
                 return;
             }
 
@@ -329,8 +430,24 @@ class SpanAnnotator {
             this.startSpan = this._findClosestSpan(objectId, e.clientX, e.clientY);
         });
 
+        $element.on('click', (e) => {
+            // links in an annotatable output open only with Ctrl/Cmd+click,
+            // so annotating a link does not navigate away
+            if (!(e.ctrlKey || e.metaKey) && $(e.target).closest('a[href]').length > 0) {
+                e.preventDefault();
+            }
+        });
+
         $element.on('mousemove', (e) => {
+            if (!this.isSelecting && $(e.target).closest('.annotation-marker').length > 0) {
+                // over a marker the eraser targets the marker, not the closest atom
+                this._clearEraserPreview(objectId);
+                return;
+            }
             if (e.buttons === 2) { // Right button pressed
+                if (this.documents.get(objectId).readOnly) {
+                    return;
+                }
                 const closestSpan = this._findClosestSpan(objectId, e.clientX, e.clientY);
                 if (closestSpan) {
                     this._previewEraserEffect(objectId, closestSpan);
@@ -343,7 +460,7 @@ class SpanAnnotator {
                 if (closestSpan) {
                     this._updateHighlight(objectId, this.startSpan, closestSpan);
                 }
-            } else if (this.currentType === -1) {
+            } else if (this.currentType === -1 && !this.documents.get(objectId).readOnly) {
                 const closestSpan = this._findClosestSpan(objectId, e.clientX, e.clientY);
                 if (closestSpan) {
                     this._previewEraserEffect(objectId, closestSpan);
@@ -449,6 +566,10 @@ class SpanAnnotator {
         $('.annotatable', doc.element).each((_, span) => {
             const $span = $(span);
             const rect = span.getBoundingClientRect();
+            // hidden and zero-size atoms cannot be targeted
+            if (rect.width === 0 || span.getClientRects().length === 0) {
+                return;
+            }
             const left = rect.left;
             const top = rect.top;
             const right = left + $span.width();
@@ -627,13 +748,52 @@ class SpanAnnotator {
         this.emit('annotationRemoved', { objectId, removedAnnotations });
     }
 
+    // Annotations that no atom of the current view shows (e.g. only a link
+    // URL, or a span that starts inside a word of a plain view) get a small
+    // marker at their raw position.
+    _renderHiddenAnnotationMarkers(doc, shownAnnotations) {
+        const hidden = doc.annotations.filter(ann => !shownAnnotations.has(ann) && this.annotationTypes[ann.type]);
+        if (doc.check) {
+            doc.check.hiddenAnnotations = hidden;
+        }
+        const atoms = $('.annotatable', doc.element).toArray();
+        const editable = doc.dynamic && !doc.readOnly;
+        hidden.forEach(ann => {
+            const annotationType = this.annotationTypes[ann.type];
+            const note = ann.reason || ann.note;
+            const marker = $('<span>', { class: 'annotation-marker' })
+                .text('\u25C6')
+                .css('color', annotationType.color)
+                .toggleClass('annotation-marker-editable', editable)
+                .attr({
+                    'data-start': ann.start,
+                    'data-bs-toggle': 'tooltip',
+                    'data-bs-placement': 'top',
+                    title: `${annotationType.name}${note ? ` (${note})` : ''}: ${ann.text} (hidden in this view${editable ? '; right-click to remove' : ''})`,
+                })
+                .data('annotations', [ann]);
+            // place it before the next visible atom, or after the last one
+            const next = atoms.find(atom => parseInt(atom.dataset.index) >= ann.start);
+            if (next) {
+                $(next).before(marker);
+            } else if (atoms.length > 0) {
+                $(atoms[atoms.length - 1]).after(marker);
+            } else {
+                doc.element.append(marker);
+            }
+        });
+    }
+
     _renderAnnotations(objectId) {
         const doc = this.documents.get(objectId);
+        const shownAnnotations = new Set();
+        $('.annotation-marker', doc.element).remove();
         $('.annotatable', doc.element).each((_, span) => {
             const $span = $(span);
             const position = parseInt($span.attr('data-index'));
 
             const spanAnnotations = this._annotationsForSpan(doc, $span);
+            spanAnnotations.forEach(ann => shownAnnotations.add(ann));
 
             // Reset styling
             $span.attr('style', '');
@@ -689,6 +849,7 @@ class SpanAnnotator {
 
             }
         });
+        this._renderHiddenAnnotationMarkers(doc, shownAnnotations);
     }
 }
 

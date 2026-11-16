@@ -474,6 +474,39 @@ const SpanRenderers = {
         return rendered;
     },
 
+    // Checks of the units of a rendering: they lie inside the text, are in
+    // raw order, do not overlap, and show their raw characters (or the
+    // decoded form of an escape or of exactly one entity). A unit with a
+    // `kind` is checked by the check a pass registered for that kind. A unit
+    // the renderer could not align always fails. Returns the problems.
+    unitChecks: {},
+
+    checkUnits(rendered) {
+        const problems = [];
+        let previousEnd = 0;
+        rendered.units.forEach((unit, index) => {
+            if (!(unit.start >= 0 && unit.end > unit.start && unit.end <= rendered.chars.length)) {
+                problems.push({ check: 1, message: 'unit outside the text', index, start: unit.start, end: unit.end });
+            } else if (unit.start < previousEnd) {
+                problems.push({ check: 1, message: 'units out of order or overlapping', index, start: unit.start });
+            } else {
+                const raw = rendered.chars.slice(unit.start, unit.end).join('');
+                const kindCheck = unit.kind ? this.unitChecks[unit.kind] : null;
+                const decoded = (kindCheck ? kindCheck(raw, unit) : false)
+                    || raw === `\\${unit.display}`
+                    || (raw.startsWith('&') && MarkdownRenderer.decodeEntity(raw) === unit.display)
+                    || (raw === '\n' && unit.display === ' ');
+                if (unit.unaligned) {
+                    problems.push({ check: 2, message: 'text could not be aligned with its raw characters', index, start: unit.start, raw, display: unit.display });
+                } else if ((unit.kind && !decoded) || (unit.display !== raw && !decoded)) {
+                    problems.push({ check: 2, message: 'unit shows other text than its raw characters', index, start: unit.start, raw, display: unit.display });
+                }
+            }
+            previousEnd = Math.max(previousEnd, unit.end);
+        });
+        return problems;
+    },
+
     // What a config means for the display: { format, citations, hasRenderedView }.
     // Takes any object with `output_format` (a dataset overview entry, a
     // campaign config, an annotation record).
