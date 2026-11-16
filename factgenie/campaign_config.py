@@ -205,10 +205,53 @@ def _slider_range(slider, path, report):
         report.problem(path, f"step must be above 0 ({step})")
 
 
+def _identifier(value, path, report):
+    if not isinstance(value, str) or not value.isidentifier():
+        report.problem(path, f"must be an identifier ({value!r})")
+    return value
+
+
+def _preset_code(value, path, report):
+    if not isinstance(value, str) or not value or any(c.isspace() or c in "[]" for c in value):
+        report.problem(path, f"must be a non-empty string without whitespace and square brackets ({value!r})")
+    return value
+
+
+_preset = _element({"label": (_non_empty_string, True), "code": (_preset_code, False), "group": (_identifier, False)})
+
+
+def _reason_presets(value, path, report):
+    value = _list_of(_preset)(value, path, report)
+    if isinstance(value, list):
+        seen = {}
+        for i, preset in enumerate(value):
+            if not isinstance(preset, dict):
+                continue
+            code = preset.get("code", preset.get("label"))  # the code defaults to the label
+            if isinstance(code, str) and code in seen:
+                report.problem(f"{path}[{i}]", f"code {code!r} is already used by {path}[{seen[code]}]")
+            seen.setdefault(code, i)
+    return value
+
+
+def _skip(value, path, report):
+    out = _element({"label": (_non_empty_string, False), "reason": (_bool, False), "reason_label": (_string, False)})(
+        value, path, report
+    )
+    if isinstance(out, dict):
+        out.setdefault("label", "Skip this example")
+        out.setdefault("reason", False)
+    return out
+
+
+# The fields of a category that an LLM evaluation campaign uses.
+LLM_CATEGORY_FIELDS = ("name", "color", "description")
+
 CATEGORY_FIELDS = {
     "name": (_non_empty_string, True),
     "color": (_non_empty_string, True),
     "description": (_text_or_null, False),
+    "reason_presets": (_reason_presets, False),
 }
 
 _category = _element(CATEGORY_FIELDS)
@@ -322,6 +365,7 @@ _ROWS = [
     Key("options", "options", C, _list_of(_option), []),
     Key("sliders", "sliders", C, _list_of(_slider), [], "numbers or numeric strings, stored as sent"),
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
+    Key("skip", None, C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option"),
     Key("api_provider", "apiProvider", EG, _api_provider, REQUIRED),
     Key("type", None, EG, _non_empty_string, ABSENT, "deprecated", alias_of="api_provider"),
     Key("model", "modelName", EG, _non_empty_string, REQUIRED),
@@ -457,9 +501,9 @@ def llm_subset(config):
         elif key == "annotation_span_categories":
             categories = []
             for i, category in enumerate(value or []):
-                categories.append({k: v for k, v in category.items() if k in CATEGORY_FIELDS})
+                categories.append({k: v for k, v in category.items() if k in LLM_CATEGORY_FIELDS})
                 for k in category:
-                    if k not in CATEGORY_FIELDS:
+                    if k not in LLM_CATEGORY_FIELDS:
                         left_out.append(f"{key}[{i}].{k}: not used by LLM evaluation")
             subset[key] = categories
         elif key in KEYS and LLM_EVAL in KEYS[key].modes:

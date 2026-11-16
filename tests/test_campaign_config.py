@@ -411,3 +411,64 @@ def test_llm_subset():
 def test_llm_subset_names_unknown_keys():
     _, left_out = llm_subset({"save_mod": "x"})
     assert left_out == ["save_mod: unknown key"]
+
+
+# -----------------
+# skip and reason presets
+# -----------------
+
+
+def test_skip_accepted_with_defaults():
+    out = normalize(stored_c(skip={}), "crowdsourcing")
+    assert out["skip"] == {"label": "Skip this example", "reason": False}
+    skip = {"label": "Cannot judge", "reason": True, "reason_label": "Why?"}
+    assert normalize(stored_c(skip=skip), "crowdsourcing")["skip"] == skip
+    assert "skip" not in normalize(stored_c(), "crowdsourcing")
+
+
+def test_skip_rejected():
+    assert problems_of(stored_c(skip=[{"label": "A"}]), "crowdsourcing") == ["skip: must be a mapping"]
+    assert sorted(problems_of(stored_c(skip={"label": "", "reason": "yes"}), "crowdsourcing")) == [
+        "skip.label: must be a non-empty string",
+        "skip.reason: must be true or false",
+    ]
+    warnings = []
+    normalize(stored_e(skip={}), "llm_eval", warnings)
+    assert warnings == ["skip: unknown key"]
+
+
+def test_reason_presets_accepted():
+    presets = [{"label": "Wrong number", "code": "num", "group": "facts"}, {"label": "Typo"}]
+    category = {**CATEGORY, "reason_presets": presets}
+    warnings = []
+    out = normalize(stored_c(annotation_span_categories=[category]), "crowdsourcing", warnings)
+    assert out["annotation_span_categories"][0]["reason_presets"] == presets  # stored as sent
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "presets, problem",
+    [
+        ([{"label": "A", "code": "a b"}], "[0].code: must be a non-empty string without whitespace"),
+        ([{"label": "A", "code": "a[1]"}], "[0].code: must be a non-empty string without whitespace"),
+        ([{"label": "A", "code": "x"}, {"label": "B", "code": "x"}], "[1]: code 'x' is already used by"),
+        ([{"label": "A"}, {"label": "B", "code": "A"}], "[1]: code 'A' is already used by"),
+        ([{"label": "A", "group": "two words"}], "[0].group: must be an identifier"),
+        ([{"code": "a"}], "[0].label: required"),
+        ("A, B", ": must be a list"),
+    ],
+)
+def test_reason_presets_rejected(presets, problem):
+    category = {**CATEGORY, "reason_presets": presets}
+    problems = problems_of(stored_c(annotation_span_categories=[category]), "crowdsourcing")
+    assert len(problems) == 1
+    assert problems[0].startswith("annotation_span_categories[0].reason_presets" + problem)
+
+
+def test_llm_subset_drops_skip_and_presets():
+    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    config = normalize(stored_c(annotation_span_categories=[category], skip={}), "crowdsourcing")
+    subset, left_out = llm_subset(config)
+    assert subset["annotation_span_categories"] == [CATEGORY]
+    assert "skip: not used by LLM evaluation" in left_out
+    assert "annotation_span_categories[0].reason_presets: not used by LLM evaluation" in left_out
