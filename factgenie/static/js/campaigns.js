@@ -324,8 +324,7 @@ function runLLMCampaign(campaignId) {
     $(`#run-button-${campaignId}`).hide();
     $(`#stop-button-${campaignId}`).show();
     setCampaignStatus(campaignId, "running");
-
-    startLLMCampaignListener(campaignId);
+    $("#log-area").text("");
 
     $.post({
         url: `${url_prefix}/${mode}/run`,
@@ -344,6 +343,7 @@ function runLLMCampaign(campaignId) {
                 $(`#stop-button-${campaignId}`).hide();
             } else {
                 console.log(response);
+                startLLMCampaignPolling(campaignId);
             }
         }
     });
@@ -417,54 +417,14 @@ function setCampaignStatus(campaignId, status) {
     $(`#metadata-status-${campaignId}`).addClass(`bg-${status}`);
 }
 
-function setExampleStatus(status, button) {
-    button.removeClass("bg-free bg-finished");
-    button.addClass(`bg-${status}`);
-    button.text(status);
-}
-
-
-function showResult(payload, campaignId) {
-    const finished_examples = payload.stats.finished;
-    const total_examples = payload.stats.total;
-    const progress = Math.round((finished_examples / total_examples) * 100);
+function showProgress(campaignId, finished_examples, total_examples) {
+    const progress = total_examples > 0 ? Math.round((finished_examples / total_examples) * 100) : 0;
     $(`#llm-progress-bar-${campaignId}`).css("width", `${progress}%`);
     $(`#llm-progress-bar-${campaignId}`).attr("aria-valuenow", progress);
     $(`#metadata-example-cnt-${campaignId}`).html(`${finished_examples} / ${total_examples}`);
-    console.log(`Progress: ${progress}%`);
-
-
-    // update the annotation button
-    const example = payload.response;
-    const dataset = example.dataset;
-    const split = example.split;
-    const setup_id = example.setup_id || campaignId;
-    const example_idx = example.example_idx;
-    const rowId = `${dataset}-${split}-${setup_id}-${example_idx}`;
-    const annotation_button = $(`#annotBtn${rowId}`);
-    annotation_button.show();
-
-    const clear_output_button = $(`#clearOutput${rowId}`);
-    clear_output_button.show();
-
-    // update the annotation content
-    const annotation_div = $(`#annotPre${rowId}`);
-
-    // llm_eval mode
-    if (example.annotations !== undefined) {
-        annotation_div.text(JSON.stringify(example.annotations));
-    } else { // llm_gen mode
-        annotation_div.text(example.output);
-    }
-    $(`#annotCard${rowId}`).show();
-    // update the status
-    const status_button = $(`#statusBtn${rowId}`);
-    setExampleStatus("finished", status_button);
 }
 
 function finalizeCampaign(campaignId) {
-    console.log("Closing the connection");
-
     setCampaignStatus(campaignId, "finished");
     $(`#run-button-${campaignId}`).hide();
     $(`#stop-button-${campaignId}`).hide();
@@ -476,26 +436,57 @@ function finalizeCampaign(campaignId) {
 
 }
 
-function startLLMCampaignListener(campaignId) {
-    var source = new EventSource(`${url_prefix}/llm_campaign/progress/${campaignId}`);
-    console.log(`Listening for progress events for campaign ${campaignId}`);
+// The run continues on the server; its progress is read from a status route every few seconds.
+const LLM_STATUS_POLL_MS = 3000;
+const llmStatusPollers = {};
 
-    source.onmessage = function (event) {
-        // update the progress bar
-        var payload = JSON.parse(event.data);
+function startLLMCampaignPolling(campaignId) {
+    if (llmStatusPollers[campaignId] !== undefined) {
+        return;
+    }
+    llmStatusPollers[campaignId] = setInterval(() => pollLLMCampaignStatus(campaignId), LLM_STATUS_POLL_MS);
+}
 
-        if (payload.type === "status") {
-            console.log(payload.message);
-        }
-        else if (payload.type === "result") {
-            showResult(payload, campaignId);
+function stopLLMCampaignPolling(campaignId) {
+    clearInterval(llmStatusPollers[campaignId]);
+    delete llmStatusPollers[campaignId];
+}
 
-            if (payload.stats.finished == payload.stats.total) {
-                source.close();
+function pollLLMCampaignStatus(campaignId) {
+    $.get({
+        url: `${url_prefix}/llm_campaign/status/${campaignId}`,
+        success: function (response) {
+            if (response.success !== true) {
+                console.log(JSON.stringify(response));
+                stopLLMCampaignPolling(campaignId);
+                return;
+            }
+            showProgress(campaignId, response.finished, response.total);
+
+            if (response.status === "running") {
+                return;
+            }
+            stopLLMCampaignPolling(campaignId);
+
+            if (response.status === "finished") {
                 finalizeCampaign(campaignId);
+            } else {
+                setCampaignStatus(campaignId, "idle");
+                $(`#run-button-${campaignId}`).show();
+                $(`#stop-button-${campaignId}`).hide();
+            }
+
+            if (response.error) {
+                $("#log-area").text(response.error);
+                alert(response.error);
+            }
+
+            // the detail page shows the outputs of finished examples: reload it to show the new ones
+            if (window.llm_finished_on_load !== undefined && response.finished != window.llm_finished_on_load) {
+                location.reload();
             }
         }
-    };
+    });
 }
 
 
