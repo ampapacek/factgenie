@@ -364,7 +364,9 @@ _ROWS = [
     Key("text_fields", "textFields", CE, _list_of(_non_empty_string), []),
     Key("options", "options", CE, _list_of(_option), []),
     Key("sliders", "sliders", CE, _list_of(_slider), [], "numbers or numeric strings, stored as sent"),
-    Key("extra_fields_prompt_template", "extraFieldsPromptTemplate", E, _text_or_null, None, "empty: the default prompt"),
+    Key(
+        "extra_fields_prompt_template", "extraFieldsPromptTemplate", E, _text_or_null, None, "empty: the default prompt"
+    ),
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
     Key("skip", None, C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option"),
     Key("span_matching", None, E, _one_of(("exact", "normalized", "fuzzy")), "exact", "YAML only"),

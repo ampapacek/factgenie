@@ -1,7 +1,7 @@
 import logging
 
-from factgenie.colors import Ansi
 from factgenie.annotations import AnnotationModelFactory
+from factgenie.colors import Ansi
 from factgenie.prompting import extra_fields
 from factgenie.prompting import transforms as t
 from factgenie.prompting.strategies import SequentialStrategy, register_llm_eval

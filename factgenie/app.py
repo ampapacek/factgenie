@@ -7,6 +7,7 @@ import shutil
 import threading
 import traceback
 import urllib.parse
+from math import isnan
 
 from flask import (
     Flask,
@@ -18,7 +19,6 @@ from flask import (
     request,
     send_from_directory,
 )
-from math import isnan
 from slugify import slugify
 from werkzeug.middleware.proxy_fix import ProxyFix
 
