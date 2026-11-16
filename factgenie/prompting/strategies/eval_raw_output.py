@@ -2,6 +2,7 @@ import logging
 
 from factgenie.colors import Ansi
 from factgenie.annotations import AnnotationModelFactory
+from factgenie.prompting import extra_fields
 from factgenie.prompting import transforms as t
 from factgenie.prompting.strategies import SequentialStrategy, register_llm_eval
 
@@ -16,6 +17,7 @@ class RawOutputAnnotationStrategy(SequentialStrategy):
         ANNOTATIONS_RAW = "annotations_raw"
         THINKING_TRACE = "thinking_trace"
         EXTRACTED = "extracted"
+        CONVERSATION = "conversation"
         ANNOTATIONS = SequentialStrategy.ANNOTATIONS
 
         system_msg = self.config.get("system_msg", None)
@@ -28,7 +30,10 @@ class RawOutputAnnotationStrategy(SequentialStrategy):
         with_reason = self.extra_args.get("with_reason", True)
         output_validation_model = AnnotationModelFactory.get_output_model(with_reason)
 
-        return [
+        # with extra fields the model is asked in a conversation, so that the follow-up continues it
+        conversation = CONVERSATION if extra_fields.enabled(self.config) else None
+
+        sequence = [
             # 1. Ask prompt.
             t.ApplyTemplate(self.config["prompt_template"], PROMPT),
             t.Log(text="Prompt: ", field=PROMPT, log_level="debug"),
@@ -39,6 +44,7 @@ class RawOutputAnnotationStrategy(SequentialStrategy):
                 system_msg,
                 starts_with,
                 reasoning_field=THINKING_TRACE,
+                conversation_field=conversation,
             ),
             t.ExtractJson(ANNOTATIONS_RAW, EXTRACTED),
             t.ParseAnnotations(
@@ -50,6 +56,7 @@ class RawOutputAnnotationStrategy(SequentialStrategy):
                 annotation_granularity,
                 span_matching,
             ),
-            # Metadata.
-            t.Metadata(fields=[PROMPT, THINKING_TRACE]),
         ]
+        sequence += extra_fields.steps(self.config, conversation, ANNOTATIONS_RAW)
+        sequence.append(t.Metadata(fields=[PROMPT, THINKING_TRACE] + extra_fields.metadata_fields(self.config)))
+        return sequence

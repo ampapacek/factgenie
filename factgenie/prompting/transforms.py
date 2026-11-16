@@ -786,6 +786,147 @@ class ParseOptions(Transform):
         return derive_field(current, api, self.parse_options, self.output_field)
 
 
+class ExtraFieldsUnreadable(ValueError):
+    """The model's answer to the extra-fields question cannot be read; the example is an error."""
+
+
+class ParseExtraFields(Transform):
+    SECTIONS = ("flags", "options", "sliders", "text_fields")
+
+    def __init__(
+        self,
+        input_field: str,
+        flags: list[str] | None = None,
+        options: list[dict] | None = None,
+        sliders: list[dict] | None = None,
+        text_fields: list[str] | None = None,
+    ):
+        self.input_field = input_field
+        self.flags = flags or []
+        self.options = options or []
+        self.sliders = sliders or []
+        self.text_fields = text_fields or []
+
+    @property
+    def requires_fields(self) -> list[str]:
+        return [self.input_field]
+
+    @property
+    def outputs_fields(self) -> list[str]:
+        return list(self.SECTIONS)
+
+    @classmethod
+    def _section_to_mapping(cls, value):
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, list):
+            mapping = {}
+            for item in value:
+                if isinstance(item, dict) and item.get("label") is not None and "value" in item:
+                    mapping[str(item["label"])] = item["value"]
+            return mapping
+        return {}
+
+    @classmethod
+    def _parse_bool(cls, value) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value != 0
+        if isinstance(value, str):
+            return value.strip().lower() in {"true", "yes", "y", "1", "checked"}
+        return False
+
+    @classmethod
+    def _parse_number(cls, value):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return value
+        if isinstance(value, str):
+            stripped = value.strip()
+            try:
+                return float(stripped) if "." in stripped else int(stripped)
+            except ValueError:
+                return None
+        return None
+
+    @classmethod
+    def _match_option_value(cls, raw_value, choices: list[str]):
+        if raw_value is None:
+            return "", -1
+        if isinstance(raw_value, str):
+            stripped = raw_value.strip()
+            if stripped.isdigit():
+                raw_value = int(stripped)
+            else:
+                for index, choice in enumerate(choices):
+                    if choice.lower() == stripped.lower():
+                        return choice, index
+                return stripped, -1
+        if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool):
+            index = int(raw_value)
+            if 0 <= index < len(choices):
+                return choices[index], index
+        return str(raw_value), -1
+
+    def _payload(self, raw):
+        try:
+            payload = json.loads(raw) if raw else None
+        except json.JSONDecodeError:
+            payload = None
+        if not isinstance(payload, dict):
+            raise ExtraFieldsUnreadable(f"The answer about the extra fields is not a JSON object: {str(raw)[:200]!r}")
+        for section in self.SECTIONS:
+            if getattr(self, section) and section not in payload:
+                raise ExtraFieldsUnreadable(f"The answer about the extra fields has no '{section}' part.")
+        return payload
+
+    def parse_extra_fields(self, c: dict, api: ModelAPI):
+        payload = self._payload(c[self.input_field])
+
+        flags_map = self._section_to_mapping(payload.get("flags", {}))
+        options_map = self._section_to_mapping(payload.get("options", {}))
+        sliders_map = self._section_to_mapping(payload.get("sliders", {}))
+        texts_map = self._section_to_mapping(payload.get("text_fields", {}))
+
+        flags = [{"label": label, "value": self._parse_bool(flags_map.get(label, False))} for label in self.flags]
+
+        options = []
+        for option in self.options:
+            value, index = self._match_option_value(options_map.get(option["label"]), option["values"])
+            options.append(
+                {
+                    "label": option["label"],
+                    "index": index,
+                    "value": value,
+                    "optionList": ["Select an option..."] + option["values"],
+                }
+            )
+
+        sliders = []
+        for slider in self.sliders:
+            value = self._parse_number(sliders_map.get(slider["label"]))
+            if value is None:
+                continue
+            sliders.append(
+                {
+                    "label": slider["label"],
+                    "value": value,
+                    "min": self._parse_number(slider.get("min")),
+                    "max": self._parse_number(slider.get("max")),
+                    "step": self._parse_number(slider.get("step")),
+                }
+            )
+
+        text_fields = [{"label": label, "value": str(texts_map.get(label, "") or "")} for label in self.text_fields]
+
+        return {"flags": flags, "options": options, "sliders": sliders, "text_fields": text_fields}
+
+    def __call__(self, current: list[dict], api: ModelAPI) -> list[dict]:
+        return derive_and_upsert_fields(current, api, self.parse_extra_fields)
+
+
 class SetOptions(Transform):
     def __init__(
         self,
@@ -1158,6 +1299,9 @@ class ConverseLLM(Transform):
         return derive_field(current, api, self.continue_conversation, self.conversation_field)
 
 
+_NO_DEFAULT = object()
+
+
 class ConversationExtractResponse(Transform):
     def __init__(
         self,
@@ -1165,6 +1309,7 @@ class ConversationExtractResponse(Transform):
         output_field: str,
         conversation_key: str = ConverseLLM.CONTENT,
         index: int = -1,
+        default: Any = _NO_DEFAULT,
     ):
         """
         Extracts a specific item (string) from a conversation (a list of strings).
@@ -1172,11 +1317,13 @@ class ConversationExtractResponse(Transform):
             input_field: The name of the field holding the conversation.
             output_field: Which field to save the result to.
             index: Which item from the conversation to extract. Default (-1) is the last item.
+            default: What to return when the item has no `conversation_key` (an error if not given).
         """
         self.input_field = input_field
         self.output_field = output_field
         self.conversation_key = conversation_key
         self.index = index
+        self.default = default
 
     @property
     def requires_fields(self) -> list[str]:
@@ -1189,6 +1336,8 @@ class ConversationExtractResponse(Transform):
     def extract_response(self, c: dict, api: ModelAPI):
         history = c[self.input_field]
         selected_history_item = history[self.index]
+        if self.default is not _NO_DEFAULT and self.conversation_key not in selected_history_item:
+            return self.default
         return selected_history_item[self.conversation_key]
 
     def __call__(self, current: list[dict], api: ModelAPI) -> list[dict]:
@@ -1280,6 +1429,7 @@ class AskPrompt(Transform):
         keep_start_with: bool = False,
         completion_kwargs: dict = {},
         reasoning_field: str | None = None,
+        conversation_field: str | None = None,
     ):
         """
         Assume we are trying to prompt-map the following data:
@@ -1317,6 +1467,8 @@ class AskPrompt(Transform):
             start_with: Optional text to start the assistant response with.
             completion_kwargs: Additional kwargs for the completion API.
             reasoning_field: Field name to store reasoning content (default: "thinking_trace").
+            conversation_field: If given, the conversation (prompt and reply) is also stored there, so that a later
+                `ConverseLLM` can continue it.
         """
         assert start_with is None or start_with_field is None, "You may only use one of [start_with, start_with_field]"
 
@@ -1336,6 +1488,7 @@ class AskPrompt(Transform):
         )
 
         self.reasoning_field = reasoning_field
+        self.conversation_field = conversation_field
 
     @property
     def requires_fields(self) -> list[str]:
@@ -1343,7 +1496,11 @@ class AskPrompt(Transform):
 
     @property
     def outputs_fields(self) -> list[str]:
-        return [self.output_field] + ([self.reasoning_field] if self.reasoning_field is not None else [])
+        return (
+            [self.output_field]
+            + ([self.reasoning_field] if self.reasoning_field is not None else [])
+            + ([self.conversation_field] if self.conversation_field is not None else [])
+        )
 
     def get_model_response(self, c: dict, api: ModelAPI):
         """Get model response with timing and logging."""
@@ -1351,7 +1508,8 @@ class AskPrompt(Transform):
         conv = self.converse_llm
 
         # Get the singular reply.
-        response_dict = conv.continue_conversation(c, api)[-1]
+        conversation = conv.continue_conversation(c, api)
+        response_dict = conversation[-1]
         response = response_dict[ConverseLLM.CONTENT]
 
         # Crop out the `start_with[_field]` unless requested otherwise.
@@ -1375,6 +1533,8 @@ class AskPrompt(Transform):
         output = {self.output_field: response}
         if self.reasoning_field is not None:
             output |= {self.reasoning_field: reasoning_content}
+        if self.conversation_field is not None:
+            output |= {self.conversation_field: conversation}
 
         return output
 
