@@ -23,3 +23,46 @@ def test_batch_ids_are_contiguous(n_examples, monkeypatch):
     db = make_db(n_examples, 5, 2, monkeypatch)
     ids = sorted(db["batch_idx"].unique())
     assert ids == list(range(len(ids)))
+
+
+def make_two_group_db():
+    rows = []
+    for batch_idx, group, example_idx in [(0, 0, 0), (1, 0, 1), (2, 1, 0), (3, 1, 1)]:
+        rows.append(
+            {
+                "dataset": "ds",
+                "split": "test",
+                "setup_id": "setup",
+                "example_idx": example_idx,
+                "batch_idx": batch_idx,
+                "annotator_group": group,
+                "annotator_id": "",
+                "status": ExampleStatus.FREE,
+                "start": None,
+                "end": None,
+            }
+        )
+    db = pd.DataFrame(rows)
+    # annotator "a" finished example 0 in group 0, annotator "b" took example 1 in group 0
+    db.loc[0, ["annotator_id", "status"]] = ["a", ExampleStatus.FINISHED]
+    db.loc[1, ["annotator_id", "status"]] = ["b", ExampleStatus.FINISHED]
+    return db
+
+
+def test_annotator_does_not_get_the_same_example_again():
+    db = make_two_group_db()
+    for seed in range(20):
+        assert crowdsourcing.select_batch(db, seed, "a") == 3
+
+
+def test_other_annotator_still_gets_any_free_example():
+    db = make_two_group_db()
+    chosen = {crowdsourcing.select_batch(db, seed, "c") for seed in range(20)}
+    assert chosen == {2, 3}
+
+
+def test_no_batch_left_when_only_taken_examples_are_free():
+    db = make_two_group_db()
+    db.loc[3, ["annotator_id", "status"]] = ["b", ExampleStatus.FINISHED]
+    with pytest.raises(ValueError):
+        crowdsourcing.select_batch(db, 0, "a")

@@ -295,8 +295,19 @@ def select_batch(db, seed, annotator_id):
             logging.info(f"Reusing batch {assigned_batch['batch_idx']}")
             return assigned_batch["batch_idx"]
 
-    # Choose from the batches with the lowest annotator group
     free_batches = db[db["status"] == ExampleStatus.FREE]
+
+    # With more annotator groups, the same example is in several batches:
+    # do not offer an example this annotator has already taken
+    if annotator_id != PREVIEW_STUDY_ID:
+        key_cols = ["dataset", "split", "setup_id", "example_idx"]
+        taken = db.loc[(db["annotator_id"] == annotator_id) & (db["status"] != ExampleStatus.FREE), key_cols]
+        if not taken.empty:
+            taken_keys = set(map(tuple, taken.to_numpy()))
+            free_keys = pd.Series(list(map(tuple, free_batches[key_cols].to_numpy())), index=free_batches.index)
+            free_batches = free_batches[~free_keys.isin(taken_keys)]
+
+    # Choose from the batches with the lowest annotator group
     eligible_batches = free_batches.groupby("batch_idx")["annotator_group"].min()
 
     eligible_batches = eligible_batches[eligible_batches == eligible_batches.min()]
