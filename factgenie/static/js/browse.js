@@ -322,8 +322,8 @@ function fetchExample(dataset, split, example_idx) {
 function getAnnotatedOutput(output, annId, annotations) {
     const setup_id = output.setup_id;
 
-    // replace newlines with any spaces around them with <br>
-    const content = output.output.replace(/\\n/g, '<br>');
+    // show the output as stored, so that the text matches the one the spans were made on
+    const content = output.output;
 
     var placeholder = $('<pre>', { id: `out-${setup_id}-${annId}-placeholder`, class: `font-mono out-placeholder out-${annId}-placeholder` });
     var annotated_content;
