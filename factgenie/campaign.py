@@ -219,6 +219,11 @@ class HumanCampaign(Campaign):
         if "batch_idx" not in df.columns:
             df["batch_idx"] = df["example_idx"]
 
+        # keep the timestamps numeric while aggregating: a batch that mixes finished and assigned rows
+        # would otherwise compare "" with floats in min/max
+        for col in ["start", "end"]:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
         grouped = df.groupby(["batch_idx"])
 
         # Aggregate the necessary columns
@@ -242,8 +247,12 @@ class HumanCampaign(Campaign):
             end=pd.NamedAgg(column="end", aggfunc="max"),
         ).reset_index()
 
-        for col in ["status", "annotator_id", "start", "end"]:
+        for col in ["status", "annotator_id"]:
             overview_df[col] = overview_df[col].astype(df[col].dtype)
+
+        # show missing timestamps as empty strings, as before
+        for col in ["start", "end"]:
+            overview_df[col] = overview_df[col].astype(object).where(overview_df[col].notnull(), "")
 
         return overview_df.to_dict(orient="records")
 
