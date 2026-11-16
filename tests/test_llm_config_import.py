@@ -57,7 +57,7 @@ def test_left_out_is_reported_with_status_200(client):
     assert answer["success"] is True
     left_out = "\n".join(answer["left_out"])
     assert "skip:" in left_out
-    assert "annotation_span_categories[0].reason_presets: reason presets" in left_out
+    assert "annotation_span_categories[0].reason_presets: not used" in left_out
     assert "mystery: unknown key" in left_out
     assert "skip" not in answer["config"]
     assert "reason_presets" not in answer["config"]["annotation_span_categories"][0]
