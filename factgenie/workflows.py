@@ -863,7 +863,8 @@ def upload_model_outputs(dataset, split, setup_id, model_outputs):
                 "split": split,
                 "setup_id": setup_id,
                 "example_idx": i,
-                "output": out,
+                # one output per line: a literal backslash-n is the way to write a line break
+                "output": out.replace("\\n", "\n"),
             }
             f.write(json.dumps(j, ensure_ascii=False) + "\n")
 
