@@ -18,6 +18,7 @@ from factgenie.annotations import AnnotationModelFactory
 from factgenie.colors import Ansi
 from factgenie.prompting import text_processing
 from factgenie.prompting.model_apis import MockingAPI, ModelAPI
+from factgenie.prompting.span_matching import locate
 from factgenie.prompting.text_processing import (
     find_all_template_keys,
     iter_sentences,
@@ -572,9 +573,11 @@ class ParseAnnotations(Transform):
         annotation_overlap_allowed: bool,
         output_validation_model: Type[BaseModel],
         annotation_granularity: str = "words",
+        span_matching: str = "exact",
     ):
         self.input_field = input_field
         self.output_field = output_field
+        self.span_matching = span_matching
         self.annotation_span_categories = annotation_span_categories
         self.annotation_overlap_allowed = annotation_overlap_allowed
         self.output_validation_model = output_validation_model
@@ -623,87 +626,35 @@ class ParseAnnotations(Transform):
         logger.info(f"Response contains {len(annotations)} annotations.")
 
         for i, annotation in enumerate(annotations):
-            annotated_span = annotation.text.lower().strip()
-
             if len(text) == 0:
                 logger.warning(f"❌ Span EMPTY.")
                 continue
 
+            annotated_span = annotation.text.strip()
+
             # Get occurrence index if available
             occurence_index = getattr(annotation, "occurence_index", None)
 
-            # find the `start` index of the error in the text
-            if self.annotation_granularity == "words":
-                # Use word boundary matching to enforce word-level annotations
-                # Escape special regex characters in the annotated span
-                escaped_span = re.escape(annotated_span)
+            match = locate(
+                text,
+                annotated_span,
+                occurrence=occurence_index,
+                granularity=self.annotation_granularity,
+                mode=self.span_matching,
+            )
+            start_pos = match.start if match else -1
+            # the saved span is the text as it is in the output, not the wording of the model
+            matched_text = text[match.start : match.end] if match else ""
 
-                # For word boundaries, we need to be more careful with special characters
-                # If the span starts or ends with non-word characters, we should not enforce word boundaries there
-                start_needs_boundary = annotated_span and annotated_span[0].isalnum()
-                end_needs_boundary = annotated_span and annotated_span[-1].isalnum()
-
-                # Create pattern with conditional word boundaries
-                pattern = ""
-                if start_needs_boundary:
-                    pattern += r"\b"
-                pattern += escaped_span
-                if end_needs_boundary:
-                    pattern += r"\b"
-
-                if occurence_index is not None:
-                    # Find all matches and select the one at the specified occurrence index
-                    matches = list(re.finditer(pattern, text.lower(), re.IGNORECASE))
-                    if 0 <= occurence_index < len(matches):
-                        start_pos = matches[occurence_index].start()
-                    elif matches:
-                        # Invalid occurrence index, fall back to first match
-                        logger.warning(
-                            f"Invalid occurrence index {occurence_index} for span '{annotated_span}'. Using first occurrence."
-                        )
-                        start_pos = matches[0].start()
-                    else:
-                        start_pos = -1
-                else:
-                    # Original behavior: find first match
-                    match = re.search(pattern, text.lower(), re.IGNORECASE)
-                    start_pos = match.start() if match else -1
-            else:
-                # Use character-level matching (original behavior)
-                if occurence_index is not None:
-                    # Find all occurrences and select the one at the specified occurrence index
-                    all_positions = []
-                    start_search = 0
-                    while True:
-                        pos = text.lower().find(annotated_span, start_search)
-                        if pos == -1:
-                            break
-                        all_positions.append(pos)
-                        start_search = pos + 1
-
-                    if 0 <= occurence_index < len(all_positions):
-                        start_pos = all_positions[occurence_index]
-                    elif all_positions:
-                        # Invalid occurrence index, fall back to first occurrence
-                        logger.warning(
-                            f"Invalid occurrence index {occurence_index} for span '{annotated_span}'. Using first occurrence."
-                        )
-                        start_pos = all_positions[0]
-                    else:
-                        start_pos = -1
-                else:
-                    # Original behavior: find first occurrence
-                    start_pos = text.lower().find(annotated_span)
-
-            if not self.annotation_overlap_allowed and start_pos != -1:
+            if not self.annotation_overlap_allowed and match:
                 # check if the annotation overlaps with any other annotation
                 for other_annotation in annotation_list:
                     other_start = other_annotation["start"]
                     other_end = other_start + len(other_annotation["text"])
 
-                    if start_pos < other_end and start_pos + len(annotated_span) > other_start:
+                    if match.start < other_end and match.end > other_start:
                         logger.warning(
-                            f"❌ Span OVERLAP: {annotated_span} ({start_pos}:{start_pos + len(annotated_span)}) overlaps with {other_annotation['text']} ({other_start}:{other_end})"
+                            f"❌ Span OVERLAP: {matched_text} ({match.start}:{match.end}) overlaps with {other_annotation['text']} ({other_start}:{other_end})"
                         )
                         continue
 
@@ -719,6 +670,7 @@ class ParseAnnotations(Transform):
 
             # Save the start position of the annotation
             annotation_d["start"] = start_pos
+            annotation_d["text"] = matched_text
 
             try:
                 annotation_type_str = self.annotation_span_categories[annotation_d["type"]]["name"]
@@ -726,12 +678,12 @@ class ParseAnnotations(Transform):
                 logger.error(f"Annotation type {annotation_d['type']} not found in the annotation_span_categories.")
                 continue
 
-            if start_pos == 0 and start_pos + len(annotated_span) == 0:
+            if start_pos == 0 and len(matched_text) == 0:
                 logger.warning(f"❌ Span EMPTY.")
                 continue
 
             logger.info(
-                f'[\033[32m\033[1m{annotation_type_str}\033[0m] "\033[32m{annotation.text}\033[0m" ({start_pos}:{start_pos + len(annotation.text)})'
+                f'[\033[32m\033[1m{annotation_type_str}\033[0m] "\033[32m{matched_text}\033[0m" ({match.start}:{match.end})'
             )
 
             annotation_list.append(annotation_d)
