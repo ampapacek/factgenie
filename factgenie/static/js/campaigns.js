@@ -1,4 +1,169 @@
 const available_data = window.available_data;
+let openRouterValidationTimer = null;
+let openRouterValidationRequestId = 0;
+
+function setOpenRouterModelStatus(message, level) {
+    const statusElem = $("#openrouter-model-status");
+    if (statusElem.length === 0) {
+        return;
+    }
+
+    statusElem
+        .removeClass("d-none text-muted text-success text-warning text-danger")
+        .addClass(level)
+        .text(message);
+}
+
+function clearOpenRouterModelStatus() {
+    const statusElem = $("#openrouter-model-status");
+    if (statusElem.length === 0) {
+        return;
+    }
+
+    statusElem
+        .removeClass("text-success text-warning text-danger")
+        .addClass("d-none text-muted")
+        .text("");
+}
+
+function scheduleOpenRouterValidation() {
+    if (openRouterValidationTimer) {
+        clearTimeout(openRouterValidationTimer);
+    }
+
+    const provider = $("#api-provider").val();
+    const modelName = $("#model-name").val().trim();
+
+    if (provider !== "openrouter") {
+        clearOpenRouterModelStatus();
+        return;
+    }
+
+    if (modelName.length === 0) {
+        setOpenRouterModelStatus("Enter an OpenRouter model name to validate it while typing.", "text-muted");
+        return;
+    }
+
+    setOpenRouterModelStatus("Checking OpenRouter model availability...", "text-muted");
+    openRouterValidationTimer = setTimeout(function () {
+        validateOpenRouterModel(
+            {
+                apiProvider: provider,
+                modelName: modelName,
+            },
+            {
+                showAlerts: false,
+                allowLookupFailure: false,
+                updateStatus: true,
+            }
+        );
+    }, 350);
+}
+
+function submitLLMCampaignCreate(campaignId, campaignData, config) {
+    $.post({
+        url: `${url_prefix}/${mode}/create`,
+        contentType: 'application/json',
+        data: JSON.stringify({
+            campaignId: campaignId,
+            campaignData: campaignData,
+            config: config
+        }),
+        success: function (response) {
+            console.log(response);
+
+            if (response.success !== true) {
+                alert(response.error);
+            } else {
+                window.location.href = `${url_prefix}/${mode}`;
+            }
+        }
+    });
+}
+
+function validateOpenRouterModel(config, options) {
+    options = options || {};
+    const requestId = ++openRouterValidationRequestId;
+
+    $.post({
+        url: `${url_prefix}/llm_campaign/validate_model`,
+        contentType: 'application/json',
+        data: JSON.stringify({
+            provider: config.apiProvider,
+            model: config.modelName,
+        }),
+        success: function (response) {
+            console.log(response);
+
+            if (options.updateStatus && requestId !== openRouterValidationRequestId) {
+                return;
+            }
+
+            if (response.success !== true) {
+                if (options.updateStatus) {
+                    setOpenRouterModelStatus(response.error || "Failed to validate the OpenRouter model.", "text-danger");
+                }
+                if (options.showAlerts) {
+                    alert(response.error || "Failed to validate the OpenRouter model.");
+                }
+                return;
+            }
+
+            if (response.lookup_failed) {
+                if (options.updateStatus) {
+                    setOpenRouterModelStatus(
+                        response.message || "Could not verify OpenRouter model availability.",
+                        "text-warning"
+                    );
+                }
+                if (options.showAlerts) {
+                    alert(response.message || "Could not verify OpenRouter model availability. Proceeding anyway.");
+                }
+                if (options.allowLookupFailure && options.onValid) {
+                    options.onValid();
+                }
+                return;
+            }
+
+            if (!response.available) {
+                // the model list can lag behind new models, so an unknown name only warns
+                const warning = response.message || "OpenRouter model was not found in the model list.";
+                if (options.updateStatus) {
+                    setOpenRouterModelStatus(warning, "text-warning");
+                }
+                if (options.showAlerts && options.onValid && confirm(`${warning}\n\nCreate the campaign anyway?`)) {
+                    options.onValid();
+                }
+                return;
+            }
+
+            if (options.updateStatus) {
+                setOpenRouterModelStatus(response.message || "OpenRouter model is available.", "text-success");
+            }
+            if (options.onValid) {
+                options.onValid();
+            }
+        },
+        error: function (error) {
+            const message = (error.responseJSON && error.responseJSON.error)
+                || "Could not verify OpenRouter model availability. Proceeding anyway.";
+
+            if (options.updateStatus && requestId !== openRouterValidationRequestId) {
+                return;
+            }
+
+            if (options.updateStatus) {
+                setOpenRouterModelStatus(message, "text-warning");
+            }
+            if (options.showAlerts) {
+                alert(message);
+            }
+            if (options.allowLookupFailure && options.onValid) {
+                options.onValid();
+            }
+        }
+    });
+}
 
 function clearCampaign(campaignId) {
     // ask for confirmation
@@ -50,7 +215,7 @@ function createLLMCampaign() {
     // const llmConfig = $('#llmConfig').val();
 
     const config = gatherConfig();
-    var campaignData = gatherSelectedCombinations();
+    const campaignData = gatherSelectedCombinations();
 
     // if no annotation categories are created, show an alert
     if (mode != "llm_gen" && config.annotationSpanCategories.length == 0) {
@@ -64,24 +229,19 @@ function createLLMCampaign() {
         return;
     }
 
-    $.post({
-        url: `${url_prefix}/${mode}/create`,
-        contentType: 'application/json', // Specify JSON content type
-        data: JSON.stringify({
-            campaignId: campaignId,
-            campaignData: campaignData,
-            config: config
-        }),
-        success: function (response) {
-            console.log(response);
-
-            if (response.success !== true) {
-                alert(response.error);
-            } else {
-                window.location.href = `${url_prefix}/${mode}`;
+    if (config.apiProvider === "openrouter") {
+        validateOpenRouterModel(config, {
+            showAlerts: true,
+            allowLookupFailure: true,
+            updateStatus: true,
+            onValid: function () {
+                submitLLMCampaignCreate(campaignId, campaignData, config);
             }
-        }
-    });
+        });
+        return;
+    }
+
+    submitLLMCampaignCreate(campaignId, campaignData, config);
 }
 
 function createHumanCampaign() {
@@ -714,4 +874,9 @@ function updateLLMMetricConfig() {
         const start_with = cfg.start_with;
         $("#start-with").val(start_with);
     }
+
+    scheduleOpenRouterValidation();
 }
+
+$("#api-provider").on("change", scheduleOpenRouterValidation);
+$("#model-name").on("input", scheduleOpenRouterValidation);
