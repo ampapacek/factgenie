@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""
+The campaign config in one place: which keys a campaign config of each mode has, how they are checked, and their
+defaults.
+
+Stored configs (`metadata.json`, the YAML files in `factgenie/config/`) use snake_case; only the web form sends
+camelCase, and `from_form` is the one place that translates it.
+
+- `from_form(payload, mode, base=None, warnings=None)`: a form payload laid over a loaded YAML config.
+- `normalize(config, mode, warnings=None)`: a stored-spelling config (YAML file, CLI, edit dialog).
+- `complete(config, mode)`: fills defaults on load; never raises.
+- `llm_subset(config)`: the part of a crowdsourcing config an LLM evaluation campaign can use.
+
+`from_form` and `normalize` collect every problem and raise one `ConfigError`. Unknown keys are not problems: they
+are kept (or ignored, for a form key) and reported as "<path>: unknown key" in the optional `warnings` list.
+"""
+import copy
+import math
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+
+CROWDSOURCING = "crowdsourcing"
+LLM_EVAL = "llm_eval"
+LLM_GEN = "llm_gen"
+MODES = (CROWDSOURCING, LLM_EVAL, LLM_GEN)
+
+C = (CROWDSOURCING,)
+E = (LLM_EVAL,)
+CE = (CROWDSOURCING, LLM_EVAL)
+EG = (LLM_EVAL, LLM_GEN)
+
+# Switch: when True, an unknown key is a problem (`ConfigError`) instead of a warning.
+UNKNOWN_KEY_IS_ERROR = False
+
+# Form keys the browser sends that no server code reads.
+IGNORED_FORM_KEYS = {"purpose"}
+
+SORT_ORDERS = ("shuffle-all", "sort-example-ids-shuffle-setups", "sort-example-ids-keep-setups", "keep-all")
+SERVICES = ("local", "prolific", "mturk")
+GRANULARITIES = ("words", "chars")
+
+
+class _Required:
+    def __repr__(self):
+        return "REQUIRED"
+
+
+class _Absent:
+    def __repr__(self):
+        return "ABSENT"
+
+
+REQUIRED = _Required()  # no default: the key must be given
+ABSENT = _Absent()  # no default: the key may be missing and is not filled
+
+
+class ByMode(dict):
+    """A default that depends on the mode."""
+
+
+class ConfigError(ValueError):
+    """A campaign config that is not valid. `problems` lists each problem as "<path>: <message>"."""
+
+    def __init__(self, problems):
+        self.problems = list(problems)
+        n = len(self.problems)
+        lines = [f"Campaign config is not valid ({n} problem{'' if n == 1 else 's'}):"]
+        lines += [f"- {p}" for p in self.problems]
+        super().__init__("\n".join(lines))
+
+
+class _Report:
+    def __init__(self, mode):
+        self.mode = mode
+        self.problems = []
+        self.warnings = []
+
+    def problem(self, path, message):
+        self.problems.append(f"{path}: {message}")
+
+    def unknown_key(self, path):
+        # The one place that decides what an unknown key is.
+        (self.problems if UNKNOWN_KEY_IS_ERROR else self.warnings).append(f"{path}: unknown key")
+
+    def finish(self, warnings):
+        if warnings is not None:
+            warnings.extend(self.warnings)
+        if self.problems:
+            raise ConfigError(self.problems)
+
+
+# -----------------
+# Checks: each takes (value, path, report) and returns the value to store.
+# -----------------
+
+
+def _is_number(value):
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return math.isfinite(value)
+    if isinstance(value, str):
+        try:
+            return math.isfinite(float(value))
+        except ValueError:
+            return False
+    return False
+
+
+def _text_or_null(value, path, report):
+    if value is not None and not isinstance(value, str):
+        report.problem(path, "must be a string or null")
+    return value
+
+
+def _non_empty_string(value, path, report):
+    if not isinstance(value, str) or not value.strip():
+        report.problem(path, "must be a non-empty string")
+    return value
+
+
+def _positive_int(value, path, report):
+    if isinstance(value, bool) or not isinstance(value, int):
+        report.problem(path, "must be an integer")
+    elif value < 1:
+        report.problem(path, f"must be at least 1 ({value})")
+    return value
+
+
+def _bool(value, path, report):
+    if not isinstance(value, bool):
+        report.problem(path, "must be true or false")
+    return value
+
+
+def _one_of(values):
+    def check(value, path, report):
+        if value not in values:
+            report.problem(path, f"must be one of {', '.join(values)} ({value!r})")
+        return value
+
+    return check
+
+
+def _free_dict(value, path, report):
+    if not isinstance(value, dict):
+        report.problem(path, "must be a mapping")
+    return value
+
+
+def _list_of(check_item):
+    def check(value, path, report):
+        if not isinstance(value, list):
+            report.problem(path, "must be a list")
+            return value
+        return [check_item(item, f"{path}[{i}]", report) for i, item in enumerate(value)]
+
+    return check
+
+
+def _element(fields, check_whole=None):
+    """A mapping with known fields; `fields` maps a field name to (check, required)."""
+
+    def check(value, path, report):
+        if not isinstance(value, dict):
+            report.problem(path, "must be a mapping")
+            return value
+        out = dict(value)
+        for name, (field_check, required) in fields.items():
+            if name in out:
+                out[name] = field_check(out[name], f"{path}.{name}", report)
+            elif required:
+                report.problem(f"{path}.{name}", "required")
+        for name in out:
+            if name not in fields:
+                report.unknown_key(f"{path}.{name}")
+        if check_whole is not None:
+            check_whole(out, path, report)
+        return out
+
+    return check
+
+
+def _string(value, path, report):
+    if not isinstance(value, str):
+        report.problem(path, "must be a string")
+    return value
+
+
+def _number(value, path, report):
+    if not _is_number(value):
+        report.problem(path, "must be a number")
+    return value
+
+
+def _string_list(value, path, report):
+    return _list_of(_string)(value, path, report)
+
+
+def _slider_range(slider, path, report):
+    lo, hi, step = slider.get("min"), slider.get("max"), slider.get("step")
+    if _is_number(lo) and _is_number(hi) and float(lo) >= float(hi):
+        report.problem(path, f"min must be below max ({lo} >= {hi})")
+    if _is_number(step) and float(step) <= 0:
+        report.problem(path, f"step must be above 0 ({step})")
+
+
+CATEGORY_FIELDS = {
+    "name": (_non_empty_string, True),
+    "color": (_non_empty_string, True),
+    "description": (_text_or_null, False),
+}
+
+_category = _element(CATEGORY_FIELDS)
+_option = _element({"label": (_string, True), "values": (_string_list, True)})
+_slider = _element(
+    {"label": (_string, True), "min": (_number, True), "max": (_number, True), "step": (_number, True)},
+    check_whole=_slider_range,
+)
+
+
+def _categories(value, path, report):
+    value = _list_of(_category)(value, path, report)
+    if report.mode == LLM_EVAL and isinstance(value, list) and not value:
+        report.problem(path, "needs at least one category")
+    return value
+
+
+def _view_width(value, path, report):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 100:
+        report.problem(path, f"must be a number above 0 and below 100 ({value!r})")
+    return value
+
+
+def _api_provider(value, path, report):
+    if not isinstance(value, str) or not value:
+        report.problem(path, "must be a non-empty string")
+        return value
+    # imported here, so this module stays importable without the model libraries
+    from factgenie.models import ModelFactory
+
+    name = value
+    for suffix in ("_metric", "_gen"):  # deprecated suffixes, accepted
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    known = ModelFactory.get_model_apis()
+    if name not in known:
+        report.problem(path, f"must be one of {', '.join(sorted(known))} ({value!r})")
+    return value
+
+
+def _prompt_strat(value, path, report):
+    # imported here, so this module stays importable without the model libraries
+    from factgenie.models import ModelFactory
+
+    known = ModelFactory.get_prompt_strategies()[report.mode]
+    if value not in known:
+        report.problem(path, f"must be one of {', '.join(sorted(known))} ({value!r})")
+    return value
+
+
+# -----------------
+# Form values
+# -----------------
+
+_MISSING = object()
+
+
+def _form_int(value):
+    """Form ints arrive as text; an empty field means "not given"."""
+    if value is None or value == "":
+        return _MISSING
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return value
+    return value
+
+
+# -----------------
+# The key table
+# -----------------
+
+
+@dataclass(frozen=True)
+class Key:
+    name: str  # stored (snake_case) name
+    form: Optional[str]  # name in the form payload, None if the form has no field
+    modes: tuple
+    check: Callable
+    default: Any = ABSENT
+    note: str = ""
+    form_parse: Optional[Callable] = None  # turns a form value into a stored one
+    alias_of: Optional[str] = None  # deprecated name of another key
+
+    def default_for(self, mode):
+        return self.default.get(mode, ABSENT) if isinstance(self.default, ByMode) else self.default
+
+
+_ROWS = [
+    Key("annotator_instructions", "annotatorInstructions", C, _text_or_null, "No instructions needed :)"),
+    Key("final_message", "finalMessage", C, _text_or_null, None),
+    Key("examples_per_batch", "examplesPerBatch", C, _positive_int, 10, form_parse=_form_int),
+    Key("annotators_per_example", "annotatorsPerExample", C, _positive_int, 1, form_parse=_form_int),
+    Key("idle_time", "idleTime", C, _positive_int, 120, "minutes", form_parse=_form_int),
+    Key("service", "service", C, _one_of(SERVICES), REQUIRED),
+    Key("sort_order", "sortOrder", C, _one_of(SORT_ORDERS), REQUIRED),
+    Key("annotate_reason", "annotateReason", C, _bool, False),
+    Key("annotation_granularity", "annotationGranularity", CE, _one_of(GRANULARITIES), "words"),
+    Key("annotation_overlap_allowed", "annotationOverlapAllowed", CE, _bool, False),
+    Key(
+        "annotation_span_categories",
+        "annotationSpanCategories",
+        CE,
+        _categories,
+        ByMode({CROWDSOURCING: [], LLM_EVAL: REQUIRED}),
+    ),
+    Key("flags", "flags", C, _list_of(_non_empty_string), []),
+    Key("text_fields", "textFields", C, _list_of(_non_empty_string), []),
+    Key("options", "options", C, _list_of(_option), []),
+    Key("sliders", "sliders", C, _list_of(_slider), [], "numbers or numeric strings, stored as sent"),
+    Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
+    Key("api_provider", "apiProvider", EG, _api_provider, REQUIRED),
+    Key("type", None, EG, _non_empty_string, ABSENT, "deprecated", alias_of="api_provider"),
+    Key("model", "modelName", EG, _non_empty_string, REQUIRED),
+    Key("prompt_template", "promptTemplate", EG, _non_empty_string, REQUIRED),
+    Key("prompt_strat", "promptStrat", EG, _prompt_strat, "default"),
+    Key("system_msg", "systemMessage", EG, _text_or_null, None),
+    Key("api_url", "apiUrl", EG, _text_or_null, None),
+    Key("model_args", "modelArguments", EG, _free_dict, {}, "inner keys are not checked"),
+    Key("extra_args", "extraArguments", EG, _free_dict, {}, "inner keys are not checked"),
+    Key("start_with", "startWith", (LLM_GEN,), _text_or_null, None),
+]
+
+KEYS = {row.name: row for row in _ROWS}
+_FORM_KEYS = {row.form: row for row in _ROWS if row.form}
+
+
+def _has_default(default):
+    return default is not REQUIRED and default is not ABSENT
+
+
+def _normalize(config, report):
+    mode = report.mode
+    out = dict(config)
+
+    for row in KEYS.values():
+        if row.alias_of and row.name in out and mode in row.modes:
+            if row.alias_of in out:
+                del out[row.name]
+                report.warnings.append(f"{row.name}: deprecated, ignored because {row.alias_of} is set")
+            else:
+                out = {(row.alias_of if k == row.name else k): v for k, v in out.items()}
+                report.warnings.append(f"{row.name}: deprecated, renamed to {row.alias_of}")
+
+    for key, value in list(out.items()):
+        row = KEYS.get(key)
+        if row is None or mode not in row.modes:
+            report.unknown_key(key)
+            continue
+        default = row.default_for(mode)
+        if value is None and _has_default(default) and default is not None:
+            out[key] = copy.deepcopy(default)
+            continue
+        out[key] = row.check(value, key, report)
+
+    for row in KEYS.values():
+        if mode not in row.modes or row.name in out or row.alias_of:
+            continue
+        default = row.default_for(mode)
+        if default is REQUIRED:
+            report.problem(row.name, "required")
+        elif default is not ABSENT:
+            out[row.name] = copy.deepcopy(default)
+
+    return out
+
+
+def normalize(config, mode, warnings=None):
+    """Check a stored-spelling config and fill its defaults. Raises `ConfigError` listing every problem."""
+    if mode not in MODES:
+        return config
+    report = _Report(mode)
+    if not isinstance(config, dict):
+        report.problem("(config)", "must be a mapping")
+        report.finish(warnings)  # raises
+    out = _normalize(config, report)
+    report.finish(warnings)
+    return out
+
+
+def from_form(payload, mode, base=None, warnings=None):
+    """Turn a form payload (camelCase) into a stored config, laid over `base` (the loaded YAML, snake_case)."""
+    if mode not in MODES:
+        return payload
+    report = _Report(mode)
+    payload = payload or {}
+    base = base or {}
+    if not isinstance(payload, dict):
+        report.problem("(form)", "must be a mapping")
+    if not isinstance(base, dict):
+        report.problem("(base config)", "must be a mapping")
+    if report.problems:
+        report.finish(warnings)  # raises
+
+    given = {}
+    for form_key, value in payload.items():
+        if form_key in IGNORED_FORM_KEYS:
+            continue
+        row = _FORM_KEYS.get(form_key)
+        if row is None:
+            report.unknown_key(form_key)
+            continue
+        if mode not in row.modes:
+            # the form sends some fields in modes that do not use them
+            continue
+        if row.form_parse is not None:
+            value = row.form_parse(value)
+            if value is _MISSING:
+                continue
+        given[row.name] = value
+
+    out = _normalize({**base, **given}, report)
+    report.finish(warnings)
+    return out
+
+
+def complete(config, mode):
+    """Fill the defaults of a loaded config. Never raises; unknown and broken keys are kept as they are."""
+    if mode not in MODES or not isinstance(config, dict):
+        return config
+    out = dict(config)
+    for row in KEYS.values():
+        if mode not in row.modes:
+            continue
+        default = row.default_for(mode)
+        if not _has_default(default):
+            continue
+        if row.name not in out or (out[row.name] is None and default is not None):
+            out[row.name] = copy.deepcopy(default)
+    return out
+
+
+def llm_subset(config):
+    """
+    The part of a normalized crowdsourcing config that an LLM evaluation campaign can use.
+    Returns (subset, left_out), where left_out lists each key that was not taken as "<key>: <why>".
+    """
+    subset, left_out = {}, []
+    for key, value in config.items():
+        if key == "annotator_instructions":
+            subset["system_msg"] = value
+        elif key == "annotate_reason":
+            subset.setdefault("extra_args", {})["with_reason"] = bool(value)
+        elif key == "annotation_span_categories":
+            categories = []
+            for i, category in enumerate(value or []):
+                categories.append({k: v for k, v in category.items() if k in CATEGORY_FIELDS})
+                for k in category:
+                    if k not in CATEGORY_FIELDS:
+                        left_out.append(f"{key}[{i}].{k}: not used by LLM evaluation")
+            subset[key] = categories
+        elif key in KEYS and LLM_EVAL in KEYS[key].modes:
+            subset[key] = copy.deepcopy(value)
+        elif key in KEYS:
+            left_out.append(f"{key}: not used by LLM evaluation")
+        else:
+            left_out.append(f"{key}: unknown key")
+    return subset, left_out
