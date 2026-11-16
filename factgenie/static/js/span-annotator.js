@@ -162,7 +162,7 @@ class SpanAnnotator {
                 const span = `<span class="annotatable" 
                     data-index="${currentIndex}" 
                     data-content="${this._escapeAttr(part)}"
-                    data-whitespace="${this._escapeAttr(whitespace)}">${this._escapeHtml(part)}<span class="whitespace">${whitespace === '\n' ? '<br>' : this._escapeHtml(whitespace)}</span></span>`;
+                    data-whitespace="${this._escapeAttr(whitespace)}">${this._escapeHtml(part)}<span class="whitespace">${this._escapeHtml(whitespace).replace(/\n/g, '<br>')}</span></span>`;
 
                 currentIndex += fullContent.length;
                 return span;
@@ -539,7 +539,7 @@ class SpanAnnotator {
                     // add right padding to the last span in the annotation
                     if (this.granularity === 'words') {
                         const char = $span.attr('data-whitespace');
-                        if (char !== '\n') {
+                        if (!char.includes('\n')) {
                             $('.whitespace', $span).addClass('whitespace-hidden');
                             $span.css('margin-right', '9px');
                         }
