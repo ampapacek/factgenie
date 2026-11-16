@@ -32,6 +32,7 @@ import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, INPUT_DIR, PACKAGE_DIR, STATIC_DIR, TEMPLATES_DIR
 from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
 from factgenie.models import ModelFactory
+from factgenie.prompting import extra_fields
 
 app = Flask("factgenie", template_folder=TEMPLATES_DIR, static_folder=STATIC_DIR)
 app.db = {}
@@ -603,6 +604,23 @@ def llm_campaign_create():
         return utils.error(f"Error while creating campaign: {e}")
 
     return jsonify(success=True, warnings=warnings)
+
+
+@app.route("/llm_eval/extra_fields_prompt", methods=["POST"])
+@login_required
+def llm_eval_extra_fields_prompt():
+    """The default follow-up prompt for the extra fields of a form payload (camelCase keys, as the form sends them)."""
+    data = request.get_json() or {}
+    config = {
+        "flags": data.get("flags"),
+        "options": data.get("options"),
+        "sliders": data.get("sliders"),
+        "text_fields": data.get("textFields"),
+    }
+    with_context = data.get("promptStrat") == "sentence_split"
+    # `{annotations}` is what a saved prompt uses for the model's annotations; the strategy fills in its own field
+    prompt = extra_fields.followup_prompt(config, with_context, annotations_field="annotations")
+    return jsonify(prompt=prompt, enabled=extra_fields.enabled(config))
 
 
 @app.route("/llm_eval/detail/<campaign_id>", methods=["GET", "POST"])
