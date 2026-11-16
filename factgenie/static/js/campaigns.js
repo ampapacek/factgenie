@@ -404,6 +404,7 @@ function gatherConfig() {
         config.sliders = getSliders();
         config.textFields = getKeys($("#textFields"));
         config.outputFormat = $("#outputFormat").val();
+        config.citationDisplay = $("#citationDisplay").val();
         config.annotationView = $("#annotationView").val();
         config.viewSwitch = $("#viewSwitch").val();
     } else if (window.mode == "llm_eval" || window.mode == "llm_gen") {
@@ -739,6 +740,7 @@ function updateCrowdsourcingConfig() {
         $("#annotationOverlapAllowed").prop("checked", false);
         $("#annotateReason").prop("checked", false);
         $("#outputFormat").val("plain");
+        $("#citationDisplay").val("");
         $("#annotationView").val("rendered");
         $("#viewSwitch").val("readonly");
         $("#annotation-span-categories").empty();
@@ -778,6 +780,7 @@ function updateCrowdsourcingConfig() {
     $("#service").val(service);
     $("#sortOrder").val(sortOrder);
     $("#outputFormat").val(cfg.output_format ?? "plain");
+    $("#citationDisplay").val(cfg.citation_display ?? "");
     $("#annotationView").val(cfg.annotation_view ?? "rendered");
     $("#viewSwitch").val(cfg.view_switch ?? "readonly");
     $("#annotation-span-categories").empty();

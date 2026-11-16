@@ -40,6 +40,7 @@ SORT_ORDERS = ("shuffle-all", "sort-example-ids-shuffle-setups", "sort-example-i
 SERVICES = ("local", "prolific", "mturk")
 GRANULARITIES = ("words", "chars")
 OUTPUT_FORMATS = ("plain", "markdown")
+CITATION_DISPLAYS = ("superscript", "none")
 ANNOTATION_VIEWS = ("rendered", "raw")
 VIEW_SWITCHES = ("off", "readonly", "full")
 
@@ -141,6 +142,15 @@ def _one_of(values):
     def check(value, path, report):
         if value not in values:
             report.problem(path, f"must be one of {', '.join(values)} ({value!r})")
+        return value
+
+    return check
+
+
+def _one_of_or_null(values):
+    def check(value, path, report):
+        if value is not None and value not in values:
+            report.problem(path, f"must be one of {', '.join(values)} or null ({value!r})")
         return value
 
     return check
@@ -319,6 +329,11 @@ def _prompt_strat(value, path, report):
 _MISSING = object()
 
 
+def _form_select_or_null(value):
+    """An empty select means null (unset)."""
+    return None if value == "" else value
+
+
 def _form_int(value):
     """Form ints arrive as text; an empty field means "not given"."""
     if value is None or value == "":
@@ -377,6 +392,15 @@ _ROWS = [
         "extra_fields_prompt_template", "extraFieldsPromptTemplate", E, _text_or_null, None, "empty: the default prompt"
     ),
     Key("output_format", "outputFormat", C, _one_of(OUTPUT_FORMATS), "plain", "how the outputs are shown"),
+    Key(
+        "citation_display",
+        "citationDisplay",
+        C,
+        _one_of_or_null(CITATION_DISPLAYS),
+        None,
+        "null: superscripts in a rendered view",
+        form_parse=_form_select_or_null,
+    ),
     Key("annotation_view", "annotationView", C, _one_of(ANNOTATION_VIEWS), "rendered", "the view to annotate in"),
     Key("view_switch", "viewSwitch", C, _one_of(VIEW_SWITCHES), "readonly", "switch to the other view"),
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
@@ -557,4 +581,13 @@ def dataset_rendering(dataset_config, warnings=None):
             )
         output_format = "plain"
     out["output_format"] = output_format
+    citation_display = dataset_config.get("citation_display")
+    if citation_display is not None and citation_display not in CITATION_DISPLAYS:
+        if warnings is not None:
+            warnings.append(
+                f"citation_display: must be one of {', '.join(CITATION_DISPLAYS)} or null ({citation_display!r}),"
+                " using 'superscript'"
+            )
+        citation_display = "superscript"
+    out["citation_display"] = citation_display
     return out

@@ -84,6 +84,7 @@ UPSTREAM_C = {
     "sort_order": "keep-all",
     "text_fields": ["Comment"],
     "output_format": "plain",
+    "citation_display": None,
     "annotation_view": "rendered",
     "view_switch": "readonly",
 }
@@ -415,6 +416,7 @@ def test_llm_subset():
             "sort_order: not used by LLM evaluation",
             "data_view_width: not used by LLM evaluation",
             "output_format: not used by LLM evaluation",
+            "citation_display: not used by LLM evaluation",
             "annotation_view: not used by LLM evaluation",
             "view_switch: not used by LLM evaluation",
         ]

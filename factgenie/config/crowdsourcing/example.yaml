@@ -51,6 +51,11 @@ text_fields: []
 # Spans are always saved on the output text as stored.
 # output_format: plain (the text as stored) or markdown (headings, lists, tables, bold, links)
 output_format: plain
+# citation_display: citation markers such as [^S7] or [S7] (1 to 3 capital letters and a number): superscript (a
+# small number that points to the source), none (shown as written) or null (superscripts unless the format is plain).
+# A superscript points to the source in the input panel: the list item whose <code> starts with "[S7]", else the 7th
+# item of the first numbered list.
+citation_display: null
 # annotation_view: the view annotators annotate in when the output is rendered: rendered or raw
 annotation_view: rendered
 # view_switch: a switch to the other view: off, readonly (the other view can only be looked at) or full

@@ -190,21 +190,30 @@
                     the text as stored.</small>
                 </div>
                 <div class="row g-2">
-                  <div class="col-md-4">
+                  <div class="col-md-3">
                     <label for="outputFormat" class="small text-muted">Format</label>
                     <select class="form-select" id="outputFormat" name="outputFormat">
                       <option value="plain">Plain text</option>
                       <option value="markdown">Markdown</option>
                     </select>
                   </div>
-                  <div class="col-md-4">
+                  <div class="col-md-3">
+                    <label for="citationDisplay" class="small text-muted">Citation markers</label>
+                    <select class="form-select" id="citationDisplay" name="citationDisplay"
+                      title="Markers such as [^S7] or [S7]. Unset: superscripts when the format is not plain text.">
+                      <option value="">Unset</option>
+                      <option value="superscript">Superscript</option>
+                      <option value="none">None</option>
+                    </select>
+                  </div>
+                  <div class="col-md-3">
                     <label for="annotationView" class="small text-muted">Annotate in the view</label>
                     <select class="form-select" id="annotationView" name="annotationView">
                       <option value="rendered">Rendered</option>
                       <option value="raw">Raw</option>
                     </select>
                   </div>
-                  <div class="col-md-4">
+                  <div class="col-md-3">
                     <label for="viewSwitch" class="small text-muted">Switch to the other view</label>
                     <select class="form-select" id="viewSwitch" name="viewSwitch">
                       <option value="off">Off</option>
