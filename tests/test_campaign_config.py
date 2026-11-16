@@ -97,6 +97,11 @@ UPSTREAM_E = {
     "prompt_strat": "default",
     "prompt_template": "Find errors in {text}.",
     "system_msg": "",
+    "flags": [],
+    "options": [],
+    "sliders": [],
+    "text_fields": [],
+    "extra_fields_prompt_template": None,
 }
 UPSTREAM_G = {
     "api_provider": "openai",
@@ -390,6 +395,10 @@ def test_llm_subset():
         "annotation_granularity": "words",
         "annotation_overlap_allowed": False,
         "annotation_span_categories": [CATEGORY],
+        "flags": UPSTREAM_C["flags"],
+        "options": UPSTREAM_C["options"],
+        "sliders": UPSTREAM_C["sliders"],
+        "text_fields": UPSTREAM_C["text_fields"],
     }
     assert sorted(left_out) == sorted(
         [
@@ -397,13 +406,9 @@ def test_llm_subset():
             "annotators_per_example: not used by LLM evaluation",
             "examples_per_batch: not used by LLM evaluation",
             "final_message: not used by LLM evaluation",
-            "flags: not used by LLM evaluation",
             "idle_time: not used by LLM evaluation",
-            "options: not used by LLM evaluation",
             "service: not used by LLM evaluation",
-            "sliders: not used by LLM evaluation",
             "sort_order: not used by LLM evaluation",
-            "text_fields: not used by LLM evaluation",
             "data_view_width: not used by LLM evaluation",
         ]
     )
