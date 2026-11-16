@@ -14,6 +14,7 @@ import pandas as pd
 from flask import jsonify
 from jinja2 import Template
 
+import factgenie.annotation_record as annotation_record
 import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 import factgenie.workflows as workflows
@@ -414,20 +415,12 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
                 force_reload=False,
             )["output"]
 
-            annotations = ann["annotations"]
-            # remove empty annotations
-            annotations = [a for a in annotations if a["text"]]
-
-            res = {
-                "annotations": annotations,
-                "flags": ann["flags"],
-                "options": ann["options"],
-                "sliders": ann["sliders"],
-                "text_fields": ann["textFields"],
-                "time_last_saved": ann.get("timeLastSaved"),
-                "time_last_accessed": ann.get("timeLastAccessed"),
-                "output": output,
-            }
+            problems = []
+            res = annotation_record.from_submission(ann, output, campaign.metadata["config"], problems)
+            for problem in problems:
+                logger.warning(
+                    f"Annotation saved with a problem: {campaign_id}, batch {batch_idx}, example {i}: {problem}"
+                )
             # save the record to a JSONL file
             workflows.save_record(
                 mode=CampaignMode.CROWDSOURCING,
