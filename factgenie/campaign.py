@@ -8,7 +8,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from factgenie import CAMPAIGN_DIR
+from factgenie import CAMPAIGN_DIR, campaign_config
 
 logger = logging.getLogger("factgenie")
 
@@ -97,6 +97,8 @@ class Campaign:
     def load_metadata(self):
         with open(self.metadata_path) as f:
             self.metadata = json.load(f)
+        if "config" in self.metadata:
+            self.metadata["config"] = campaign_config.complete(self.metadata["config"], self.metadata.get("mode"))
 
     def clear_all_outputs(self):
         # remove files

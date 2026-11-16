@@ -7,6 +7,7 @@ import pytest
 from test_campaign_config import FORM_C, FORM_E, UPSTREAM_E
 
 import factgenie.utils as utils
+import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR
 from factgenie.app import app
 
@@ -101,3 +102,19 @@ def test_edit_keeps_unknown_key_and_returns_warning(client, tmp_campaign):
     assert answer["warnings"] == ["save_mod: unknown key"]
     with open(os.path.join(tmp_campaign, "metadata.json")) as f:
         assert json.load(f)["config"]["save_mod"] == "x"
+
+
+def test_load_fills_defaults_and_leaves_the_file_alone(tmp_campaign):
+    metadata_path = os.path.join(tmp_campaign, "metadata.json")
+    with open(metadata_path) as f:
+        metadata = json.load(f)
+    del metadata["config"]["prompt_strat"]
+    metadata["config"]["save_mod"] = "x"
+    with open(metadata_path, "w") as f:
+        json.dump(metadata, f, indent=4)
+
+    campaign = workflows.load_campaign(app, campaign_id=TMP_CAMPAIGN)
+    assert campaign.metadata["config"]["prompt_strat"] == "default"
+    assert campaign.metadata["config"]["save_mod"] == "x"
+    with open(metadata_path) as f:
+        assert "prompt_strat" not in json.load(f)["config"]
