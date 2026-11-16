@@ -40,8 +40,6 @@ app.db["annotation_index_cache"] = {}
 app.db["output_index"] = None
 app.db["output_index_cache"] = {}
 app.db["lock"] = threading.Lock()
-app.db["running_campaigns"] = set()
-app.db["announcers"] = {}
 app.wsgi_app = ProxyFix(app.wsgi_app, x_host=1)
 
 logger = logging.getLogger("factgenie")

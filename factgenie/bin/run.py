@@ -349,17 +349,12 @@ def run_llm_campaign(campaign_id: str):
     """
     Run a LLM campaign by id.
     """
-    from factgenie import llm_campaign, workflows
+    from factgenie import llm_runs, workflows
     from factgenie.campaign import CampaignStatus
-    from factgenie.models import ModelFactory
     from factgenie.workflows import load_campaign
-
-    # mockup object
-    announcer = None
 
     if not app.db.get("datasets_obj"):
         app.db["datasets_obj"] = workflows.instantiate_datasets()
-    datasets = app.db["datasets_obj"]
     campaign = load_campaign(app, campaign_id)
 
     if campaign is None:
@@ -368,19 +363,18 @@ def run_llm_campaign(campaign_id: str):
     if campaign.metadata["status"] == CampaignStatus.FINISHED:
         raise ValueError(f"Campaign {campaign_id} is already finished.")
 
-    if campaign.metadata["status"] == CampaignStatus.RUNNING:
-        raise ValueError(f"Campaign {campaign_id} is already running.")
-
-    config = campaign.metadata["config"]
     mode = campaign.metadata["mode"]
-    model = ModelFactory.from_config(config, mode=mode)
-    running_campaigns = app.db["running_campaigns"]
 
-    app.db["running_campaigns"].add(campaign_id)
+    try:
+        final_status = llm_runs.start(app, campaign, mode, background=False)
+    except llm_runs.AlreadyRunning as e:
+        raise ValueError(str(e))
 
-    return llm_campaign.run_llm_campaign(
-        app, mode, campaign_id, announcer, campaign, datasets, model, running_campaigns
-    )
+    run_status = llm_runs.status(app, campaign)
+    print(f"Campaign {campaign_id}: {final_status}, {run_status['finished']}/{run_status['total']} examples")
+
+    if run_status["error"]:
+        raise click.ClickException(run_status["error"])
 
 
 @app.cli.command("save_generated_outputs")

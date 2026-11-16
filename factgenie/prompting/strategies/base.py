@@ -135,7 +135,7 @@ class SequentialStrategy(PromptingStrategy):
 
         # To see how the result will be used:
         # ../workflows.py --> save_record (result is what we output)
-        # ../llm_campaign.py --> run_llm_campaign (search for 'model.generate_output')
+        # ../llm_runs.py --> run_loop (search for 'model.generate_output')
 
         # What is saved (res = the dict returned by us):
         # saved['output'] = res['output'] in LLM_GEN, and LLM_GEN's output in LLM_EVAL.
