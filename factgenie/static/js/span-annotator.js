@@ -107,7 +107,8 @@ class SpanAnnotator {
 
     // rawText is the output exactly as stored; offsets refer to it. Without
     // it the text of the element is used (the example annotation dialog).
-    // options: { format } and the options of the passes (see SpanRenderers)
+    // options: { format, citations, splitCitations } (see SpanRenderers and
+    // citations.js)
     addDocument(objectId, htmlObject, dynamic = false, rawText = null, options = {}) {
         const $element = $(htmlObject);
         const text = rawText ?? $element.text();
@@ -139,7 +140,8 @@ class SpanAnnotator {
         const doc = this.documents.get(objectId);
         const format = options.format || 'plain';
         const rendered = SpanRenderers.render(doc.text, format, options);
-        this._createSpans(doc.text, rendered);
+        doc.splitCitations = Boolean(options.splitCitations);
+        this._createSpans(doc.text, rendered, doc.splitCitations);
         const check = this._checkDocument(rendered);
         if (!check.ok) {
             console.warn(`[FactGenie spans] Rendering checks failed for ${objectId} (${format}):`, check.problems);
@@ -296,22 +298,27 @@ class SpanAnnotator {
     }
 
     // The words-mode tokens of a raw text as [{ part, whitespace }]: the raw
-    // whitespace-delimited tokens. They depend only on the raw text, so every
-    // view of a document gets the same atoms.
-    _wordTokens(text) {
+    // whitespace-delimited tokens, with splitCitations also split at each
+    // citation marker (CitationPass.splitToken), so a single citation can be
+    // annotated. They depend only on the raw text, so every view of a
+    // document gets the same atoms.
+    _wordTokens(text, splitCitations = false) {
         const parts = text.split(/(\s+)/);
         const tokens = [];
         for (let i = 0; i < parts.length; i += 2) {
             const part = parts[i];
             const whitespace = i < parts.length - 1 ? parts[i + 1] : '';
-            tokens.push({ part, whitespace });
+            const pieces = splitCitations && typeof CitationPass !== 'undefined' ? CitationPass.splitToken(part) : [part];
+            pieces.forEach((piece, index) => {
+                tokens.push({ part: piece, whitespace: index === pieces.length - 1 ? whitespace : '' });
+            });
         }
         return tokens;
     }
 
     // Builds the atoms (`.annotatable` spans) for the configured granularity
     // inside the containers of the renderer output.
-    _createSpans(text, rendered) {
+    _createSpans(text, rendered, splitCitations = false) {
         if (this.granularity !== 'words') {
             rendered.units.forEach(unit => {
                 const span = document.createElement('span');
@@ -333,7 +340,7 @@ class SpanAnnotator {
         // Atoms are the raw tokens (see _wordTokens). The visible characters
         // of a token may land in several containers; each container gets its
         // own fragment sharing the token's data-index and data-content.
-        const tokens = this._wordTokens(text);
+        const tokens = this._wordTokens(text, splitCitations);
         let currentIndex = 0;
         let lastContainer = rendered.root;
 
@@ -355,6 +362,10 @@ class SpanAnnotator {
                 span.dataset.index = String(currentIndex);
                 span.dataset.content = String(part);
                 span.dataset.whitespace = whitespace;
+                if (whitespace === '' && tokenIndex < tokens.length - 1) {
+                    // the next token follows directly (split at a citation)
+                    span.dataset.joined = '';
+                }
                 span.append(document.createTextNode(group.units.map(unit => unit.display).join('')));
                 group.container.append(span);
                 lastSpan = span;
@@ -401,6 +412,13 @@ class SpanAnnotator {
         });
 
         $element.on('mousedown', (e) => {
+            // Ctrl/Cmd+click on a citation shows its source instead
+            const $citation = $(e.target).closest('.citation');
+            if ((e.ctrlKey || e.metaKey) && $citation.length > 0) {
+                e.preventDefault();
+                this.emit('citationClicked', { objectId, label: String($citation.attr('data-label')) });
+                return;
+            }
             // Ctrl/Cmd+click on a link opens it (see the click handler)
             if ((e.ctrlKey || e.metaKey) && $(e.target).closest('a[href]').length > 0) {
                 return;
@@ -811,7 +829,8 @@ class SpanAnnotator {
                     // which holds the whitespace)
                     if (this.granularity === 'words' && $span.children('.whitespace').length > 0) {
                         const char = $span.attr('data-whitespace');
-                        if (!char.includes('\n')) {
+                        // no gap inside a token split at a citation marker
+                        if (!char.includes('\n') && $span.attr('data-joined') === undefined) {
                             $('.whitespace', $span).addClass('whitespace-hidden');
                             $span.css('margin-right', '9px');
                         }

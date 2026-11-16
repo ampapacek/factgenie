@@ -1,6 +1,8 @@
 // The view of the outputs on the annotation page. A campaign uses only its
 // own config keys, never the dataset's:
 //   output_format: plain | markdown
+//   citation_display: superscript | none (unset: superscripts in a rendered
+//     view); citation superscripts point to the sources in the input panel
 //   annotation_view: rendered | raw, the view annotators annotate in
 //   view_switch: off | readonly | full; readonly shows the other view with
 //     the annotations but without annotating
@@ -17,6 +19,8 @@ const OutputView = {
     current: null,
     // annotation indexes, in the order added
     indexes: [],
+    // output records by index, the context of the citation sources
+    outputs: new Map(),
     // indexes whose rendered view failed the checks; they stay in the raw
     // view for the session and can be annotated there
     fallback: new Set(),
@@ -34,29 +38,48 @@ const OutputView = {
         }
         this.view = this.mainView;
         this.indexes = [];
+        this.outputs = new Map();
         this.fallback = new Set();
+        // words-mode tokens split at citation markers in both views, so a
+        // single citation can be annotated
+        this.splitCitations = this.settings.citations === 'superscript';
         this._initControls();
+        CitationSources.use(CitationSources.inputPanel('#examplearea'));
+        annotator.addEventListener('citationClicked', ({ objectId, label }) => {
+            CitationSources.show(label, { output: this.outputs.get(objectId.slice(1)) ?? null });
+        });
     },
 
     // Renderer options of a view.
     renderOptions(view) {
+        const splitCitations = this.splitCitations;
         if (view === 'rendered') {
-            return { format: this.settings.format, citations: this.settings.citations };
+            return { format: this.settings.format, citations: this.settings.citations, splitCitations };
         }
-        return { format: 'plain', citations: null };
+        return { format: 'plain', citations: null, splitCitations };
     },
 
     // Adds the output of annotation `idx` (the stored text) to `paragraph` in
-    // the current view.
-    addDocument(idx, paragraph, rawText) {
+    // the current view. `output` is the output record, if any.
+    addDocument(idx, paragraph, rawText, output = null) {
         this.indexes.push(idx);
+        this.outputs.set(String(idx), output);
         this._render(idx, options => this.annotator.addDocument(this._docId(idx), paragraph, true, rawText, options));
     },
 
     // Called when annotation `idx` is shown.
     show(idx) {
         this.current = idx;
+        this._resolveCitations();
         this._updateControls();
+    },
+
+    _resolveCitations() {
+        if (this.current === null) {
+            return;
+        }
+        CitationSources.resolve($(`#out-text-${this.current}`)[0], { output: this.outputs.get(String(this.current)) ?? null },
+            ' (Ctrl/Cmd+click to show the source)');
     },
 
     setView(view) {
@@ -67,6 +90,7 @@ const OutputView = {
         this.indexes.forEach(idx => {
             this._render(idx, options => this.annotator.renderDocument(this._docId(idx), options));
         });
+        this._resolveCitations();
         this._updateControls();
     },
 

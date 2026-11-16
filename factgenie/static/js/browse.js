@@ -22,8 +22,9 @@ var splitInstance = Split(['#centerpanel', '#rightpanel'], {
 });
 
 // Rendered/Raw view of the outputs, remembered per browser. "Rendered" uses
-// the dataset's output_format (see SpanRenderers.settings); "Raw" shows the
-// text as stored. Datasets without a rendered view have no switch.
+// the dataset's output_format and citation_display (see
+// SpanRenderers.settings); "Raw" shows the text as stored. Datasets without
+// a rendered view have no switch.
 const OUTPUT_VIEW_STORAGE_KEY = "factgenie.browse.outputView";
 
 function loadOutputView() {
@@ -54,6 +55,16 @@ function updateOutputViewToggle() {
     button.closest(".page-item").toggle(currentDatasetSettings().hasRenderedView);
     button.find("small").text(outputView === "raw" ? "Show rendered outputs" : "Show raw outputs");
 }
+
+// Citation superscripts point to the sources in the input panel.
+CitationSources.use(CitationSources.inputPanel("#examplearea"));
+
+$(document).on("click", ".out-placeholder .citation", function (event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const output = $(this).closest(".out-placeholder").data("output") ?? null;
+    CitationSources.show(String($(this).attr("data-label")), { output });
+});
 
 function toggleOutputView() {
     outputView = outputView === "raw" ? "rendered" : "raw";
@@ -402,7 +413,10 @@ function getAnnotatedOutput(output, annId, annotations) {
         const parId = `out-text-${annId}-par`;
 
         annotated_content = $(rendered ? '<div>' : '<p>', { id: parId });
-        spanAnnotator.addDocument(parId, annotated_content, false, content, renderOptions);
+        // a campaign whose own config shows citation superscripts split words
+        // at citation markers; its spans are drawn on the same atoms
+        const splitCitations = SpanRenderers.settings(annotations).citations === "superscript";
+        spanAnnotator.addDocument(parId, annotated_content, false, content, { ...renderOptions, splitCitations });
         spanAnnotator.addAnnotations(parId, annotations.annotations);
         problems = spanAnnotator.getDocumentCheck(parId)?.problems || [];
     } else {
@@ -427,6 +441,8 @@ function getAnnotatedOutput(output, annId, annotations) {
     } else {
         placeholder.empty().append(annotated_content);
     }
+    placeholder.data("output", output);
+    CitationSources.resolve(placeholder[0], { output });
     if (problems.length > 0 && (rendered || renderOptions.citations)) {
         placeholder.prepend(unverifiedRenderingNotice(problems));
     }

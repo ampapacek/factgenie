@@ -529,16 +529,36 @@ const SpanRenderers = {
         return problems;
     },
 
+    // Values of `citation_display`; citations.js draws them.
+    CITATION_DISPLAYS: ['superscript', 'none'],
+
     // What a config means for the display: { format, citations, hasRenderedView }.
-    // Takes any object with `output_format` (a dataset overview entry, a
-    // campaign config, an annotation record).
+    // Takes any object with `output_format` and `citation_display` (a dataset
+    // overview entry, a campaign config, an annotation record).
+    // - format: the renderer; an unknown value is plain.
+    // - citations: the citation display of the rendered view. Unset, it is
+    //   "superscript" when the format is not plain and null for plain text;
+    //   an unknown value is "superscript".
+    // - hasRenderedView: the format is not plain or a citation display is set.
     settings(config) {
         const value = config?.output_format;
         const format = Object.prototype.hasOwnProperty.call(this.renderers, value) ? value : 'plain';
         if (value !== undefined && value !== null && value !== '' && format !== value) {
             this._warnOnce(`Unknown output_format "${value}", using "plain".`);
         }
-        return { format, citations: null, hasRenderedView: format !== 'plain' };
+        const displayValue = config?.citation_display;
+        let display = null;
+        if (typeof displayValue === 'string' && displayValue !== '') {
+            display = this.CITATION_DISPLAYS.includes(displayValue) ? displayValue : 'superscript';
+            if (display !== displayValue) {
+                this._warnOnce(`Unknown citation_display "${displayValue}", using "superscript".`);
+            }
+        }
+        return {
+            format,
+            citations: display ?? (format !== 'plain' ? 'superscript' : null),
+            hasRenderedView: format !== 'plain' || display !== null,
+        };
     },
 
     _warnOnce(message) {

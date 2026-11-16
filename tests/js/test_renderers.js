@@ -3,7 +3,7 @@
 // Usage: node tests/js/test_renderers.js (after `npm ci` in tests/js)
 const { createWindow, readStatic, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(undefined, ['SpanAnnotator', 'SpanRenderers', 'OutputView']);
+const window = createWindow(undefined, ['SpanAnnotator', 'SpanRenderers', 'OutputView', 'CitationPass', 'CitationSources']);
 const { test, finish } = runner();
 const $ = window.$;
 const categories = [{ name: 'Error', color: '#f00' }];
@@ -338,7 +338,7 @@ test('a plain click on a link does not navigate; ctrl/cmd+click opens it', () =>
 
 test('settings: the output format', () => {
     const settings = config => window.SpanRenderers.settings(config);
-    assertEqual(settings({ output_format: 'markdown' }), { format: 'markdown', citations: null, hasRenderedView: true });
+    assertEqual(settings({ output_format: 'markdown' }).format, 'markdown');
     assertEqual(settings({}), { format: 'plain', citations: null, hasRenderedView: false });
     assertEqual(settings(null), { format: 'plain', citations: null, hasRenderedView: false });
     assertEqual(settings({ output_format: 'html' }).format, 'plain', 'unknown format');
@@ -370,7 +370,7 @@ test('Browse uses the dataset settings in the rendered view only', () => {
     window.datasets = { md: { output_format: 'markdown' }, plain: { output_format: 'plain' } };
     window.eval('var outputView = "rendered";');
     $('#dataset-select').val('md');
-    assertEqual(window.currentRenderOptions(), { format: 'markdown', citations: null }, 'markdown dataset');
+    assertEqual(window.currentRenderOptions(), { format: 'markdown', citations: 'superscript' }, 'markdown dataset');
     window.eval('outputView = "raw";');
     assertEqual(window.currentRenderOptions(), { format: 'plain', citations: null }, 'raw view');
     window.eval('outputView = "rendered";');
@@ -451,6 +451,164 @@ test('an output that fails the checks is shown raw and stays annotatable', () =>
     } finally {
         renderer.render = original;
     }
+    $(window.document.body).empty();
+});
+
+// Part C: citations.
+
+test('settings: the truth table of output_format and citation_display', () => {
+    const settings = (output_format, citation_display) => {
+        const { format, citations, hasRenderedView } = window.SpanRenderers.settings({ output_format, citation_display });
+        return [format, citations, hasRenderedView];
+    };
+    assertEqual(settings(undefined, undefined), ['plain', null, false]);
+    assertEqual(settings('plain', null), ['plain', null, false]);
+    assertEqual(settings('plain', ''), ['plain', null, false]);
+    assertEqual(settings('plain', 'superscript'), ['plain', 'superscript', true]);
+    assertEqual(settings('plain', 'none'), ['plain', 'none', true]);
+    assertEqual(settings('markdown', null), ['markdown', 'superscript', true]);
+    assertEqual(settings('markdown', 'superscript'), ['markdown', 'superscript', true]);
+    assertEqual(settings('markdown', 'none'), ['markdown', 'none', true]);
+    // an unknown display is used as superscript, with a warning
+    window.__warnings.length = 0;
+    assertEqual(settings('markdown', 'footnote'), ['markdown', 'superscript', true]);
+    assertEqual(settings('plain', 'footnote'), ['plain', 'superscript', true]);
+    assertEqual(window.__warnings.length, 1, 'one warning per value');
+});
+
+const citationUnits = (text, display = 'superscript') =>
+    window.SpanRenderers.render(text, 'markdown', { citations: display }).units
+        .filter(unit => unit.kind === 'citation').map(unit => [unit.start, unit.end, unit.display]);
+
+test('stacked citations share one superscript', () => {
+    assertEqual(citationUnits('Text.[^S7][^S10] end'), [[5, 10, '7'], [10, 16, '10']]);
+    const result = renderDocument('Text.[^S7][^S10] end', 'words', { format: 'markdown', citations: 'superscript' });
+    assertEqual(result.annotator.getDocumentCheck('doc').ok, true, 'checks');
+    const groups = result.element.querySelectorAll('sup.citation-group');
+    assertEqual(groups.length, 1, 'superscripts');
+    assertEqual(groups[0].textContent, '7,10');
+    // without a citation display, or with "none", the markers stay as written
+    assertEqual(citationUnits('Text.[^S7] end', null), []);
+    assertEqual(citationUnits('Text.[^S7] end', 'none'), []);
+    assertEqual(units('Text.[^S7] end', 'markdown', { citations: 'none' }).length, 14);
+});
+
+test('a bare number and a footnote are not citations; markers in code stay as written', () => {
+    assertEqual(citationUnits('A [1] and a footnote[^1] here.'), []);
+    assertEqual(citationUnits('Code `[S7]` and\n\n    [S8]\n\nText [S9]'), [[32, 36, '9']]);
+});
+
+test('citations in a plain rendered view', () => {
+    const rendered = window.SpanRenderers.render('Plain [S2] text', 'plain', { citations: 'superscript' });
+    assertEqual(rendered.units.filter(unit => unit.kind === 'citation').map(unit => unit.display), ['2']);
+    assertChecksPass('Plain **[S2]** text', { format: 'plain', citations: 'superscript' });
+});
+
+test('citations inside table cells', () => {
+    const text = '| a |\n|---|\n| x[^S2] |';
+    assertEqual(citationUnits(text), [[15, 20, '2']]);
+    assertChecksPass(text, { format: 'markdown', citations: 'superscript', splitCitations: true });
+});
+
+test('a citation unit that shows another number fails the checks', () => {
+    const rendered = window.SpanRenderers.render('A [S7]', 'markdown', { citations: 'superscript' });
+    rendered.units = rendered.units.map(unit => unit.kind === 'citation' ? { ...unit, display: '8' } : unit);
+    assertEqual(window.SpanRenderers.checkUnits(rendered).map(p => p.check), [2]);
+});
+
+test('words tokens split at citation markers only with splitCitations', () => {
+    const annotator = new window.SpanAnnotator();
+    const text = 'In the text.[^S7][^S10] a[^S1]b [1] x';
+    assertEqual(annotator._wordTokens(text, true).map(t => [t.part, t.whitespace]), [
+        ['In', ' '], ['the', ' '], ['text.', ''], ['[^S7]', ''], ['[^S10]', ' '], ['a', ''], ['[^S1]', ''], ['b', ' '], ['[1]', ' '], ['x', ''],
+    ]);
+    assertEqual(annotator._wordTokens(text, false).map(t => t.part), ['In', 'the', 'text.[^S7][^S10]', 'a[^S1]b', '[1]', 'x']);
+    assertEqual(window.CitationPass.splitToken('plain'), ['plain']);
+});
+
+test('a single citation is its own atom in both views', () => {
+    const text = 'In **text**.[^S7][^S10] today';
+    const rendered = { format: 'markdown', citations: 'superscript', splitCitations: true };
+    const raw = { format: 'plain', citations: null, splitCitations: true };
+    const { annotator, paragraph } = annotationPageDoc(text, 'words', rendered);
+    assertEqual(atomIndexes(paragraph), [0, 3, 12, 17, 24]);
+    const citation = paragraph.find('.citation[data-label="S7"] .annotatable');
+    assertEqual(citation.attr('data-content'), '[^S7]');
+    annotator._createAnnotation('p0', citation, citation);
+    assertEqual(saved(annotator), [[12, '[^S7]']]);
+    assertEqual(highlighted(paragraph), [12]);
+    annotator.renderDocument('p0', raw);
+    assertEqual(atomIndexes(paragraph), [0, 3, 12, 17, 24]);
+    assertEqual(highlighted(paragraph), [12]);
+    // the same selection in the raw view stores the same annotation
+    annotator._createAnnotation('p0', atom(paragraph, 12), atom(paragraph, 12));
+    assertEqual(annotator.getAnnotations('p0').length, 1, 'no duplicate');
+    // without the split the citation stays part of the word
+    annotator.renderDocument('p0', { ...rendered, splitCitations: false });
+    assertEqual(atomIndexes(paragraph), [0, 3, 24]);
+    $(window.document.body).empty();
+});
+
+test('no annotation gap inside a token split at a citation', () => {
+    const { annotator, paragraph } = annotationPageDoc('text.[^S7] today', 'words', { format: 'markdown', citations: 'superscript', splitCitations: true });
+    annotator.addAnnotations('p0', [{ type: 0, start: 0, text: 'text.' }, { type: 0, start: 5, text: '[^S7]' }]);
+    assertEqual(atom(paragraph, 0)[0].style.marginRight, '', 'before the citation');
+    assertEqual(atom(paragraph, 5)[0].style.marginRight, '9px', 'after the token');
+    $(window.document.body).empty();
+});
+
+test('ctrl/cmd+click on a citation reports its label', () => {
+    const { annotator, paragraph } = annotationPageDoc('Text.[^S7][^S10]', 'words', { format: 'markdown', citations: 'superscript' });
+    const clicked = [];
+    annotator.addEventListener('citationClicked', ({ label }) => clicked.push(label));
+    const citation = paragraph.find('.citation[data-label="S10"] .annotatable');
+    citation.trigger($.Event('mousedown', { button: 0, ctrlKey: true }));
+    citation.trigger($.Event('mousedown', { button: 0, metaKey: true }));
+    assertEqual(clicked, ['S10', 'S10']);
+    assertEqual(annotator.isSelecting, false, 'selecting');
+    $(window.document.body).empty();
+});
+
+test('citation sources: label match, nth item fallback, unresolved labels', () => {
+    const area = $('<div id="sources-panel">').appendTo(window.document.body);
+    area.html('<ol><li><code>[S1] docs/one.pdf</code></li><li><code>[S7] docs/seven.pdf</code></li></ol>');
+    const provider = window.CitationSources.inputPanel('#sources-panel');
+    assertEqual(provider.find('S7').title, 'docs/seven.pdf');
+    assertEqual(provider.find('S9'), null);
+    area.html('<ol><li>one</li><li>two</li></ol>');
+    assertEqual(provider.find('S2').element.textContent, 'two');
+    assertEqual(provider.find('S3'), null);
+
+    area.html('<ol><li><code>[S1] docs/one.pdf</code></li><li><code>[S7] docs/seven.pdf</code></li></ol>');
+    window.CitationSources.use(provider);
+    const rendered = window.SpanRenderers.renderStatic('A.[^S7][^S9]', 'markdown', { citations: 'superscript' });
+    window.CitationSources.resolve(rendered.root, { output: null }, ' (hint)');
+    const citations = Array.from(rendered.root.querySelectorAll('.citation'));
+    assertEqual(citations.map(c => c.title), ['S7: docs/seven.pdf (hint)', 'S9: source not found']);
+    assertEqual(citations.map(c => c.classList.contains('citation-unresolved')), [false, true]);
+    $(window.document.body).empty();
+});
+
+test('a provider gets the label and the context', () => {
+    const calls = [];
+    window.CitationSources.use({ find: (label, context) => { calls.push([label, context.output?.id]); return null; } });
+    assertEqual(window.CitationSources.show('S1', { output: { id: 'out-1' } }), false);
+    assertEqual(calls, [['S1', 'out-1']]);
+});
+
+test('the annotation page splits citations and shows superscripts by default', () => {
+    const annotator = annotationPage({ output_format: 'markdown' }, ['Text.[^S7] end']);
+    assertEqual(window.OutputView.renderOptions('rendered'), { format: 'markdown', citations: 'superscript', splitCitations: true });
+    assertEqual(window.OutputView.renderOptions('raw'), { format: 'plain', citations: null, splitCitations: true });
+    assertEqual($('#out-text-0-par .citation').length, 1, 'superscript');
+    assertEqual(atomIndexes($('#out-text-0-par')), [0, 5, 11]);
+    $(window.document.body).empty();
+    annotationPage({ output_format: 'markdown', citation_display: 'none' }, ['Text.[^S7] end']);
+    assertEqual(window.OutputView.renderOptions('rendered'), { format: 'markdown', citations: 'none', splitCitations: false });
+    assertEqual($('#out-text-0-par .citation').length, 0, 'none');
+    $(window.document.body).empty();
+    annotationPage({}, ['Text.[^S7] end']);
+    assertEqual(window.OutputView.renderOptions('raw'), { format: 'plain', citations: null, splitCitations: false });
     $(window.document.body).empty();
 });
 

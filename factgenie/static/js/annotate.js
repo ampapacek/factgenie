@@ -253,7 +253,7 @@ function loadAnnotations() {
                 // the output is shown as stored (text, not HTML); span offsets refer to it
                 const p = $('<p>', { id: `out-text-${annotation_idx}-par`, class: 'annotatable-paragraph' });
                 $(`#out-text-${annotation_idx}`).append(p);
-                OutputView.addDocument(annotation_idx, p, data.generated_outputs.output);
+                OutputView.addDocument(annotation_idx, p, data.generated_outputs.output, data.generated_outputs);
                 spanAnnotator.setCurrentAnnotationType(0);
                 addPageLink(annotation_idx);
             }
