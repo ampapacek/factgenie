@@ -338,6 +338,85 @@
                     name="annotationOverlapAllowed">
                 </div>
               </div>
+
+              <div class="alert alert-light border small mt-3 mb-3">
+                Extra evaluation fields are asked in a follow-up message after the span annotations, in the same
+                conversation. With any of them, each example costs a second model call.
+              </div>
+
+              <div class="row mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-check"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Flags</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Yes/no questions for the model.</small>
+                  </div>
+                </div>
+                <div id="flags"></div>
+                <div class="col-auto mt-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addFlag();">+</button>
+                </div>
+              </div>
+
+              <div class="row mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-list-ul"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">List of options</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Single-choice questions for the model.</small>
+                  </div>
+                </div>
+                <div id="options"></div>
+                <div class="col-auto mt-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addOption();">+</button>
+                </div>
+              </div>
+
+              <div class="row mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-sliders"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Sliders</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Numeric questions for the model.</small>
+                  </div>
+                </div>
+                <div id="sliders"></div>
+                <div class="col-auto mt-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addSlider();">+</button>
+                </div>
+              </div>
+
+              <div class="row mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-file-text-o"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Text fields</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Free-text questions for the model.</small>
+                  </div>
+                </div>
+                <div id="textFields"></div>
+                <div class="col-auto mt-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addTextField();">+</button>
+                </div>
+              </div>
+
+              <div class="row mt-4 mb-3 align-items-center" id="extra-fields-prompt-editor" style="display: none;">
+                <div class="col-auto">
+                  <i class="fa fa-commenting-o"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Follow-up prompt for extra fields</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">
+                      Prefilled by the server; you can edit it. You may use the placeholders
+                      <code>{text}</code>, <code>{data}</code> and <code>{annotations}</code>.
+                      Leave it unchanged to use the default.
+                    </small>
+                  </div>
+                </div>
+                <div class="form-group mt-1">
+                  <textarea class="form-control" id="extra-fields-prompt-template" name="extra-fields-prompt-template"
+                    rows="12"></textarea>
+                </div>
+              </div>
               {% endif %}
 
             </div>
