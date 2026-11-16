@@ -134,6 +134,19 @@ class SpanAnnotator {
         return this.documents.get(objectId)?.annotations || [];
     }
 
+    _escapeHtml(text) {
+        return String(text)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    _escapeAttr(text) {
+        return this._escapeHtml(text)
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     _createSpans(text) {
         let currentIndex = 0;
         if (this.granularity === 'words') {
@@ -148,8 +161,8 @@ class SpanAnnotator {
                 const fullContent = String(part) + whitespace;
                 const span = `<span class="annotatable" 
                     data-index="${currentIndex}" 
-                    data-content="${part}"
-                    data-whitespace="${whitespace}">${part}<span class="whitespace">${whitespace === '\n' ? '<br>' : whitespace}</span></span>`;
+                    data-content="${this._escapeAttr(part)}"
+                    data-whitespace="${this._escapeAttr(whitespace)}">${this._escapeHtml(part)}<span class="whitespace">${whitespace === '\n' ? '<br>' : this._escapeHtml(whitespace)}</span></span>`;
 
                 currentIndex += fullContent.length;
                 return span;
@@ -158,8 +171,8 @@ class SpanAnnotator {
             return text.split('').map(char => {
                 const span = `<span class="annotatable" 
                     data-index="${currentIndex}"
-                    data-content="${char}"
-                    >${char === '\n' ? '<br>' : char}</span>`;
+                    data-content="${this._escapeAttr(char)}"
+                    >${char === '\n' ? '<br>' : this._escapeHtml(char)}</span>`;
                 currentIndex += 1;
                 return span;
             }).join('');
