@@ -3,7 +3,7 @@
 // Usage: node tests/js/test_renderers.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow();
+const window = createWindow(undefined, ['SpanAnnotator', 'SpanRenderers']);
 const { test, finish } = runner();
 const $ = window.$;
 const categories = [{ name: 'Error', color: '#f00' }];

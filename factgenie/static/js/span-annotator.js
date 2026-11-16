@@ -107,22 +107,51 @@ class SpanAnnotator {
 
     // rawText is the output exactly as stored; offsets refer to it. Without
     // it the text of the element is used (the example annotation dialog).
-    addDocument(objectId, htmlObject, dynamic = false, rawText = null) {
+    // options: { format } and the options of the passes (see SpanRenderers)
+    addDocument(objectId, htmlObject, dynamic = false, rawText = null, options = {}) {
         const $element = $(htmlObject);
         const text = rawText ?? $element.text();
-        const spans = this._createSpans(text);
-
-        $element.html(spans);
-
         this.documents.set(objectId, {
             element: $element,
             text: text,
-            annotations: []
+            annotations: [],
+            dynamic: Boolean(dynamic)
         });
+        this._renderDocument(objectId, options);
 
         if (dynamic) {
             this._attachEventHandlers(objectId);
         }
+    }
+
+    // Renders a document again with other options (a view switch).
+    // Annotations and the undo history are raw offsets, so both are kept.
+    renderDocument(objectId, options = {}) {
+        if (!this.documents.has(objectId)) {
+            return;
+        }
+        this._renderDocument(objectId, options);
+        this._renderAnnotations(objectId);
+    }
+
+    _renderDocument(objectId, options) {
+        const doc = this.documents.get(objectId);
+        const format = options.format || 'plain';
+        const rendered = SpanRenderers.render(doc.text, format, options);
+        this._createSpans(doc.text, rendered);
+
+        // native append: moving a large fragment through jQuery is slow
+        doc.element.empty();
+        doc.element[0]?.appendChild(rendered.root);
+
+        doc.format = format;
+        doc.units = rendered.units;
+        // plain documents keep the original highlighting rule
+        doc.exactPlain = format === 'plain' && !rendered.units.some(unit => unit.kind);
+    }
+
+    getDocumentText(objectId) {
+        return this.documents.get(objectId)?.text ?? null;
     }
 
     // used to add annotations externally
@@ -141,49 +170,128 @@ class SpanAnnotator {
         return Array.from(String(text)).length;
     }
 
-    _escapeHtml(text) {
-        return String(text)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-    }
-
-    _escapeAttr(text) {
-        return this._escapeHtml(text)
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
-    _createSpans(text) {
-        let currentIndex = 0;
-        if (this.granularity === 'words') {
-            const parts = text.split(/(\s+)/);
-
-            return parts.map((part, arrayIndex) => {
-                if (arrayIndex % 2 === 1) {
-                    return ''; // Remove standalone whitespace spans
-                }
-
-                const whitespace = arrayIndex < parts.length - 1 ? parts[arrayIndex + 1] : '';
-                const fullContent = String(part) + whitespace;
-                const span = `<span class="annotatable" 
-                    data-index="${currentIndex}" 
-                    data-content="${this._escapeAttr(part)}"
-                    data-whitespace="${this._escapeAttr(whitespace)}">${this._escapeHtml(part)}<span class="whitespace">${this._escapeHtml(whitespace).replace(/\n/g, '<br>')}</span></span>`;
-
-                currentIndex += this._stringLength(fullContent);
-                return span;
-            }).join('');
-        } else {
-            return Array.from(text).map(char => {
-                const span = `<span class="annotatable" 
-                    data-index="${currentIndex}"
-                    data-content="${this._escapeAttr(char)}"
-                    >${char === '\n' ? '<br>' : this._escapeHtml(char)}</span>`;
-                currentIndex += 1;
-                return span;
-            }).join('');
+    // Annotations shown on an atom. Plain documents keep the original rule
+    // (the atom starts inside the annotation); other renderings highlight
+    // every atom whose raw range overlaps the annotation.
+    _annotationsForSpan(doc, $span, annotations = doc.annotations) {
+        const position = parseInt($span.attr('data-index'));
+        if (doc.exactPlain) {
+            return annotations.filter(a =>
+                position >= a.start && position < a.start + this._stringLength(a.text));
         }
+        const end = position + Math.max(this._stringLength($span.attr('data-content') ?? ''), 1);
+        return annotations.filter(a =>
+            a.start < end && a.start + this._stringLength(a.text) > position);
+    }
+
+    _appendUnitDisplays(element, units) {
+        units.forEach(unit => {
+            if (unit.display === '\n') {
+                element.append(document.createElement('br'));
+            } else {
+                element.append(document.createTextNode(unit.display));
+            }
+        });
+    }
+
+    _groupUnitsByContainer(units) {
+        const groups = [];
+        units.forEach(unit => {
+            const last = groups[groups.length - 1];
+            if (last && last.container === unit.container) {
+                last.units.push(unit);
+            } else {
+                groups.push({ container: unit.container, units: [unit] });
+            }
+        });
+        return groups;
+    }
+
+    // The words-mode tokens of a raw text as [{ part, whitespace }]: the raw
+    // whitespace-delimited tokens. They depend only on the raw text, so every
+    // view of a document gets the same atoms.
+    _wordTokens(text) {
+        const parts = text.split(/(\s+)/);
+        const tokens = [];
+        for (let i = 0; i < parts.length; i += 2) {
+            const part = parts[i];
+            const whitespace = i < parts.length - 1 ? parts[i + 1] : '';
+            tokens.push({ part, whitespace });
+        }
+        return tokens;
+    }
+
+    // Builds the atoms (`.annotatable` spans) for the configured granularity
+    // inside the containers of the renderer output.
+    _createSpans(text, rendered) {
+        if (this.granularity !== 'words') {
+            rendered.units.forEach(unit => {
+                const span = document.createElement('span');
+                span.className = 'annotatable';
+                span.dataset.index = String(unit.start);
+                span.dataset.content = rendered.chars.slice(unit.start, unit.end).join('');
+                this._appendUnitDisplays(span, [unit]);
+                unit.container.append(span);
+            });
+            return;
+        }
+
+        const unitAt = new Array(rendered.chars.length).fill(null);
+        rendered.units.forEach(unit => {
+            unitAt[unit.start] = unit;
+        });
+        const unitsIn = (start, end) => unitAt.slice(start, end).filter(unit => unit !== null);
+
+        // Atoms are the raw tokens (see _wordTokens). The visible characters
+        // of a token may land in several containers; each container gets its
+        // own fragment sharing the token's data-index and data-content.
+        const tokens = this._wordTokens(text);
+        let currentIndex = 0;
+        let lastContainer = rendered.root;
+
+        tokens.forEach(({ part, whitespace }, tokenIndex) => {
+            const partEnd = currentIndex + this._stringLength(part);
+            const wordEnd = partEnd + this._stringLength(whitespace);
+            const wordGroups = this._groupUnitsByContainer(unitsIn(currentIndex, partEnd));
+            const whitespaceGroups = this._groupUnitsByContainer(unitsIn(partEnd, wordEnd));
+
+            if (wordGroups.length === 0 && part === '' && (whitespaceGroups.length > 0 || tokenIndex > 0 || tokens.length === 1)) {
+                // keep the empty token atom (e.g. before leading whitespace)
+                wordGroups.push({ container: whitespaceGroups[0]?.container ?? lastContainer, units: [] });
+            }
+
+            let lastSpan = null;
+            wordGroups.forEach(group => {
+                const span = document.createElement('span');
+                span.className = 'annotatable';
+                span.dataset.index = String(currentIndex);
+                span.dataset.content = String(part);
+                span.dataset.whitespace = whitespace;
+                span.append(document.createTextNode(group.units.map(unit => unit.display).join('')));
+                group.container.append(span);
+                lastSpan = span;
+                lastContainer = group.container;
+            });
+
+            if (lastSpan) {
+                const whitespaceSpan = document.createElement('span');
+                whitespaceSpan.className = 'whitespace';
+                lastSpan.append(whitespaceSpan);
+                if (whitespaceGroups[0]?.container === lastContainer) {
+                    this._appendUnitDisplays(whitespaceSpan, whitespaceGroups.shift().units);
+                }
+            }
+            // visible whitespace outside the token's last container
+            whitespaceGroups.forEach(group => {
+                const whitespaceSpan = document.createElement('span');
+                whitespaceSpan.className = 'whitespace';
+                this._appendUnitDisplays(whitespaceSpan, group.units);
+                group.container.append(whitespaceSpan);
+                lastContainer = group.container;
+            });
+
+            currentIndex = wordEnd;
+        });
     }
 
     _attachEventHandlers(objectId) {
@@ -276,29 +384,24 @@ class SpanAnnotator {
 
     _previewEraserEffect(objectId, $span) {
         const doc = this.documents.get(objectId);
-        const position = parseInt($span.data('index'));
-
         this.eraserPreviewActive = true;
 
         // Clear previous preview
         this._clearEraserPreview(objectId);
 
         // Find annotations that would be removed
-        const affectedAnnotations = doc.annotations.filter(a =>
-            position >= a.start && position < a.start + this._stringLength(a.text));
+        const affectedAnnotations = this._annotationsForSpan(doc, $span);
 
         // Highlight spans for each affected annotation
-        affectedAnnotations.forEach(ann => {
+        if (affectedAnnotations.length > 0) {
             $('.annotatable', doc.element).each((_, span) => {
-                const $span = $(span);
-                const idx = parseInt($span.data('index'));
-                if (idx >= ann.start && idx < ann.start + this._stringLength(ann.text)) {
-
+                const $other = $(span);
+                if (this._annotationsForSpan(doc, $other, affectedAnnotations).length > 0) {
                     // make the tokens more transparent by applying a filter
-                    $span.css('filter', 'opacity(0.5)');
+                    $other.css('filter', 'opacity(0.5)');
                 }
             });
-        });
+        }
     }
 
     _clearEraserPreview(objectId) {
@@ -510,16 +613,15 @@ class SpanAnnotator {
     }
 
     _removeAnnotation(objectId, $span) {
+        const doc = this.documents.get(objectId);
+        this._removeAnnotations(objectId, this._annotationsForSpan(doc, $span));
+    }
+
+    _removeAnnotations(objectId, removedAnnotations) {
         this._addToHistory(objectId);
 
         const doc = this.documents.get(objectId);
-        const position = parseInt($span.data('index'));
-
-        const removedAnnotations = doc.annotations.filter(a =>
-            position >= a.start && position < a.start + this._stringLength(a.text));
-
-        doc.annotations = doc.annotations.filter(a =>
-            position < a.start || position >= a.start + this._stringLength(a.text));
+        doc.annotations = doc.annotations.filter(a => !removedAnnotations.includes(a));
 
         this._renderAnnotations(objectId);
         this.emit('annotationRemoved', { objectId, removedAnnotations });
@@ -529,10 +631,9 @@ class SpanAnnotator {
         const doc = this.documents.get(objectId);
         $('.annotatable', doc.element).each((_, span) => {
             const $span = $(span);
-            const position = parseInt($span.data('index'));
+            const position = parseInt($span.attr('data-index'));
 
-            const spanAnnotations = doc.annotations.filter(a =>
-                position >= a.start && position < a.start + this._stringLength(a.text));
+            const spanAnnotations = this._annotationsForSpan(doc, $span);
 
             // Reset styling
             $span.attr('style', '');
@@ -546,7 +647,9 @@ class SpanAnnotator {
 
                 if (isLastInAnyAnnotation && !hasMultipleAnnotations) {
                     // add right padding to the last span in the annotation
-                    if (this.granularity === 'words') {
+                    // (in rendered views only to the token's last fragment,
+                    // which holds the whitespace)
+                    if (this.granularity === 'words' && $span.children('.whitespace').length > 0) {
                         const char = $span.attr('data-whitespace');
                         if (!char.includes('\n')) {
                             $('.whitespace', $span).addClass('whitespace-hidden');

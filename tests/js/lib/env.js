@@ -8,7 +8,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const STATIC_JS = path.join(REPO_ROOT, 'factgenie', 'static', 'js');
 
 // The scripts a page with the annotator loads, in page order.
-const SCRIPTS = ['span-annotator.js'];
+const SCRIPTS = ['output-renderers.js', 'span-annotator.js'];
 
 function readStatic(relPath) {
     return fs.readFileSync(path.join(STATIC_JS, relPath), 'utf8');
