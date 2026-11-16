@@ -339,8 +339,8 @@ function getAnnotatedOutput(output, annId, annotations) {
 
         const parId = `out-text-${annId}-par`;
 
-        annotated_content = $('<p>', { id: parId }).html(content);
-        spanAnnotator.addDocument(parId, annotated_content, false);
+        annotated_content = $('<p>', { id: parId });
+        spanAnnotator.addDocument(parId, annotated_content, false, content);
         spanAnnotator.addAnnotations(parId, annotations.annotations);
     } else {
         // we do not have outputs for the particular campaign -> grey out the text
