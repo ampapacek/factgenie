@@ -1,0 +1,201 @@
+import json
+import time
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+import factgenie.campaign as campaign_module
+import factgenie.workflows as workflows
+from factgenie import llm_runs
+from factgenie.campaign import (
+    CampaignMode,
+    CampaignStatus,
+    ExampleStatus,
+    LLMCampaignGen,
+)
+
+CAMPAIGN_ID = "test-run"
+
+
+class FakeDataset:
+    def get_example(self, split, example_idx):
+        return {"text": f"example {example_idx}"}
+
+
+class FakeModel:
+    def __init__(self, fail_on=None, on_call=None):
+        self.calls = []
+        self.fail_on = fail_on
+        self.on_call = on_call
+
+    def generate_output(self, data):
+        self.calls.append(data)
+        if self.on_call is not None:
+            self.on_call(len(self.calls))
+        if self.fail_on is not None and len(self.calls) == self.fail_on:
+            raise RuntimeError("model failed")
+        return {"output": f"output for {data['text']}"}
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign_module, "CAMPAIGN_DIR", tmp_path)
+    monkeypatch.setattr(workflows, "CAMPAIGN_DIR", tmp_path)
+    monkeypatch.setattr(workflows, "get_output_index", lambda app, force_reload=False: None)
+
+    campaign_dir = tmp_path / CAMPAIGN_ID
+    campaign_dir.mkdir()
+    metadata = {
+        "id": CAMPAIGN_ID,
+        "mode": CampaignMode.LLM_GEN,
+        "status": CampaignStatus.IDLE,
+        "created": "2026-01-01 00:00:00",
+        "config": {"model": "fake-model"},
+    }
+    (campaign_dir / "metadata.json").write_text(json.dumps(metadata))
+    pd.DataFrame(
+        {
+            "dataset": ["ds", "ds"],
+            "split": ["test", "test"],
+            "example_idx": [0, 1],
+            "annotator_group": [0, 0],
+            "annotator_id": ["", ""],
+            "status": [ExampleStatus.FREE, ExampleStatus.FREE],
+            "start": [None, None],
+            "end": [None, None],
+        }
+    ).to_csv(campaign_dir / "db.csv", index=False)
+
+    app = SimpleNamespace(db={"datasets_obj": {"ds": FakeDataset()}})
+    model = FakeModel()
+    monkeypatch.setattr(llm_runs.ModelFactory, "from_config", lambda config, mode: model)
+
+    return SimpleNamespace(app=app, campaign=LLMCampaignGen(CAMPAIGN_ID), model=model, dir=campaign_dir)
+
+
+def read_metadata(setup):
+    return json.loads((setup.dir / "metadata.json").read_text())
+
+
+def write_metadata(setup, **changes):
+    metadata = read_metadata(setup)
+    metadata.update(changes)
+    (setup.dir / "metadata.json").write_text(json.dumps(metadata))
+
+
+def test_status_of_idle_campaign(setup):
+    assert llm_runs.status(setup.app, setup.campaign) == {
+        "status": CampaignStatus.IDLE,
+        "finished": 0,
+        "total": 2,
+        "error": None,
+    }
+
+
+def test_fresh_heartbeat_means_running(setup):
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="other")
+    assert llm_runs.status(setup.app, setup.campaign)["status"] == CampaignStatus.RUNNING
+
+
+def test_stale_or_missing_heartbeat_means_idle(setup):
+    stale = time.time() - llm_runs.HEARTBEAT_LIMIT_SECONDS - 1
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=stale)
+    assert llm_runs.status(setup.app, setup.campaign)["status"] == CampaignStatus.IDLE
+
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=None)
+    assert llm_runs.status(setup.app, setup.campaign)["status"] == CampaignStatus.IDLE
+
+
+def test_cleanup_marks_dead_run_idle(setup):
+    stale = time.time() - llm_runs.HEARTBEAT_LIMIT_SECONDS - 1
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=stale)
+    llm_runs.cleanup(setup.app, setup.campaign)
+    assert read_metadata(setup)["status"] == CampaignStatus.IDLE
+
+
+def test_cleanup_keeps_live_run(setup):
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time())
+    llm_runs.cleanup(setup.app, setup.campaign)
+    assert read_metadata(setup)["status"] == CampaignStatus.RUNNING
+
+
+def test_start_runs_all_examples_in_background(setup):
+    thread = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN)
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+
+    assert llm_runs.status(setup.app, setup.campaign) == {
+        "status": CampaignStatus.FINISHED,
+        "finished": 2,
+        "total": 2,
+        "error": None,
+    }
+    assert len(setup.model.calls) == 2
+    metadata = read_metadata(setup)
+    assert "heartbeat" not in metadata and "run_id" not in metadata
+
+    records = [json.loads(line) for f in (setup.dir / "files").glob("*.jsonl") for line in f.read_text().splitlines()]
+    assert sorted(r["example_idx"] for r in records) == [0, 1]
+
+
+def test_start_raises_when_already_running(setup):
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="other")
+    with pytest.raises(llm_runs.AlreadyRunning):
+        llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+    assert setup.model.calls == []
+
+
+def test_stale_heartbeat_allows_restart(setup):
+    stale = time.time() - llm_runs.HEARTBEAT_LIMIT_SECONDS - 1
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=stale, run_id="dead")
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+    assert final == CampaignStatus.FINISHED
+    assert len(setup.model.calls) == 2
+
+
+def test_pause_stops_the_loop_before_the_next_example(setup):
+    # the pause comes from "another worker": it only changes metadata.json
+    other_worker_campaign = LLMCampaignGen(CAMPAIGN_ID)
+    setup.model.on_call = lambda n: llm_runs.pause(setup.app, other_worker_campaign) if n == 1 else None
+
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.IDLE
+    assert len(setup.model.calls) == 1
+    # the example in progress during the pause is still saved
+    assert llm_runs.status(setup.app, setup.campaign)["finished"] == 1
+    assert llm_runs.status(setup.app, setup.campaign)["status"] == CampaignStatus.IDLE
+
+
+def test_result_of_a_superseded_run_is_dropped(setup):
+    # while the first example is processed, the run is declared dead and a new run claims the campaign
+    def take_over(n):
+        if n == 1:
+            write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="newer")
+
+    setup.model.on_call = take_over
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert len(setup.model.calls) == 1
+    metadata = read_metadata(setup)
+    assert metadata["run_id"] == "newer" and metadata["status"] == CampaignStatus.RUNNING
+    assert llm_runs.status(setup.app, setup.campaign)["finished"] == 0
+
+
+def test_error_is_recorded_as_last_error(setup):
+    setup.model.fail_on = 2
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.IDLE
+    result = llm_runs.status(setup.app, setup.campaign)
+    assert result["status"] == CampaignStatus.IDLE
+    assert result["finished"] == 1
+    assert "Error processing example ds-test-1" in result["error"]
+    assert "model failed" in result["error"]
+
+
+def test_restart_clears_last_error(setup):
+    write_metadata(setup, last_error="old error")
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+    assert llm_runs.status(setup.app, setup.campaign)["error"] is None

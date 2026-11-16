@@ -166,13 +166,11 @@ def generate_campaign_index(app, force_reload=True):
 
             campaign = instantiate_campaign(app=app, campaign_id=campaign_id, mode=mode)
 
-            if (
-                (mode == CampaignMode.LLM_EVAL or mode == CampaignMode.LLM_GEN)
-                and campaign.metadata["status"] == CampaignStatus.RUNNING
-                and campaign_id not in app.db["running_campaigns"]
-            ):
-                campaign.metadata["status"] = CampaignStatus.IDLE
-                campaign.update_metadata()
+            if mode == CampaignMode.LLM_EVAL or mode == CampaignMode.LLM_GEN:
+                # a run whose heartbeat is too old has died: mark the campaign idle
+                from factgenie import llm_runs
+
+                llm_runs.cleanup(app, campaign)
 
             campaign_index[campaign_id] = campaign
 
