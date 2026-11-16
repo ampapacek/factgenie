@@ -78,6 +78,28 @@
               </div>
             </div>
 
+            {% if mode == 'llm_eval' %}
+            <div class="row g-3 mb-3 align-items-center">
+              <div class="col-auto">
+                <span style="margin-left: 5px;">Import crowdsourcing config</span>
+              </div>
+              <div class="col-auto">
+                <select class="form-select" id="crowdsourcingImportConfig" name="crowdsourcingImportConfig">
+                  <option value="[None]">[None]</option>
+                  {% for config_name in crowdsourcing_configs.keys() %}
+                  <option value="{{ config_name }}">{{ config_name }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-auto">
+                <button type="button" class="btn btn-outline-secondary" onclick="importCrowdsourcingConfig();">
+                  Import
+                </button>
+              </div>
+              <div class="col-12" id="crowdsourcingImportNotice" style="display: none;"></div>
+            </div>
+            {% endif %}
+
             <div class="rounded-box mt-4">
               {% if mode == 'llm_eval' %}
               {% include 'include/annotation_span_categories.html' %}

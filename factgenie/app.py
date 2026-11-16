@@ -606,6 +606,25 @@ def llm_campaign_create():
     return jsonify(success=True, warnings=warnings)
 
 
+@app.route("/llm_eval/import_crowdsourcing_config", methods=["POST"])
+@login_required
+def llm_eval_import_crowdsourcing_config():
+    """The part of a saved crowdsourcing config that an LLM evaluation campaign can use, with what was left out."""
+    name = (request.get_json() or {}).get("name")
+    config = workflows.load_configs(mode=CampaignMode.CROWDSOURCING).get(name)
+    if config is None:
+        return utils.error(f"Crowdsourcing config {name} not found")
+
+    warnings = []
+    try:
+        config = campaign_config.normalize(config, CampaignMode.CROWDSOURCING, warnings)
+    except campaign_config.ConfigError as e:
+        return utils.error(str(e))
+
+    subset, left_out = campaign_config.llm_subset(config)
+    return jsonify(success=True, config=subset, left_out=left_out, warnings=warnings)
+
+
 @app.route("/llm_eval/extra_fields_prompt", methods=["POST"])
 @login_required
 def llm_eval_extra_fields_prompt():
@@ -690,6 +709,9 @@ def llm_campaign_new():
         default_prompts=default_prompts,
         available_data=available_data,
         configs=llm_configs,
+        crowdsourcing_configs=(
+            workflows.load_configs(mode=CampaignMode.CROWDSOURCING) if mode == CampaignMode.LLM_EVAL else {}
+        ),
         model_apis=model_apis,
         prompt_strats=prompt_strats,
         host_prefix=app.config["host_prefix"],

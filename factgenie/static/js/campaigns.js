@@ -838,7 +838,12 @@ function updateLLMMetricConfig() {
         }
         return;
     }
-    const cfg = window.configs[llmConfigValue];
+    fillLLMForm(window.configs[llmConfigValue], false);
+}
+
+function fillLLMForm(cfg, partial) {
+    // fills the form from a config; with `partial`, a field the config does not have is left as it is
+    const has = (key) => !partial || cfg[key] !== undefined;
 
     // Supporting a deprecated `type` field
     const api_provider = cfg.api_provider || cfg.type;
@@ -852,17 +857,17 @@ function updateLLMMetricConfig() {
     const extra_args = cfg.extra_args;
 
     // for metric, we need to select the appropriate one from the values in the select box
-    $("#api-provider").val(api_provider);
-    $("#prompt-strat").val(prompt_strat);
-    $("#model-name").html(model_name);
-    $("#prompt-template").html(prompt_template);
-    $("#system-message").html(system_msg);
-    $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
-    $("#api-url").html(api_url);
-    $("#model-arguments").empty();
-    $("#extra-arguments").empty();
+    if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
+    if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
+    if (has("model")) $("#model-name").html(model_name);
+    if (has("prompt_template")) $("#prompt-template").html(prompt_template);
+    if (has("system_msg")) $("#system-message").html(system_msg);
+    if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
+    if (has("api_url")) $("#api-url").html(api_url);
+    if (has("model_args")) $("#model-arguments").empty();
+    if (has("extra_args")) $("#extra-arguments").empty();
 
-    $.each(model_args, function (key, value) {
+    $.each(model_args || {}, function (key, value) {
         const newArg = createArgElem(key, value);
         $("#model-arguments").append(newArg);
     });
@@ -871,7 +876,7 @@ function updateLLMMetricConfig() {
     let withReasonSet = false;
     let withOccurrenceSet = false;
 
-    $.each(extra_args, function (key, value) {
+    $.each(extra_args || {}, function (key, value) {
         // Handle special annotation field checkboxes for llm_eval mode
         if (mode == "llm_eval" && (key === "with_reason" || key === "with_occurence_index")) {
             if (key === "with_reason") {
@@ -889,7 +894,7 @@ function updateLLMMetricConfig() {
     });
 
     // Set default values for annotation field checkboxes if they weren't explicitly set
-    if (mode == "llm_eval") {
+    if (mode == "llm_eval" && !partial) {
         if (!withReasonSet) {
             $("#annotation-field-reason").prop("checked", true);  // Default: checked
         }
@@ -899,10 +904,10 @@ function updateLLMMetricConfig() {
     }
 
     if (mode == "llm_eval") {
-        const annotationSpanCategories = cfg.annotation_span_categories;
+        const annotationSpanCategories = cfg.annotation_span_categories || [];
         const annotation_granularity = cfg.annotation_granularity || "words";
-        $("#annotation-span-categories").empty();
-        $("#annotationGranularity").val(annotation_granularity);
+        if (has("annotation_span_categories")) $("#annotation-span-categories").empty();
+        if (has("annotation_granularity")) $("#annotationGranularity").val(annotation_granularity);
 
         annotationSpanCategories.forEach((annotationSpanCategory) => {
             addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color);
@@ -915,6 +920,47 @@ function updateLLMMetricConfig() {
     }
 
     scheduleOpenRouterValidation();
+}
+
+function importCrowdsourcingConfig() {
+    const name = $("#crowdsourcingImportConfig").val();
+    const notice = $("#crowdsourcingImportNotice");
+    notice.empty().hide();
+    if (name === "[None]") {
+        return;
+    }
+    $.ajax({
+        type: "POST",
+        url: `${url_prefix}/llm_eval/import_crowdsourcing_config`,
+        contentType: "application/json",
+        data: JSON.stringify({ name: name }),
+        success: function (response) {
+            if (!response.success) {
+                notice.append($("<div>").addClass("alert alert-danger").css("white-space", "pre-wrap").text(response.error));
+                notice.show();
+                return;
+            }
+            fillLLMForm(response.config, true);
+            fillExtraFields(response.config);
+            const lines = [];
+            if (response.left_out.length > 0) {
+                lines.push("Not imported:");
+                response.left_out.forEach(line => lines.push("- " + line));
+            }
+            if (response.warnings.length > 0) {
+                lines.push("Warnings:");
+                response.warnings.forEach(line => lines.push("- " + line));
+            }
+            if (lines.length > 0) {
+                notice.append($("<div>").addClass("alert alert-warning").css("white-space", "pre-wrap").text(lines.join("\n")));
+                notice.show();
+            }
+        },
+        error: function (xhr) {
+            notice.append($("<div>").addClass("alert alert-danger").text("Import failed: " + xhr.statusText));
+            notice.show();
+        },
+    });
 }
 
 // Extra fields of an LLM evaluation campaign (flags, options, sliders, text fields)
