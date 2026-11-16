@@ -21,6 +21,7 @@ function annotationPageDoc(text, granularity, ...rest) {
 const atom = (paragraph, index) => paragraph.find(`.annotatable[data-index="${index}"]`).last();
 const atomIndexes = paragraph => [...new Set(paragraph.find('.annotatable').map((_, el) => Number(el.dataset.index)).get())];
 const saved = annotator => annotator.getAnnotations('p0').map(a => [a.start, a.text]);
+const highlighted = paragraph => [...new Set(paragraph.find('.annotatable').filter((_, el) => el.style.background).map((_, el) => Number(el.dataset.index)).get())];
 
 // Part A: the stored text, counted in code points.
 
@@ -36,8 +37,7 @@ test('offsets after an emoji count code points', () => {
     assertEqual(saved(chars.annotator), [[2, '😀 b']]);
     // an annotation after the emoji is highlighted on its own atoms
     chars.annotator.addAnnotations('p0', [{ type: 0, start: 5, text: 'c' }]);
-    const highlighted = chars.paragraph.find('.annotatable').filter((_, el) => el.style.background).map((_, el) => Number(el.dataset.index)).get();
-    assertEqual(highlighted, [5]);
+    assertEqual(highlighted(chars.paragraph), [5]);
     $(window.document.body).empty();
 });
 
@@ -68,6 +68,158 @@ test('tags and entities in an output are shown as written', () => {
         assertEqual(saved(annotator), [[2, '<b>bold</b> &amp;']], granularity);
         $(window.document.body).empty();
     }
+});
+
+// Part B: the Markdown renderer. Units are [start, display]; offsets are
+// code points into the raw text.
+
+const units = (text, format = 'markdown', options = {}) =>
+    window.SpanRenderers.render(text, format, options).units.map(unit => [unit.start, unit.display]);
+
+// A document rendered with the annotator, outside a page.
+function renderDocument(text, granularity, options = { format: 'markdown' }, annotations = null) {
+    window.__warnings.length = 0;
+    const annotator = new window.SpanAnnotator();
+    annotator.init(granularity, true, categories, false);
+    const element = window.document.createElement('div');
+    annotator.addDocument('doc', element, false, text, options);
+    if (annotations) {
+        annotator.addAnnotations('doc', annotations);
+    }
+    const atoms = [];
+    element.querySelectorAll('.annotatable').forEach(span => {
+        const start = Number(span.dataset.index);
+        const last = atoms[atoms.length - 1];
+        if (!last || last.start !== start) {
+            atoms.push({ start, end: start + Array.from(span.dataset.content ?? '').length });
+        }
+    });
+    return { annotator, element, atoms, warnings: window.__warnings.slice() };
+}
+
+test('indented code keeps inner indentation on its own offsets', () => {
+    assertEqual(units('    a\n      b'), [[4, 'a'], [5, '\n'], [10, ' '], [11, ' '], [12, 'b']]);
+});
+
+test('indented code inside a list item', () => {
+    assertEqual(units('- x\n\n      a\n        b'), [[2, 'x'], [11, 'a'], [12, '\n'], [19, ' '], [20, ' '], [21, 'b']]);
+});
+
+test('indented code inside a blockquote', () => {
+    assertEqual(units('>     a\n>       b'), [[6, 'a'], [7, '\n'], [14, ' '], [15, ' '], [16, 'b']]);
+});
+
+test('indented code with tabs', () => {
+    assertEqual(units('\t\ta\n\t\t  b'), [[1, '\t'], [2, 'a'], [3, '\n'], [5, '\t'], [6, ' '], [7, ' '], [8, 'b']]);
+});
+
+test('inline code strips one padding space on each side', () => {
+    assertEqual(units('x ``  a  `` y'), [[0, 'x'], [1, ' '], [5, ' '], [6, 'a'], [7, ' '], [11, ' '], [12, 'y']]);
+    assertEqual(units('x `` ` `` y'), [[0, 'x'], [1, ' '], [5, '`'], [9, ' '], [10, 'y']]);
+});
+
+test('inline code of only spaces is not stripped', () => {
+    assertEqual(units('x `  ` y'), [[0, 'x'], [1, ' '], [3, ' '], [4, ' '], [6, ' '], [7, 'y']]);
+});
+
+test('closing fence must match the opening character', () => {
+    assertEqual(units('```\na\n~~~'), [[4, 'a'], [5, '\n'], [6, '~'], [7, '~'], [8, '~']]);
+});
+
+test('closing fence must be at least as long as the opening one', () => {
+    assertEqual(units('~~~~\na\n~~~\n~~~~'), [[5, 'a'], [6, '\n'], [7, '~'], [8, '~'], [9, '~']]);
+});
+
+test('matching closing fence is hidden', () => {
+    assertEqual(units('```\na\n```'), [[4, 'a']]);
+    assertEqual(units('```\na\n`````'), [[4, 'a']]);
+});
+
+test('backticks indented four spaces are code, not a fence', () => {
+    assertEqual(units('    ```\n    a'), [[4, '`'], [5, '`'], [6, '`'], [7, '\n'], [12, 'a']]);
+    // an indented backtick line inside a fenced block is content
+    assertEqual(units('```\na\n    ```'), [[4, 'a'], [5, '\n'], [6, ' '], [7, ' '], [8, ' '], [9, ' '], [10, '`'], [11, '`'], [12, '`']]);
+});
+
+test('fences inside containers', () => {
+    assertEqual(units('> ```\n> a\n> ```'), [[8, 'a']]);
+    assertEqual(units('- ```\n  a\n  ```'), [[8, 'a']]);
+    assertEqual(units('  ```\n  a\n  ```'), [[8, 'a']]);
+});
+
+test('emoji and other non-BMP characters keep code-point offsets', () => {
+    assertEqual(units('a 😀 **b**'), [[0, 'a'], [1, ' '], [2, '😀'], [3, ' '], [6, 'b']]);
+});
+
+test('entities show the decoded character on the raw range', () => {
+    assertEqual(units('x &amp; y &#128512;'), [[0, 'x'], [1, ' '], [2, '&'], [7, ' '], [8, 'y'], [9, ' '], [10, '😀']]);
+});
+
+test('numeric entities decode like the parser', () => {
+    assertEqual(units('&#128; hello &amp;').slice(0, 2), [[0, '�'], [6, ' ']]);
+    assertEqual(renderDocument('&#128; hello &amp;', 'chars').atoms.length, 9, 'chars atoms');
+});
+
+test('escapes show the escaped character', () => {
+    assertEqual(units('\\*a\\*'), [[0, '*'], [2, 'a'], [3, '*']]);
+});
+
+test('bold inside a word keeps one atom in words mode', () => {
+    const result = renderDocument('wo**rd** x', 'words');
+    assertEqual(result.atoms, [{ start: 0, end: 8 }, { start: 9, end: 10 }]);
+    const fragments = Array.from(result.element.querySelectorAll('.annotatable[data-index="0"]')).map(span => span.firstChild.data);
+    assertEqual(fragments, ['wo', 'rd']);
+});
+
+test('tables with and without spaces around pipes', () => {
+    assertEqual(units('| a | b |\n|---|---|\n| 1 | 2 |'), [[2, 'a'], [6, 'b'], [22, '1'], [26, '2']]);
+    assertEqual(units('|a|b|\n|-|-|\n|1|2|'), [[1, 'a'], [3, 'b'], [13, '1'], [15, '2']]);
+});
+
+test('lists hide bullets and show ordered list numbers', () => {
+    assertEqual(units('- a\n- b'), [[2, 'a'], [6, 'b']]);
+    assertEqual(units('1. x\n2. y'), [[0, '1'], [1, '.'], [3, 'x'], [5, '2'], [6, '.'], [8, 'y']]);
+});
+
+test('raw HTML stays visible text and links are only made for http(s)', () => {
+    const { element } = renderDocument('<b>x</b> [a](https://example.org) [b](javascript:alert(1))', 'words');
+    assertEqual(element.querySelectorAll('b, script').length, 0, 'no raw elements');
+    const links = Array.from(element.querySelectorAll('a'));
+    assertEqual(links.map(a => [a.getAttribute('href'), a.getAttribute('rel')]), [['https://example.org', 'noopener noreferrer']]);
+    assertEqual(element.textContent.startsWith('<b>x</b>'), true, 'tags shown');
+});
+
+test('switching views keeps annotations and the undo history', () => {
+    const text = 'Hello **world** today';
+    const { annotator, paragraph } = annotationPageDoc(text, 'words', { format: 'plain' });
+    annotator._createAnnotation('p0', atom(paragraph, 6), atom(paragraph, 6));
+    assertEqual(saved(annotator), [[6, '**world**']]);
+
+    annotator.renderDocument('p0', { format: 'markdown' });
+    assertEqual(saved(annotator), [[6, '**world**']]);
+    assertEqual(highlighted(paragraph), [6]);
+    assertEqual(paragraph.find('strong .annotatable').length, 1, 'rendered as bold');
+
+    annotator._createAnnotation('p0', atom(paragraph, 16), atom(paragraph, 16));
+    annotator.renderDocument('p0', { format: 'plain' });
+    assertEqual(highlighted(paragraph), [6, 16]);
+    annotator.undo('p0');
+    assertEqual(annotator.getAnnotations('p0').map(a => a.start), [6]);
+    annotator.undo('p0');
+    assertEqual(annotator.getAnnotations('p0'), []);
+    $(window.document.body).empty();
+});
+
+test('the same words selected in either view store the same span', () => {
+    const text = '- one **two**\n- three';
+    const stored = format => {
+        const { annotator, paragraph } = annotationPageDoc(text, 'words', { format });
+        annotator._createAnnotation('p0', atom(paragraph, 6), atom(paragraph, 16));
+        $(window.document.body).empty();
+        return saved(annotator);
+    };
+    assertEqual(stored('markdown'), [[6, '**two**\n- three']]);
+    assertEqual(stored('plain'), stored('markdown'));
 });
 
 finish();
