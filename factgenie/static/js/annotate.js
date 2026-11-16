@@ -200,6 +200,7 @@ function goToAnnotation(example_idx) {
         }
     }
 
+    OutputView.show(example_idx);
 }
 
 function goToPage(page) {
@@ -246,12 +247,13 @@ function loadAnnotations() {
             const annotationOverlapAllowed = metadata.config.annotation_overlap_allowed || false;
             const annotateReason = metadata.config.annotate_reason || false;
             spanAnnotator.init(metadata.config.annotation_granularity, annotationOverlapAllowed, annotation_span_categories, annotateReason);
+            OutputView.init(metadata.config, spanAnnotator);
 
             for (const [annotation_idx, data] of Object.entries(examples_cached)) {
                 // the output is shown as stored (text, not HTML); span offsets refer to it
                 const p = $('<p>', { id: `out-text-${annotation_idx}-par`, class: 'annotatable-paragraph' });
                 $(`#out-text-${annotation_idx}`).append(p);
-                spanAnnotator.addDocument(`p${annotation_idx}`, p, true, data.generated_outputs.output);
+                OutputView.addDocument(annotation_idx, p, data.generated_outputs.output);
                 spanAnnotator.setCurrentAnnotationType(0);
                 addPageLink(annotation_idx);
             }

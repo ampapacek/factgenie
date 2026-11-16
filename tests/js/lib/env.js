@@ -7,8 +7,8 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const STATIC_JS = path.join(REPO_ROOT, 'factgenie', 'static', 'js');
 
-// The scripts a page with the annotator loads, in page order.
-const SCRIPTS = ['lib/mdast-gfm.bundle.js', 'output-renderers.js', 'span-annotator.js'];
+// The scripts of the annotation page, in page order, without the page script.
+const SCRIPTS = ['lib/mdast-gfm.bundle.js', 'output-renderers.js', 'span-annotator.js', 'output-view.js'];
 
 function readStatic(relPath) {
     return fs.readFileSync(path.join(STATIC_JS, relPath), 'utf8');

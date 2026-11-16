@@ -3,7 +3,7 @@
 // Usage: node tests/js/test_renderers.js (after `npm ci` in tests/js)
 const { createWindow, readStatic, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(undefined, ['SpanAnnotator', 'SpanRenderers']);
+const window = createWindow(undefined, ['SpanAnnotator', 'SpanRenderers', 'OutputView']);
 const { test, finish } = runner();
 const $ = window.$;
 const categories = [{ name: 'Error', color: '#f00' }];
@@ -376,6 +376,81 @@ test('Browse uses the dataset settings in the rendered view only', () => {
     window.eval('outputView = "rendered";');
     $('#dataset-select').val('plain');
     assertEqual(window.currentRenderOptions(), { format: 'plain', citations: null }, 'plain dataset');
+    $(window.document.body).empty();
+});
+
+// Part B: the annotation page (output-view.js).
+
+function annotationPage(config, texts) {
+    $('<div id="text-type-info"></div>').appendTo(window.document.body);
+    const annotator = new window.SpanAnnotator();
+    annotator.init('words', false, categories, false);
+    window.OutputView.init(config, annotator);
+    texts.forEach((text, idx) => {
+        const box = $('<div>', { id: `out-text-${idx}`, class: 'annotate-box' }).appendTo(window.document.body);
+        const paragraph = $('<p>', { id: `out-text-${idx}-par`, class: 'annotatable-paragraph' }).appendTo(box);
+        window.OutputView.addDocument(String(idx), paragraph, text);
+    });
+    window.OutputView.show('0');
+    return annotator;
+}
+
+test('a campaign without rendering keys gets no switch and plain text', () => {
+    const annotator = annotationPage({ annotation_view: 'rendered', view_switch: 'full' }, ['Hello **world**']);
+    assertEqual($('#output-view-switch').length, 0, 'switch');
+    assertEqual($('#out-text-0-par strong').length, 0, 'not rendered');
+    assertEqual($('#out-text-0').hasClass('annotate-box-readonly'), false);
+    assertEqual(annotator.documents.get('p0').format, 'plain');
+    $(window.document.body).empty();
+});
+
+test('a Markdown campaign annotates in the rendered view and shows the raw view read-only', () => {
+    const annotator = annotationPage({ output_format: 'markdown' }, ['Hello **world**']);
+    assertEqual($('#output-view-switch button').map((_, b) => $(b).text()).get(), ['Rendered', 'Raw (view only)']);
+    assertEqual($('#out-text-0-par strong').length, 1, 'rendered');
+    assertEqual($('#out-text-0-par').hasClass('md-rendered'), true);
+    $('#output-view-switch button[data-view="raw"]').trigger('click');
+    assertEqual($('#out-text-0').hasClass('annotate-box-readonly'), true, 'raw view read-only');
+    assertEqual($('#output-view-note').text(), 'View only. Switch back to annotate.');
+    $('#output-view-note a').trigger('click');
+    assertEqual(window.OutputView.view, 'rendered');
+    assertEqual($('#out-text-0').hasClass('annotate-box-readonly'), false);
+    assertEqual(annotator.documents.get('p0').format, 'markdown');
+    $(window.document.body).empty();
+});
+
+test('annotation_view raw and view_switch full or off', () => {
+    annotationPage({ output_format: 'markdown', annotation_view: 'raw', view_switch: 'full' }, ['Hello **world**']);
+    assertEqual(window.OutputView.view, 'raw');
+    $('#output-view-switch button[data-view="rendered"]').trigger('click');
+    assertEqual($('#out-text-0').hasClass('annotate-box-readonly'), false, 'full: both views annotatable');
+    $(window.document.body).empty();
+    annotationPage({ output_format: 'markdown', view_switch: 'off' }, ['Hello **world**']);
+    assertEqual($('#output-view-switch').length, 0, 'off: no switch');
+    assertEqual($('#out-text-0-par strong').length, 1, 'off: rendered');
+    $(window.document.body).empty();
+});
+
+test('an output that fails the checks is shown raw and stays annotatable', () => {
+    const renderer = window.SpanRenderers.renderers.markdown;
+    const original = renderer.render;
+    renderer.render = function (text) {
+        const rendered = original.call(this, text);
+        rendered.units[0] = { ...rendered.units[0], unaligned: true };
+        return rendered;
+    };
+    try {
+        const annotator = annotationPage({ output_format: 'markdown' }, ['Hello **world**', 'Other']);
+        assertEqual(annotator.documents.get('p0').format, 'plain', 'fallback');
+        assertEqual($('#output-view-note').text(), 'Shown as plain text');
+        assertEqual($('#output-view-switch').css('display'), 'none', 'switch hidden');
+        $('#output-view-switch button[data-view="raw"]').trigger('click');
+        $('#output-view-switch button[data-view="rendered"]').trigger('click');
+        assertEqual(annotator.documents.get('p0').format, 'plain', 'stays raw');
+        assertEqual($('#out-text-0').hasClass('annotate-box-readonly'), false, 'annotatable');
+    } finally {
+        renderer.render = original;
+    }
     $(window.document.body).empty();
 });
 
