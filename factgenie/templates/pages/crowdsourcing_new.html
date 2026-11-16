@@ -183,6 +183,37 @@
                   <option value="keep-all">Keep the default order</option>
                 </select>
               </div>
+              <div class="form-group mt-4" id="output-display">
+                <label>Output display</label>
+                <div class="mb-2">
+                  <small class="form-text text-muted">How annotators see the model outputs. Spans are always saved on
+                    the text as stored.</small>
+                </div>
+                <div class="row g-2">
+                  <div class="col-md-4">
+                    <label for="outputFormat" class="small text-muted">Format</label>
+                    <select class="form-select" id="outputFormat" name="outputFormat">
+                      <option value="plain">Plain text</option>
+                      <option value="markdown">Markdown</option>
+                    </select>
+                  </div>
+                  <div class="col-md-4">
+                    <label for="annotationView" class="small text-muted">Annotate in the view</label>
+                    <select class="form-select" id="annotationView" name="annotationView">
+                      <option value="rendered">Rendered</option>
+                      <option value="raw">Raw</option>
+                    </select>
+                  </div>
+                  <div class="col-md-4">
+                    <label for="viewSwitch" class="small text-muted">Switch to the other view</label>
+                    <select class="form-select" id="viewSwitch" name="viewSwitch">
+                      <option value="off">Off</option>
+                      <option value="readonly" selected>View only</option>
+                      <option value="full">Full</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
               <div class="form-group mt-4">
                 <label for="idleTime">Idle Time (minutes)</label>
                 <div class="mb-2">

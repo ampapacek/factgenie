@@ -83,6 +83,9 @@ UPSTREAM_C = {
     "sliders": [{"label": "Quality", "max": "10", "min": "0", "step": "1"}],
     "sort_order": "keep-all",
     "text_fields": ["Comment"],
+    "output_format": "plain",
+    "annotation_view": "rendered",
+    "view_switch": "readonly",
 }
 UPSTREAM_E = {
     "annotation_granularity": "chars",
@@ -411,6 +414,9 @@ def test_llm_subset():
             "service: not used by LLM evaluation",
             "sort_order: not used by LLM evaluation",
             "data_view_width: not used by LLM evaluation",
+            "output_format: not used by LLM evaluation",
+            "annotation_view: not used by LLM evaluation",
+            "view_switch: not used by LLM evaluation",
         ]
     )
 

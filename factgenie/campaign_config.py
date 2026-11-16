@@ -40,6 +40,8 @@ SORT_ORDERS = ("shuffle-all", "sort-example-ids-shuffle-setups", "sort-example-i
 SERVICES = ("local", "prolific", "mturk")
 GRANULARITIES = ("words", "chars")
 OUTPUT_FORMATS = ("plain", "markdown")
+ANNOTATION_VIEWS = ("rendered", "raw")
+VIEW_SWITCHES = ("off", "readonly", "full")
 
 
 class _Required:
@@ -374,6 +376,9 @@ _ROWS = [
     Key(
         "extra_fields_prompt_template", "extraFieldsPromptTemplate", E, _text_or_null, None, "empty: the default prompt"
     ),
+    Key("output_format", "outputFormat", C, _one_of(OUTPUT_FORMATS), "plain", "how the outputs are shown"),
+    Key("annotation_view", "annotationView", C, _one_of(ANNOTATION_VIEWS), "rendered", "the view to annotate in"),
+    Key("view_switch", "viewSwitch", C, _one_of(VIEW_SWITCHES), "readonly", "switch to the other view"),
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
     Key("skip", None, C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option"),
     Key("span_matching", None, E, _one_of(("exact", "normalized", "fuzzy")), "exact", "YAML only"),
@@ -547,7 +552,9 @@ def dataset_rendering(dataset_config, warnings=None):
         output_format = "plain"
     elif output_format not in OUTPUT_FORMATS:
         if warnings is not None:
-            warnings.append(f"output_format: must be one of {', '.join(OUTPUT_FORMATS)} ({output_format!r}), using 'plain'")
+            warnings.append(
+                f"output_format: must be one of {', '.join(OUTPUT_FORMATS)} ({output_format!r}), using 'plain'"
+            )
         output_format = "plain"
     out["output_format"] = output_format
     return out

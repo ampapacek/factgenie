@@ -403,6 +403,9 @@ function gatherConfig() {
         config.options = getOptions();
         config.sliders = getSliders();
         config.textFields = getKeys($("#textFields"));
+        config.outputFormat = $("#outputFormat").val();
+        config.annotationView = $("#annotationView").val();
+        config.viewSwitch = $("#viewSwitch").val();
     } else if (window.mode == "llm_eval" || window.mode == "llm_gen") {
         config.promptStrat = $("#prompt-strat").val();
         config.modelName = $("#model-name").val();
@@ -735,6 +738,9 @@ function updateCrowdsourcingConfig() {
         $("#idleTime").val("");
         $("#annotationOverlapAllowed").prop("checked", false);
         $("#annotateReason").prop("checked", false);
+        $("#outputFormat").val("plain");
+        $("#annotationView").val("rendered");
+        $("#viewSwitch").val("readonly");
         $("#annotation-span-categories").empty();
         $("#flags").empty();
         $("#options").empty();
@@ -771,6 +777,9 @@ function updateCrowdsourcingConfig() {
     $("#annotateReason").prop("checked", annotateReason);
     $("#service").val(service);
     $("#sortOrder").val(sortOrder);
+    $("#outputFormat").val(cfg.output_format ?? "plain");
+    $("#annotationView").val(cfg.annotation_view ?? "rendered");
+    $("#viewSwitch").val(cfg.view_switch ?? "readonly");
     $("#annotation-span-categories").empty();
 
     annotationSpanCategories.forEach((annotationSpanCategory) => {

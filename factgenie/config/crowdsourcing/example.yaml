@@ -47,3 +47,11 @@ sliders: []
 service: prolific
 sort_order: sort-example-ids-shuffle-setups
 text_fields: []
+# How annotators see the outputs. A campaign does not take these from the dataset (datasets.yml).
+# Spans are always saved on the output text as stored.
+# output_format: plain (the text as stored) or markdown (headings, lists, tables, bold, links)
+output_format: plain
+# annotation_view: the view annotators annotate in when the output is rendered: rendered or raw
+annotation_view: rendered
+# view_switch: a switch to the other view: off, readonly (the other view can only be looked at) or full
+view_switch: readonly
