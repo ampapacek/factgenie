@@ -5,6 +5,7 @@ import glob
 import json
 import logging
 import os
+import threading
 from datetime import datetime
 
 import pandas as pd
@@ -79,7 +80,10 @@ class Campaign:
 
     def update_db(self, db):
         self.db = db
-        db.to_csv(self.db_path, index=False)
+        # write to a temporary file and rename it, so that other processes never read a half-written file
+        tmp_path = f"{self.db_path}.tmp-{os.getpid()}-{threading.get_ident()}"
+        db.to_csv(tmp_path, index=False)
+        os.replace(tmp_path, self.db_path)
 
     def load_db(self):
         # do not assume db for external campaigns
@@ -92,8 +96,11 @@ class Campaign:
             self.db = pd.read_csv(f, dtype=dtype_dict)
 
     def update_metadata(self):
-        with open(self.metadata_path, "w") as f:
+        # write to a temporary file and rename it, so that other processes never read a half-written file
+        tmp_path = f"{self.metadata_path}.tmp-{os.getpid()}-{threading.get_ident()}"
+        with open(tmp_path, "w") as f:
             json.dump(self.metadata, f, indent=4, ensure_ascii=False)
+        os.replace(tmp_path, self.metadata_path)
 
     def load_metadata(self):
         with open(self.metadata_path) as f:

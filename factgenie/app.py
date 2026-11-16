@@ -25,6 +25,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import factgenie.analysis as analysis
 import factgenie.crowdsourcing as crowdsourcing
 import factgenie.llm_campaign as llm_campaign
+import factgenie.llm_runs as llm_runs
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, INPUT_DIR, PACKAGE_DIR, STATIC_DIR, TEMPLATES_DIR
@@ -39,8 +40,6 @@ app.db["annotation_index_cache"] = {}
 app.db["output_index"] = None
 app.db["output_index_cache"] = {}
 app.db["lock"] = threading.Lock()
-app.db["running_campaigns"] = set()
-app.db["announcers"] = {}
 app.wsgi_app = ProxyFix(app.wsgi_app, x_host=1)
 
 logger = logging.getLogger("factgenie")
@@ -255,7 +254,14 @@ def clear_campaign():
     campaign_id = data.get("campaignId")
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    campaign.clear_all_outputs()
+
+    if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        try:
+            llm_runs.clear_outputs(campaign)
+        except llm_runs.RunActive as e:
+            return utils.error(str(e))
+    else:
+        campaign.clear_all_outputs()
 
     return utils.success()
 
@@ -268,7 +274,14 @@ def clear_output():
     idx = int(data.get("idx"))
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    campaign.clear_output(idx)
+
+    if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        try:
+            llm_runs.clear_outputs(campaign, idx)
+        except llm_runs.RunActive as e:
+            return utils.error(str(e))
+    else:
+        campaign.clear_output(idx)
 
     return utils.success()
 
@@ -357,6 +370,13 @@ def crowdsourcing_new():
 def delete_campaign():
     data = request.get_json()
     campaign_id = data.get("campaignId")
+
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is not None and campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        try:
+            llm_runs.refuse_if_alive(campaign)
+        except llm_runs.RunActive as e:
+            return utils.error(str(e))
 
     shutil.rmtree(os.path.join(CAMPAIGN_DIR, campaign_id))
     symlink_dir = os.path.join(TEMPLATES_DIR, "campaigns", campaign_id)
@@ -586,9 +606,12 @@ def llm_campaign_detail(campaign_id):
     mode = utils.get_mode_from_path(request.path)
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
 
-    if campaign.metadata["status"] == CampaignStatus.RUNNING and not app.db["announcers"].get(campaign_id):
-        campaign.metadata["status"] = CampaignStatus.IDLE
-        campaign.update_metadata()
+    run_status = llm_runs.status(app, campaign)
+    # a run whose heartbeat is too old is shown as idle
+    metadata = dict(campaign.metadata, status=run_status["status"])
+
+    # counted before the overview is read, so the page never misses a result (a repeated one is harmless)
+    results_seen = len(llm_runs.finished_results(campaign))
 
     overview = campaign.get_overview()
 
@@ -596,11 +619,13 @@ def llm_campaign_detail(campaign_id):
 
     return render_template(
         f"pages/llm_campaign_detail.html",
+        results_seen=results_seen,
         mode=mode,
         campaign_id=campaign_id,
         overview=overview,
         finished_examples=finished_examples,
-        metadata=campaign.metadata,
+        metadata=metadata,
+        run_status=run_status,
         host_prefix=app.config["host_prefix"],
     )
 
@@ -653,30 +678,19 @@ def llm_campaign_run():
     data = request.get_json()
     campaign_id = data.get("campaignId")
 
-    app.db["announcers"][campaign_id] = announcer = utils.MessageAnnouncer()
-    app.db["running_campaigns"].add(campaign_id)
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error(f"Unknown campaign {campaign_id}")
 
     try:
-        campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-        datasets = app.db["datasets_obj"]
-
-        config = campaign.metadata["config"]
-        model = ModelFactory.from_config(config, mode=mode)
-        running_campaigns = app.db["running_campaigns"]
-
-        ret = llm_campaign.run_llm_campaign(
-            app, mode, campaign_id, announcer, campaign, datasets, model, running_campaigns
-        )
-
-        if hasattr(ret, "error"):
-            llm_campaign.pause_llm_campaign(app, campaign_id)
-            return utils.error(f"Error while running campaign: {ret.error}")
-        else:
-            return ret
-
+        llm_runs.start(app, campaign, mode)
+    except llm_runs.AlreadyRunning as e:
+        return utils.error(str(e))
     except Exception as e:
         traceback.print_exc()
         return utils.error(f"Error while running campaign: {e}")
+
+    return jsonify(success=True, status=CampaignStatus.RUNNING)
 
 
 @app.route("/llm_campaign/update_metadata", methods=["POST"])
@@ -689,8 +703,8 @@ def llm_campaign_update_config():
 
     config = llm_campaign.parse_campaign_config(config)
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    campaign.metadata["config"] = config
-    campaign.update_metadata()
+    # re-reads the file under the run lock: another worker may have changed the run state since caching
+    llm_runs.update_config(campaign, config)
 
     return utils.success()
 
@@ -715,19 +729,15 @@ def llm_campaign_validate_model():
     return jsonify(success=True, **result)
 
 
-@app.route("/llm_campaign/progress/<campaign_id>", methods=["GET", "POST"])
+@app.route("/llm_campaign/status/<campaign_id>", methods=["GET"])
 @login_required
-def listen(campaign_id):
-    if not app.db["announcers"].get(campaign_id):
-        return Response(status=404)
+def llm_campaign_status(campaign_id):
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error(f"Unknown campaign {campaign_id}")
 
-    def stream():
-        messages = app.db["announcers"][campaign_id].listen()
-        while True:
-            msg = messages.get()
-            yield msg
-
-    return Response(stream(), mimetype="text/event-stream")
+    seen = request.args.get("seen", type=int)
+    return jsonify(success=True, **llm_runs.status_with_results(app, campaign, seen))
 
 
 @app.route("/llm_campaign/pause", methods=["POST"])
@@ -736,10 +746,13 @@ def llm_campaign_pause():
     data = request.get_json()
     campaign_id = data.get("campaignId")
 
-    llm_campaign.pause_llm_campaign(app, campaign_id)
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error(f"Unknown campaign {campaign_id}")
 
-    resp = jsonify(success=True, status=CampaignStatus.IDLE)
-    return resp
+    llm_runs.pause(app, campaign)
+
+    return jsonify(success=True, status=CampaignStatus.IDLE)
 
 
 @app.route("/manage", methods=["GET", "POST"])

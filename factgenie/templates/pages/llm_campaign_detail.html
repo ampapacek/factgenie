@@ -84,7 +84,7 @@
             style="width: {{ (finished_examples|length) / (overview | length) * 100 }}%;">
           </div>
         </div>
-        <div id="log-area" class="font-monospace mt-3"></div>
+        <div id="log-area" class="font-monospace mt-3">{{ run_status.error or "" }}</div>
         <hr>
       </div>
 
@@ -162,10 +162,11 @@
   window.campaigns = "{{ campaigns }}";
   window.llm_examples = "{{ overview | length }}";
   window.mode = "{{ mode }}";
+  window.llm_results_seen = {{ results_seen }};
 
   $(document).ready(function () {
     if ("{{ metadata.status }}" == "running") {
-      startLLMCampaignListener("{{ campaign_id }}");
+      startLLMCampaignPolling("{{ campaign_id }}");
     }
   });
 </script>

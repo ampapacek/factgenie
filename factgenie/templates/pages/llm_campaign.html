@@ -116,7 +116,7 @@
   $(document).ready(function () {
     {% for name, campaign in campaigns.items() %}
     if ("{{ campaign.metadata.status }}" == "running") {
-      startLLMCampaignListener("{{ campaign.metadata.id }}");
+      startLLMCampaignPolling("{{ campaign.metadata.id }}");
     }
     {% endfor %}
   });

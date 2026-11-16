@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""
+Background runs of LLM campaigns (llm_eval and llm_gen).
+
+The campaign's metadata.json is the only source of truth about a run, so that any web worker
+(process) can answer, pause or start a run that another worker started:
+
+- a running campaign has `status: running`, a `heartbeat` time and a `run_id`,
+- the run loop updates the heartbeat before every example and stops as soon as the file no longer
+  says `running` with its own `run_id` (this is how pause reaches the worker that runs the loop),
+- a heartbeat older than HEARTBEAT_LIMIT_SECONDS means the run died: the campaign counts as idle,
+- an error is stored as `last_error`.
+
+Every read-modify-write of metadata.json happens under an exclusive lock on a lock file next to it.
+"""
+
+import contextlib
+import json
+import logging
+import os
+import threading
+import time
+import traceback
+import uuid
+
+import factgenie.workflows as workflows
+from factgenie import OUTPUT_DIR
+from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
+from factgenie.models import ModelFactory
+
+try:
+    import fcntl
+except ImportError:  # not available on Windows, where only the single-process dev server is used
+    fcntl = None
+
+logger = logging.getLogger("factgenie")
+
+# a run whose heartbeat is older than this is considered dead (one example with a slow model can take long)
+HEARTBEAT_LIMIT_SECONDS = 5 * 60
+
+LOCK_FILENAME = "run.lock"
+
+_thread_lock = threading.Lock()
+
+
+class AlreadyRunning(Exception):
+    pass
+
+
+class RunActive(Exception):
+    """The requested change is refused because a live run owns the campaign."""
+
+
+@contextlib.contextmanager
+def _locked(campaign):
+    """Exclusive lock across threads and processes for the campaign's run state."""
+    if fcntl is None:
+        with _thread_lock:
+            yield
+        return
+
+    with open(os.path.join(campaign.dir, LOCK_FILENAME), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _read_metadata(campaign):
+    with open(campaign.metadata_path) as f:
+        return json.load(f)
+
+
+def _write_metadata(campaign, metadata):
+    campaign.metadata = metadata
+    campaign.update_metadata()
+
+
+def is_alive(metadata, now=None):
+    """True if the metadata describes a run whose heartbeat is recent enough."""
+    if metadata.get("status") != CampaignStatus.RUNNING:
+        return False
+
+    heartbeat = metadata.get("heartbeat")
+    if heartbeat is None:
+        return False
+
+    now = time.time() if now is None else now
+    return now - heartbeat <= HEARTBEAT_LIMIT_SECONDS
+
+
+def status(app, campaign):
+    """Current state of the run, computed from the files only. Refreshes the campaign object."""
+    campaign.load_metadata()
+    campaign.load_db()
+    metadata = campaign.metadata
+    db = campaign.db
+
+    run_status = metadata.get("status", CampaignStatus.IDLE)
+    if run_status == CampaignStatus.RUNNING and not is_alive(metadata):
+        run_status = CampaignStatus.IDLE
+
+    return {
+        "status": run_status,
+        "finished": int((db["status"] == ExampleStatus.FINISHED).sum()) if not db.empty else 0,
+        "total": len(db),
+        "error": metadata.get("last_error"),
+    }
+
+
+def _row_key(mode, row):
+    setup_id = str(row.get("setup_id", ""))
+    if mode == CampaignMode.LLM_EVAL:
+        return (row["dataset"], row["split"], setup_id, row["example_idx"])
+    return (row["dataset"], row["split"], row["example_idx"])
+
+
+def finished_results(campaign):
+    """
+    Finished examples with their saved result, in the order in which they finished, computed from db.csv and the
+    saved files (so any worker can answer). Stops at the first finished example whose record is not saved yet
+    (the run loop marks the example finished just before it saves the record), so the list only ever grows.
+    """
+    campaign.load_metadata()
+    campaign.load_db()
+    db = campaign.db
+    if db.empty:
+        return []
+
+    mode = campaign.metadata.get("mode")
+    records = {}
+    for record in campaign.get_finished_examples():
+        value = str(record.get("annotations", [])) if mode == CampaignMode.LLM_EVAL else str(record.get("output", ""))
+        records[_row_key(mode, record)] = value
+
+    finished = db[db["status"] == ExampleStatus.FINISHED].sort_values("end", kind="stable", na_position="last")
+
+    results = []
+    for _, row in finished.iterrows():
+        key = _row_key(mode, row)
+        if key not in records:
+            break
+        results.append(
+            {
+                "dataset": row["dataset"],
+                "split": row["split"],
+                "setup_id": str(row.get("setup_id", "")),
+                "example_idx": int(row["example_idx"]),
+                "record": records[key],
+            }
+        )
+    return results
+
+
+def status_with_results(app, campaign, seen=None):
+    """
+    The status reply. If the client says how many results it already has (`seen`), the reply also carries
+    the new ones: `results` (only those after the first `seen`) and `seen` (the count to send next time).
+    """
+    reply = status(app, campaign)
+    if seen is not None:
+        results = finished_results(campaign)
+        reply["results"] = results[seen:]
+        reply["seen"] = len(results)
+    return reply
+
+
+def is_run_alive(campaign):
+    return is_alive(_read_metadata(campaign))
+
+
+def refuse_if_alive(campaign):
+    if is_run_alive(campaign):
+        raise RunActive(f"Campaign {campaign.campaign_id} is running. Pause it first.")
+
+
+def clear_outputs(campaign, idx=None):
+    """Clear all outputs (idx=None) or the output of one example, from fresh files. Refused during a live run."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if is_alive(metadata):
+            raise RunActive(f"Campaign {campaign.campaign_id} is running. Pause it before clearing outputs.")
+        campaign.metadata = metadata
+        campaign.load_db()
+        if idx is None:
+            campaign.clear_all_outputs()
+        else:
+            campaign.clear_output(idx)
+
+
+def update_config(campaign, config):
+    """Replace the config in the current file content, leaving the run state as the run loop wrote it."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        metadata["config"] = config
+        _write_metadata(campaign, metadata)
+
+
+def cleanup(app, campaign):
+    """Mark a campaign whose run died (stale heartbeat) as idle."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if metadata.get("status") == CampaignStatus.RUNNING and not is_alive(metadata):
+            metadata["status"] = CampaignStatus.IDLE
+            metadata.pop("heartbeat", None)
+            _write_metadata(campaign, metadata)
+
+
+def _claim(campaign):
+    """Atomically mark the campaign as running. Raises AlreadyRunning if another run is alive."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if is_alive(metadata):
+            raise AlreadyRunning(f"Campaign {campaign.campaign_id} is already running.")
+
+        run_id = uuid.uuid4().hex
+        now = time.time()
+        metadata["status"] = CampaignStatus.RUNNING
+        metadata["last_run"] = int(now)
+        metadata["heartbeat"] = now
+        metadata["run_id"] = run_id
+        metadata.pop("last_error", None)
+        _write_metadata(campaign, metadata)
+
+    return run_id
+
+
+def _beat(campaign, run_id):
+    """True if the file still says that this run is running; refreshes the heartbeat."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if metadata.get("status") != CampaignStatus.RUNNING or metadata.get("run_id") != run_id:
+            return False
+        metadata["heartbeat"] = time.time()
+        _write_metadata(campaign, metadata)
+        return True
+
+
+def _is_current_run(campaign, run_id):
+    """False once a newer run was started (the current example of a paused run may still be saved)."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if metadata.get("run_id") != run_id:
+            return False
+        campaign.metadata = metadata
+        return True
+
+
+def _end_run(campaign, run_id, error=None):
+    """Set the final status, unless the run was paused or taken over in the meantime."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if metadata.get("run_id") != run_id:
+            return metadata.get("status")
+
+        db = campaign.db
+        all_finished = not db.empty and (db["status"] == ExampleStatus.FINISHED).all()
+
+        if metadata.get("status") == CampaignStatus.RUNNING:
+            metadata["status"] = CampaignStatus.FINISHED if all_finished and error is None else CampaignStatus.IDLE
+        if error is not None:
+            metadata["last_error"] = error
+        metadata.pop("heartbeat", None)
+        metadata.pop("run_id", None)
+        _write_metadata(campaign, metadata)
+        return metadata["status"]
+
+
+def start(app, campaign, mode, background=True):
+    """
+    Start a run of the campaign. Raises AlreadyRunning if a live run exists (in any process).
+
+    With background=False the run loop runs in the caller (used by the CLI) and the final status is returned.
+    """
+    # the run gets its own campaign object, freshly read from the files (another worker may have changed them),
+    # so that requests reading the cached object do not share it with the thread
+    campaign = campaign.__class__(campaign.campaign_id)
+
+    model = ModelFactory.from_config(campaign.metadata["config"], mode=mode)
+    run_id = _claim(campaign)
+
+    if not background:
+        return run_loop(app, campaign, mode, model, run_id)
+
+    thread = threading.Thread(
+        target=run_loop, args=(app, campaign, mode, model, run_id), daemon=True, name=f"llm-run-{campaign.campaign_id}"
+    )
+    thread.start()
+    return thread
+
+
+def pause(app, campaign):
+    """Ask the run to stop. The loop notices it before the next example, in whichever process it runs."""
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if metadata.get("status") == CampaignStatus.RUNNING:
+            metadata["status"] = CampaignStatus.IDLE
+            metadata.pop("heartbeat", None)
+            _write_metadata(campaign, metadata)
+
+
+def _process_example(app, mode, campaign_id, row, datasets, model):
+    dataset_id = row["dataset"]
+    split = row["split"]
+    example_idx = row["example_idx"]
+    example = datasets[dataset_id].get_example(split, example_idx)
+
+    if mode == CampaignMode.LLM_EVAL:
+        setup_id = row.get("setup_id")
+        generated_output = workflows.get_output_for_setup(
+            dataset_id, split, example_idx, setup_id, app=app, force_reload=False
+        )
+        if generated_output is None:
+            expected_path = OUTPUT_DIR / setup_id / f"{dataset_id}-{split}.jsonl"
+            raise FileNotFoundError(
+                f"No output found for dataset={dataset_id!r}, split={split!r}, "
+                f"example_idx={example_idx}, setup_id={setup_id!r}.\n"
+                f"Expected output file: {expected_path}\n"
+                f"Generate outputs first (e.g. run the iron pipeline for this setup_id) "
+                f"or check that the campaign db.csv references the correct setup_id."
+            )
+        res = model.generate_output(data=example, text=generated_output["output"])
+        # keep the annotated text in the object
+        res["output"] = generated_output["output"]
+    else:
+        res = model.generate_output(data=example)
+
+    return res
+
+
+def format_error(row, error):
+    error_text = f"{error.__class__.__name__}: {str(error)}"
+    message = f"Error processing example {row['dataset']}-{row['split']}-{row['example_idx']}: {error_text}"
+
+    if "UnsupportedParamsError" in error_text and "temperature" in error_text:
+        message += "\nHint: exclude the `temperature` parameter from Model arguments for this model."
+
+    return message
+
+
+def run_loop(app, campaign, mode, model, run_id):
+    """Process all free examples of a claimed campaign. Returns the final campaign status."""
+    campaign_id = campaign.campaign_id
+    config = campaign.metadata["config"]
+    datasets = app.db["datasets_obj"]
+    db = campaign.db
+
+    logger.info(f"Starting LLM campaign \033[1m{campaign_id}\033[0m | {config.get('api_provider', None)}")
+    logger.info(f"=" * 50)
+    logger.info(f"\033[1mModel\033[0m: {config['model']}")
+    logger.info(f"\033[1mAPI URL\033[0m: {config.get('api_url')}")
+    logger.info(f"\033[1mModel args\033[0m: {config.get('model_args')}")
+    logger.info(f"\033[1mSystem message\033[0m: \"{config.get('system_msg')}\"")
+    logger.info(f"\033[1mAnnotation span categories\033[0m:")
+
+    for cat in config.get("annotation_span_categories", []):
+        logger.info(f"[{cat['name']}] {cat['description']}")
+
+    logger.info(f"=" * 50)
+
+    row = None
+    try:
+        # regenerate output index
+        workflows.get_output_index(app, force_reload=True)
+
+        for i, row in db[db.status == ExampleStatus.FREE].iterrows():
+            # stops when the campaign was paused, possibly by another process
+            if not _beat(campaign, run_id):
+                break
+
+            db.loc[i, "start"] = float(time.time())
+            db.loc[i, "annotator_id"] = config["model"] + "-" + campaign_id
+
+            res = _process_example(app, mode, campaign_id, row, datasets, model)
+
+            # a run started after this one died must not get this result mixed into its db
+            if not _is_current_run(campaign, run_id):
+                break
+
+            db.loc[i, "end"] = float(time.time())
+            db.loc[i, "status"] = ExampleStatus.FINISHED
+            campaign.update_db(db)
+
+            workflows.save_record(mode=mode, campaign=campaign, row=db.loc[i], result=res)
+
+            stats = campaign.get_stats()
+            logger.info(f"-" * 50)
+            logger.info(f"{campaign_id}: {stats['finished']}/{stats['total']} examples")
+            logger.info(f"-" * 50)
+
+    except Exception as e:
+        traceback.print_exc()
+        message = format_error(row, e) if row is not None else f"{e.__class__.__name__}: {str(e)}"
+        return _end_run(campaign, run_id, error=message)
+
+    return _end_run(campaign, run_id)
