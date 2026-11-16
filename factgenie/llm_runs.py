@@ -238,10 +238,13 @@ def _process_example(app, mode, campaign_id, row, datasets, model):
 
 
 def format_error(row, error):
-    return (
-        f"Error processing example {row['dataset']}-{row['split']}-{row['example_idx']}: "
-        f"{error.__class__.__name__}: {str(error)}"
-    )
+    error_text = f"{error.__class__.__name__}: {str(error)}"
+    message = f"Error processing example {row['dataset']}-{row['split']}-{row['example_idx']}: {error_text}"
+
+    if "UnsupportedParamsError" in error_text and "temperature" in error_text:
+        message += "\nHint: exclude the `temperature` parameter from Model arguments for this model."
+
+    return message
 
 
 def run_loop(app, campaign, mode, model, run_id):

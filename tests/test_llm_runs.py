@@ -199,3 +199,12 @@ def test_restart_clears_last_error(setup):
     write_metadata(setup, last_error="old error")
     llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
     assert llm_runs.status(setup.app, setup.campaign)["error"] is None
+
+
+def test_temperature_hint_for_unsupported_params():
+    row = {"dataset": "ds", "split": "test", "example_idx": 0}
+    error = RuntimeError("litellm.UnsupportedParamsError: this model does not support temperature=0.")
+    assert "exclude the `temperature` parameter" in llm_runs.format_error(row, error)
+
+    other = llm_runs.format_error(row, ValueError("something else failed"))
+    assert "something else failed" in other and "temperature" not in other
