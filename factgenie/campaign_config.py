@@ -197,6 +197,11 @@ def _string_list(value, path, report):
     return _list_of(_string)(value, path, report)
 
 
+_CONTEXT_SOURCE = _element(
+    {"field": (_non_empty_string, True), "setup_id": (_non_empty_string, True), "description": (_string, False)}
+)
+
+
 def _slider_range(slider, path, report):
     lo, hi, step = slider.get("min"), slider.get("max"), slider.get("step")
     if _is_number(lo) and _is_number(hi) and float(lo) >= float(hi):
@@ -367,6 +372,14 @@ _ROWS = [
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
     Key("skip", None, C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option"),
     Key("span_matching", None, E, _one_of(("exact", "normalized", "fuzzy")), "exact", "YAML only"),
+    Key(
+        "additional_context_sources",
+        None,
+        E,
+        _list_of(_CONTEXT_SOURCE),
+        [],
+        "YAML only; {field, setup_id, description}",
+    ),
     Key("api_provider", "apiProvider", EG, _api_provider, REQUIRED),
     Key("type", None, EG, _non_empty_string, ABSENT, "deprecated", alias_of="api_provider"),
     Key("model", "modelName", EG, _non_empty_string, REQUIRED),

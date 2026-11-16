@@ -26,6 +26,7 @@ import uuid
 import factgenie.workflows as workflows
 from factgenie import OUTPUT_DIR
 from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
+from factgenie.llm_campaign import load_additional_context_for_example
 from factgenie.models import ModelFactory
 
 try:
@@ -300,7 +301,7 @@ def pause(app, campaign):
             _write_metadata(campaign, metadata)
 
 
-def _process_example(app, mode, campaign_id, row, datasets, model):
+def _process_example(app, mode, campaign_id, row, datasets, model, config=None):
     dataset_id = row["dataset"]
     split = row["split"]
     example_idx = row["example_idx"]
@@ -320,7 +321,9 @@ def _process_example(app, mode, campaign_id, row, datasets, model):
                 f"Generate outputs first (e.g. run the iron pipeline for this setup_id) "
                 f"or check that the campaign db.csv references the correct setup_id."
             )
-        res = model.generate_output(data=example, text=generated_output["output"])
+        context = load_additional_context_for_example(app, dataset_id, split, example_idx, config)
+        extra = {"context": context} if context else {}
+        res = model.generate_output(data=example, text=generated_output["output"], **extra)
         # keep the annotated text in the object
         res["output"] = generated_output["output"]
     else:
@@ -372,7 +375,7 @@ def run_loop(app, campaign, mode, model, run_id):
             db.loc[i, "start"] = float(time.time())
             db.loc[i, "annotator_id"] = config["model"] + "-" + campaign_id
 
-            res = _process_example(app, mode, campaign_id, row, datasets, model)
+            res = _process_example(app, mode, campaign_id, row, datasets, model, config)
 
             # a run started after this one died must not get this result mixed into its db
             if not _is_current_run(campaign, run_id):
