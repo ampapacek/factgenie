@@ -181,9 +181,12 @@ def start(app, campaign, mode, background=True):
 
     With background=False the run loop runs in the caller (used by the CLI) and the final status is returned.
     """
+    # the run gets its own campaign object, freshly read from the files (another worker may have changed them),
+    # so that requests reading the cached object do not share it with the thread
+    campaign = campaign.__class__(campaign.campaign_id)
+
     model = ModelFactory.from_config(campaign.metadata["config"], mode=mode)
     run_id = _claim(campaign)
-    campaign.load_db()
 
     if not background:
         return run_loop(app, campaign, mode, model, run_id)
