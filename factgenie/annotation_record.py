@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""
+One saved annotation record in one place: how it is built from what the annotation page sent, and what state it is in.
+
+Plain functions on plain dicts; no Flask.
+
+- `from_submission(submission, output, config, problems=None)`: the saved content of one example.
+- `state(record)`: SKIPPED, EMPTY or DONE for a saved record (a JSONL line or an annotation index row).
+"""
+
+SKIPPED, EMPTY, DONE = "skipped", "empty", "done"
+
+# The keys of a record that hold what the annotator filled in.
+CONTENT_KEYS = ("annotations", "flags", "options", "sliders", "text_fields")
+
+
+def _as_text(value):
+    return "" if value is None else str(value)
+
+
+def _spans_with_text(annotations):
+    return [a for a in annotations or [] if isinstance(a, dict) and a.get("text")]
+
+
+def _filled_text_fields(text_fields):
+    return [t for t in text_fields or [] if isinstance(t, dict) and _as_text(t.get("value")).strip()]
+
+
+def _checked_flags(flags):
+    return [f for f in flags or [] if isinstance(f, dict) and f.get("value") is True]
+
+
+def from_submission(submission, output, config, problems=None):
+    """
+    The saved content of one example, from one entry of the browser's annotation_set.
+    `config` is the campaign config (completed by M1). Never raises because of the content;
+    anything odd is appended to `problems` as "<path>: <message>" and the caller logs it.
+    """
+    if problems is None:
+        problems = []
+    config = config or {}
+
+    if submission.get("skipped") is not True:
+        return {
+            "annotations": _spans_with_text(submission.get("annotations")),
+            "flags": submission.get("flags", []),
+            "options": submission.get("options", []),
+            "sliders": submission.get("sliders", []),
+            "text_fields": submission.get("textFields", []),
+            "time_last_saved": submission.get("timeLastSaved"),
+            "time_last_accessed": submission.get("timeLastAccessed"),
+            "output": output,
+        }
+
+    skip = config.get("skip")
+    if not skip:
+        problems.append("skipped: the campaign has no skip element")
+
+    dropped = []
+    n_spans = len(_spans_with_text(submission.get("annotations")))
+    n_flags = len(_checked_flags(submission.get("flags")))
+    n_fields = len(_filled_text_fields(submission.get("textFields")))
+    for n, what in ((n_spans, "span"), (n_flags, "checked flag"), (n_fields, "filled text field")):
+        if n:
+            dropped.append(f"{n} {what}{'' if n == 1 else 's'}")
+    if dropped:
+        problems.append(f"skipped: the entry has content, dropped: {', '.join(dropped)}")
+
+    record = {key: [] for key in CONTENT_KEYS}
+    record["skipped"] = True
+
+    reason = _as_text(submission.get("skipReason")).strip()
+    if reason:
+        if isinstance(skip, dict) and not skip.get("reason"):
+            problems.append("skipReason: a reason was given, but the skip element does not ask for one")
+        record["skip_reason"] = reason
+
+    record["time_last_saved"] = submission.get("timeLastSaved")
+    record["time_last_accessed"] = submission.get("timeLastAccessed")
+    record["output"] = output
+    return record
+
+
+def state(record):
+    """SKIPPED, EMPTY or DONE for one saved record (a JSONL line or an annotation index row)."""
+    if record.get("skipped") is True:
+        return SKIPPED
+    if (
+        _spans_with_text(record.get("annotations"))
+        or _filled_text_fields(record.get("text_fields"))
+        or _checked_flags(record.get("flags"))
+    ):
+        return DONE
+    return EMPTY

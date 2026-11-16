@@ -18,6 +18,7 @@ import yaml
 from flask import make_response
 from slugify import slugify
 
+import factgenie.annotation_record as annotation_record
 import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 from factgenie import (
@@ -222,6 +223,8 @@ def create_annotation_example_record(jsonl_line, jsonl_file, metadata):
         "options": jsonl_line.get("options", []),
         "sliders": jsonl_line.get("sliders", []),
         "text_fields": jsonl_line.get("text_fields", []),
+        "state": annotation_record.state(jsonl_line),
+        "skip_reason": jsonl_line.get("skip_reason"),
         "jsonl_file": jsonl_file,
     }
 
@@ -977,6 +980,10 @@ def save_record(mode, campaign, row, result):
         record["options"] = result.get("options", [])
         record["sliders"] = result.get("sliders", [])
         record["text_fields"] = result.get("text_fields", [])
+        if result.get("skipped") is True:
+            record["skipped"] = True
+        if result.get("skip_reason"):
+            record["skip_reason"] = result["skip_reason"]
 
     if mode == CampaignMode.LLM_EVAL:
         record["metadata"] |= result.get("metadata", {})  # Typical workflows contain result["metadata"]["prompt"]

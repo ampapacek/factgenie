@@ -452,6 +452,29 @@ def test_skip_rejected():
     assert warnings == ["skip: unknown key"]
 
 
+def test_form_skip_null_removes_skip_of_the_base():
+    base = stored_c(skip={"label": "Cannot judge", "reason": True})
+    assert "skip" not in from_form({**FORM_C, "skip": None}, "crowdsourcing", base=base)
+    assert "skip" not in from_form({**FORM_C, "skip": None}, "crowdsourcing")
+    # a form without the field keeps the base's skip
+    assert from_form(FORM_C, "crowdsourcing", base=base)["skip"] == {"label": "Cannot judge", "reason": True}
+
+
+def test_form_skip_stored_in_snake_case_with_defaults():
+    skip = {"label": "Cannot judge", "reason": True, "reasonLabel": "Why?"}
+    out = from_form({**FORM_C, "skip": skip}, "crowdsourcing")
+    assert out["skip"] == {"label": "Cannot judge", "reason": True, "reason_label": "Why?"}
+
+    out = from_form({**FORM_C, "skip": {"label": "", "reason": False, "reasonLabel": ""}}, "crowdsourcing")
+    assert out["skip"] == {"label": "Skip this example", "reason": False}
+
+
+def test_form_skip_bad_value_is_a_problem():
+    with pytest.raises(ConfigError) as e:
+        from_form({**FORM_C, "skip": {"label": "Skip", "reason": "yes"}}, "crowdsourcing")
+    assert e.value.problems == ["skip.reason: must be true or false"]
+
+
 def test_reason_presets_accepted():
     presets = [{"label": "Wrong number", "code": "num", "group": "facts"}, {"label": "Typo"}]
     category = {**CATEGORY, "reason_presets": presets}

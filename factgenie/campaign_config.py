@@ -327,6 +327,7 @@ def _prompt_strat(value, path, report):
 # -----------------
 
 _MISSING = object()
+_REMOVE = object()  # the form switched the key off: remove it, also from the base config
 
 
 def _form_select_or_null(value):
@@ -344,6 +345,22 @@ def _form_int(value):
         except ValueError:
             return value
     return value
+
+
+def _form_skip(value):
+    """`null`: no skip; `{label, reason, reasonLabel}`: stored in snake_case, empty texts left out."""
+    if value is None:
+        return _REMOVE
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    if value.get("label"):
+        out["label"] = value["label"]
+    if "reason" in value:
+        out["reason"] = value["reason"]
+    if value.get("reasonLabel"):
+        out["reason_label"] = value["reasonLabel"]
+    return out
 
 
 # -----------------
@@ -404,7 +421,7 @@ _ROWS = [
     Key("annotation_view", "annotationView", C, _one_of(ANNOTATION_VIEWS), "rendered", "the view to annotate in"),
     Key("view_switch", "viewSwitch", C, _one_of(VIEW_SWITCHES), "readonly", "switch to the other view"),
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
-    Key("skip", None, C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option"),
+    Key("skip", "skip", C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option", form_parse=_form_skip),
     Key("span_matching", None, E, _one_of(("exact", "normalized", "fuzzy")), "exact", "YAML only"),
     Key(
         "additional_context_sources",
@@ -497,7 +514,7 @@ def from_form(payload, mode, base=None, warnings=None):
     if report.problems:
         report.finish(warnings)  # raises
 
-    given = {}
+    given, removed = {}, set()
     for form_key, value in payload.items():
         if form_key in IGNORED_FORM_KEYS:
             continue
@@ -512,9 +529,15 @@ def from_form(payload, mode, base=None, warnings=None):
             value = row.form_parse(value)
             if value is _MISSING:
                 continue
+            if value is _REMOVE:
+                removed.add(row.name)
+                continue
         given[row.name] = value
 
-    out = _normalize({**base, **given}, report)
+    merged = {**base, **given}
+    for name in removed:
+        merged.pop(name, None)
+    out = _normalize(merged, report)
     report.finish(warnings)
     return out
 

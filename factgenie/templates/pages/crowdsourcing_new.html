@@ -169,6 +169,29 @@
                 </div>
               </div>
               <div class="form-group mt-4">
+                <label for="skipAllowed">Allow skipping</label>
+                <div class="mb-2">
+                  <small class="form-text text-muted">Whether annotators can skip an example with a button below the
+                    output</small>
+                </div>
+                <div class="form-check form-switch">
+                  <input type="checkbox" class="form-check-input" id="skipAllowed" name="skipAllowed"
+                    onchange="$('#skip-fields').toggle(this.checked);">
+                </div>
+                <div id="skip-fields" class="ms-4" style="display: none;">
+                  <label for="skipLabel" class="mt-2">Skip button label</label>
+                  <input type="text" class="form-control" id="skipLabel" name="skipLabel"
+                    placeholder="Skip this example">
+                  <label for="skipReason" class="mt-2">Ask for a reason</label>
+                  <div class="form-check form-switch">
+                    <input type="checkbox" class="form-check-input" id="skipReason" name="skipReason">
+                  </div>
+                  <label for="skipReasonLabel" class="mt-2">Reason prompt</label>
+                  <input type="text" class="form-control" id="skipReasonLabel" name="skipReasonLabel"
+                    placeholder="Reason for skipping (optional)">
+                </div>
+              </div>
+              <div class="form-group mt-4">
                 <!-- select for sort order -->
                 <label for="sortOrder">Output ordering</label>
                 <div class="mb-2">

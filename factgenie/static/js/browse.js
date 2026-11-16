@@ -462,6 +462,13 @@ function getExampleLevelFields(annotations) {
 
     var html = $('<div>', { class: "p-2 extra-fields" });
 
+    if (annotations.state === "skipped") {
+        html.append($('<div>', { class: "small fw-bold" }).text("Skipped"));
+        if (annotations.skip_reason) {
+            html.append($('<div>', { class: "small mb-1" }).text(annotations.skip_reason));
+        }
+    }
+
     if (flags !== undefined && flags.length > 0) {
         var flagsDiv = $('<div>', { class: "small" });
         // flagsDiv.append($('<span class="badge bg-secondary">').html("Flags"));
