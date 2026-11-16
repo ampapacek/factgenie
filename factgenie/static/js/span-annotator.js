@@ -105,9 +105,11 @@ class SpanAnnotator {
         }
     }
 
-    addDocument(objectId, htmlObject, dynamic = false) {
+    // rawText is the output exactly as stored; offsets refer to it. Without
+    // it the text of the element is used (the example annotation dialog).
+    addDocument(objectId, htmlObject, dynamic = false, rawText = null) {
         const $element = $(htmlObject);
-        const text = $element.text();
+        const text = rawText ?? $element.text();
         const spans = this._createSpans(text);
 
         $element.html(spans);
@@ -132,6 +134,11 @@ class SpanAnnotator {
 
     getAnnotations(objectId) {
         return this.documents.get(objectId)?.annotations || [];
+    }
+
+    // Offsets and lengths count code points, as Python's str does.
+    _stringLength(text) {
+        return Array.from(String(text)).length;
     }
 
     _escapeHtml(text) {
@@ -164,11 +171,11 @@ class SpanAnnotator {
                     data-content="${this._escapeAttr(part)}"
                     data-whitespace="${this._escapeAttr(whitespace)}">${this._escapeHtml(part)}<span class="whitespace">${this._escapeHtml(whitespace).replace(/\n/g, '<br>')}</span></span>`;
 
-                currentIndex += fullContent.length;
+                currentIndex += this._stringLength(fullContent);
                 return span;
             }).join('');
         } else {
-            return text.split('').map(char => {
+            return Array.from(text).map(char => {
                 const span = `<span class="annotatable" 
                     data-index="${currentIndex}"
                     data-content="${this._escapeAttr(char)}"
@@ -278,14 +285,14 @@ class SpanAnnotator {
 
         // Find annotations that would be removed
         const affectedAnnotations = doc.annotations.filter(a =>
-            position >= a.start && position < a.start + a.text.length);
+            position >= a.start && position < a.start + this._stringLength(a.text));
 
         // Highlight spans for each affected annotation
         affectedAnnotations.forEach(ann => {
             $('.annotatable', doc.element).each((_, span) => {
                 const $span = $(span);
                 const idx = parseInt($span.data('index'));
-                if (idx >= ann.start && idx < ann.start + ann.text.length) {
+                if (idx >= ann.start && idx < ann.start + this._stringLength(ann.text)) {
 
                     // make the tokens more transparent by applying a filter
                     $span.css('filter', 'opacity(0.5)');
@@ -319,7 +326,7 @@ class SpanAnnotator {
     _hasExistingAnnotations(doc, startIdx, endIdx) {
         return doc.annotations.some(ann => {
             // Check if any part of the new annotation overlaps with existing ones
-            const annotationEnd = ann.start + ann.text.length - 1;
+            const annotationEnd = ann.start + this._stringLength(ann.text) - 1;
             return (startIdx <= annotationEnd && endIdx >= ann.start);
         });
     }
@@ -388,13 +395,15 @@ class SpanAnnotator {
         const [min, max] = [Math.min(startIdx, endIdx), Math.max(startIdx, endIdx)];
 
         // Get the actual end position by adding length of the last token
-        const maxWithLength = max + String($end.data('content')).length - 1;
+        // (read as the attribute string: jQuery's .data() turns "[1]" into an array)
+        const $last = startIdx > endIdx ? $start : $end;
+        const maxWithLength = max + this._stringLength($last.attr('data-content') ?? '') - 1;
 
 
         // Check for exactly matching annotations
         const isExisting = doc.annotations.some(ann =>
             ann.start === min &&
-            ann.start + ann.text.length === maxWithLength + 1 &&
+            ann.start + this._stringLength(ann.text) === maxWithLength + 1 &&
             ann.type === this.currentType
         );
 
@@ -404,7 +413,7 @@ class SpanAnnotator {
             return;
         }
 
-        const text = doc.text.substring(min, maxWithLength + 1);
+        const text = Array.from(doc.text).slice(min, maxWithLength + 1).join('');
         const id = Math.random().toString(36).substring(2, 10);
 
         const annotation = {
@@ -507,10 +516,10 @@ class SpanAnnotator {
         const position = parseInt($span.data('index'));
 
         const removedAnnotations = doc.annotations.filter(a =>
-            position >= a.start && position < a.start + a.text.length);
+            position >= a.start && position < a.start + this._stringLength(a.text));
 
         doc.annotations = doc.annotations.filter(a =>
-            position < a.start || position >= a.start + a.text.length);
+            position < a.start || position >= a.start + this._stringLength(a.text));
 
         this._renderAnnotations(objectId);
         this.emit('annotationRemoved', { objectId, removedAnnotations });
@@ -523,16 +532,16 @@ class SpanAnnotator {
             const position = parseInt($span.data('index'));
 
             const spanAnnotations = doc.annotations.filter(a =>
-                position >= a.start && position < a.start + a.text.length);
+                position >= a.start && position < a.start + this._stringLength(a.text));
 
             // Reset styling
             $span.attr('style', '');
             $('.whitespace', $span).removeClass('whitespace-hidden');
 
             if (spanAnnotations.length > 0) {
-                const content = String($span.data('content'));
+                const content = String($span.attr('data-content') ?? '');
                 const isLastInAnyAnnotation = spanAnnotations.some(ann =>
-                    position + content.length >= ann.start + ann.text.length);
+                    position + this._stringLength(content) >= ann.start + this._stringLength(ann.text));
                 const hasMultipleAnnotations = spanAnnotations.length > 1;
 
                 if (isLastInAnyAnnotation && !hasMultipleAnnotations) {
