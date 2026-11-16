@@ -15,6 +15,7 @@ import urllib3
 from flask import jsonify
 from slugify import slugify
 
+import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, OUTPUT_DIR, TEMPLATES_DIR
@@ -258,36 +259,12 @@ def pause_llm_campaign(app, campaign_id):
     campaign.update_metadata()
 
 
-def parse_llm_gen_config(config):
-    config = {
-        "api_provider": config.get("apiProvider"),
-        "model": config.get("modelName"),
-        "prompt_strat": config.get("promptStrat"),
-        "prompt_template": config.get("promptTemplate"),
-        "system_msg": config.get("systemMessage"),
-        "start_with": config.get("startWith"),
-        "api_url": config.get("apiUrl"),
-        "model_args": config.get("modelArguments"),
-        "extra_args": config.get("extraArguments"),
-    }
-    return config
+def parse_llm_gen_config(config, base=None, warnings=None):
+    return campaign_config.from_form(config, CampaignMode.LLM_GEN, base, warnings)
 
 
-def parse_llm_eval_config(config):
-    config = {
-        "api_provider": config.get("apiProvider"),
-        "model": config.get("modelName"),
-        "prompt_strat": config.get("promptStrat"),
-        "prompt_template": config.get("promptTemplate"),
-        "system_msg": config.get("systemMessage"),
-        "annotation_overlap_allowed": config.get("annotationOverlapAllowed", False),
-        "annotation_granularity": config.get("annotationGranularity", "words"),
-        "api_url": config.get("apiUrl"),
-        "model_args": config.get("modelArguments"),
-        "extra_args": config.get("extraArguments"),
-        "annotation_span_categories": config.get("annotationSpanCategories"),
-    }
-    return config
+def parse_llm_eval_config(config, base=None, warnings=None):
+    return campaign_config.from_form(config, CampaignMode.LLM_EVAL, base, warnings)
 
 
 def parse_campaign_config(config):

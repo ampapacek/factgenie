@@ -13,6 +13,7 @@ import pandas as pd
 from flask import jsonify
 from jinja2 import Template
 
+import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, PREVIEW_STUDY_ID, TEMPLATES_DIR
@@ -255,33 +256,8 @@ def get_service_ids(service, args):
     return service_ids
 
 
-def parse_crowdsourcing_config(config):
-    # parse Nones or empty strings
-    examples_per_batch = config.get("examplesPerBatch")
-    examples_per_batch = int(examples_per_batch) if examples_per_batch else 10
-    annotators_per_example = config.get("annotatorsPerExample")
-    annotators_per_example = int(annotators_per_example) if annotators_per_example else 1
-    idle_time = config.get("idleTime")
-    idle_time = int(idle_time) if idle_time else 120
-    config = {
-        "annotator_instructions": config.get("annotatorInstructions", "No instructions needed :)"),
-        "final_message": config.get("finalMessage"),
-        "examples_per_batch": int(examples_per_batch),
-        "annotators_per_example": int(annotators_per_example),
-        "idle_time": int(idle_time),
-        "annotation_granularity": config.get("annotationGranularity"),
-        "annotation_overlap_allowed": config.get("annotationOverlapAllowed", False),
-        "annotate_reason": config.get("annotateReason", False),
-        "service": config.get("service"),
-        "sort_order": config.get("sortOrder"),
-        "annotation_span_categories": config.get("annotationSpanCategories"),
-        "flags": config.get("flags"),
-        "options": config.get("options"),
-        "sliders": config.get("sliders"),
-        "text_fields": config.get("textFields"),
-    }
-
-    return config
+def parse_crowdsourcing_config(config, base=None, warnings=None):
+    return campaign_config.from_form(config, CampaignMode.CROWDSOURCING, base, warnings)
 
 
 def select_batch(db, seed, annotator_id):
