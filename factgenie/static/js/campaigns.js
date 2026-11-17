@@ -892,7 +892,8 @@ function fillLLMForm(cfg, partial) {
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
     if (has("api_url")) $("#api-url").html(api_url);
     if (has("model_args")) $("#model-arguments").empty();
-    if (has("extra_args")) $("#extra-arguments").empty();
+    // a partial fill (config import) merges into the extra arguments instead of replacing them
+    if (has("extra_args") && !partial) $("#extra-arguments").empty();
 
     $.each(model_args || {}, function (key, value) {
         const newArg = createArgElem(key, value);
@@ -914,9 +915,17 @@ function fillLLMForm(cfg, partial) {
                 withOccurrenceSet = true;
             }
         } else {
-            // Add other extra arguments as usual
+            // Add other extra arguments as usual; a merged key replaces the row that has it
             const newArg = createArgElem(key, value);
-            $("#extra-arguments").append(newArg);
+            const existing = $("#extra-arguments").children().filter(function () {
+                return $(this).find("input[name='argName']").val() === key;
+            });
+            if (partial && existing.length > 0) {
+                existing.first().replaceWith(newArg);
+                existing.slice(1).remove();
+            } else {
+                $("#extra-arguments").append(newArg);
+            }
         }
     });
 
