@@ -364,4 +364,26 @@ test('a removed span leaves no tooltip', () => {
     cleanUp();
 });
 
+// Part D: the campaign form keeps the keys of a loaded category that have no form field
+
+test('a category loaded into the form keeps its presets', () => {
+    const form = createWindow(['utils.js'], ['addAnnotationSpanCategory', 'getAnnotationSpanCategories']);
+    form.Huebee = class {
+        constructor(element) {
+            this.element = element;
+        }
+        setColor(color) {
+            this.element.style.backgroundColor = color;
+        }
+    };
+    form.$('<div>', { id: 'annotation-span-categories' }).appendTo(form.document.body);
+    const loaded = { name: 'Error', color: '#ff0000', description: 'Wrong', reason_presets: PRESETS };
+    form.addAnnotationSpanCategory(loaded.name, loaded.description, loaded.color, loaded);
+    form.addAnnotationSpanCategory();
+    const [kept, added] = form.getAnnotationSpanCategories();
+    assertEqual(kept.reason_presets, PRESETS);
+    assertEqual([kept.name, kept.description, kept.color], ['Error', 'Wrong', 'rgb(255, 0, 0)']);
+    assertEqual(Object.keys(added).sort(), ['color', 'description', 'name']);
+});
+
 finish();

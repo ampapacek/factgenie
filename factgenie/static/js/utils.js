@@ -2,13 +2,17 @@ const datasets = window.datasets;
 const url_prefix = window.url_prefix;
 const mode = window.mode;
 
-function addAnnotationSpanCategory(name, description, customColor) {
+// `extra`: a loaded category; its keys without a form field (e.g.
+// reason_presets) are kept on the row and sent back with the form.
+function addAnnotationSpanCategory(name, description, customColor, extra) {
     const annotationSpanCategories = $("#annotation-span-categories");
 
     name = name || "";
     description = description || "";
 
     const newCategory = createAnnotationSpanCategoryElem(name, description);
+    const { name: _name, description: _description, color: _color, ...kept } = extra || {};
+    newCategory.data("extra", kept);
     annotationSpanCategories.append(newCategory);
 
     const colors = [
@@ -245,7 +249,7 @@ function getAnnotationSpanCategories() {
         const name = $(this).find("input[name='annotationSpanCategoryName']").val();
         const color = $(this).find("a[name='annotationSpanCategoryColor']").css('background-color');
         const description = $(this).find("input[name='annotationSpanCategoryDescription']").val();
-        annotationSpanCategories.push({ name: name, color: color, description: description });
+        annotationSpanCategories.push({ ...($(this).data("extra") || {}), name: name, color: color, description: description });
     });
     return annotationSpanCategories;
 }
