@@ -25,7 +25,10 @@ def _spans_with_text(annotations):
 
 
 def _checked_spans(annotations, config, problems):
-    """The spans with text. An empty `reason_presets` is removed; other preset problems are reported, spans saved as sent."""
+    """
+    The spans with text. An empty `reason_presets` is removed; other preset problems are reported and the span is
+    saved as sent.
+    """
     spans = []
     categories = config.get("annotation_span_categories")
     categories = categories if isinstance(categories, list) else []
