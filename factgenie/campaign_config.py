@@ -11,6 +11,7 @@ camelCase, and `from_form` is the one place that translates it.
 - `complete(config, mode)`: fills defaults on load; never raises.
 - `llm_subset(config)`: the part of a crowdsourcing config an LLM evaluation campaign can use.
 - `dataset_rendering(dataset_config, warnings=None)`: the rendering keys of a `datasets.yml` entry.
+- `preset_code(preset)`, `preset_problems(category, codes)`: reason presets of a category and the codes on a span.
 
 `from_form` and `normalize` collect every problem and raise one `ConfigError`. Unknown keys are not problems: they
 are kept (or ignored, for a form key) and reported as "<path>: unknown key" in the optional `warnings` list.
@@ -246,11 +247,59 @@ def _reason_presets(value, path, report):
         for i, preset in enumerate(value):
             if not isinstance(preset, dict):
                 continue
-            code = preset.get("code", preset.get("label"))  # the code defaults to the label
+            code = preset_code(preset)
             if isinstance(code, str) and code in seen:
                 report.problem(f"{path}[{i}]", f"code {code!r} is already used by {path}[{seen[code]}]")
             seen.setdefault(code, i)
     return value
+
+
+def preset_code(preset):
+    """The code a record stores for this preset: `code`, else `label`."""
+    return preset.get("code") or preset.get("label")
+
+
+def preset_problems(category, codes):
+    """
+    Problems of a span's `reason_presets` against its category, as "<message>" strings: not a list of strings; a code
+    twice; a code the category does not list; two codes of one group. Empty when fine.
+    """
+    if not isinstance(codes, list) or not all(isinstance(code, str) for code in codes):
+        return ["must be a list of strings"]
+    presets = (category or {}).get("reason_presets") if isinstance(category, dict) else None
+    groups = {}
+    for preset in presets if isinstance(presets, list) else []:
+        if isinstance(preset, dict):
+            groups[preset_code(preset)] = preset.get("group")
+
+    problems, seen, group_of_code = [], set(), {}
+    for code in codes:
+        if code in seen:
+            problems.append(f"code {code!r} is given twice")
+            continue
+        seen.add(code)
+        if code not in groups:
+            problems.append(f"code {code!r} is not a preset of the category")
+            continue
+        group = groups[code]
+        if group is None:
+            continue
+        if group in group_of_code:
+            problems.append(f"codes {group_of_code[group]!r} and {code!r} are both in group {group!r}")
+        else:
+            group_of_code[group] = code
+    return problems
+
+
+def _presets_without_reason(config, report):
+    """A category with presets in a campaign that does not ask for reasons: the presets are not shown."""
+    if report.mode != CROWDSOURCING or config.get("annotate_reason") is True:
+        return
+    categories = config.get("annotation_span_categories")
+    for i, category in enumerate(categories if isinstance(categories, list) else []):
+        if isinstance(category, dict) and category.get("reason_presets"):
+            path = f"annotation_span_categories[{i}].reason_presets"
+            report.warnings.append(f"{path}: not shown, because annotate_reason is false")
 
 
 def _skip(value, path, report):
@@ -484,6 +533,7 @@ def _normalize(config, report):
         elif default is not ABSENT:
             out[row.name] = copy.deepcopy(default)
 
+    _presets_without_reason(out, report)
     return out
 
 

@@ -45,6 +45,7 @@ def test_left_out_is_reported_with_status_200(client):
     config = {
         **GOOD,
         "skip": {"label": "Skip", "reason": False},
+        "annotate_reason": True,
         "mystery": 1,
         "annotation_span_categories": [
             {"name": "Wrong", "color": "#ff0000", "reason_presets": [{"label": "Other"}]},

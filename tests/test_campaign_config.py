@@ -1,6 +1,8 @@
 import copy
 import glob
+import json
 import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -510,6 +512,66 @@ def test_llm_subset_drops_skip_and_presets():
     assert subset["annotation_span_categories"] == [CATEGORY]
     assert "skip: not used by LLM evaluation" in left_out
     assert "annotation_span_categories[0].reason_presets: not used by LLM evaluation" in left_out
+
+
+# The table the node test of span-reasons.js reads too, so the two defaults of a code stay the same.
+PRESET_CODES = json.loads((Path(__file__).parent / "js" / "preset_codes.json").read_text())
+
+
+@pytest.mark.parametrize("row", PRESET_CODES)
+def test_preset_code_defaults_to_the_label(row):
+    assert cc.preset_code(row["preset"]) == row["code"]
+
+
+PRESET_CATEGORY = {
+    **CATEGORY,
+    "reason_presets": [
+        {"label": "Wrong number", "code": "num", "group": "facts"},
+        {"label": "Wrong name", "group": "facts"},
+        {"label": "Typo"},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "codes, problems",
+    [
+        (["num", "Typo"], []),
+        ([], []),
+        ("num", ["must be a list of strings"]),
+        (["num", 3], ["must be a list of strings"]),
+        (["Typo", "Typo"], ["code 'Typo' is given twice"]),
+        (["Wrong number"], ["code 'Wrong number' is not a preset of the category"]),
+        (["num", "Wrong name"], ["codes 'num' and 'Wrong name' are both in group 'facts'"]),
+    ],
+)
+def test_preset_problems(codes, problems):
+    assert cc.preset_problems(PRESET_CATEGORY, codes) == problems
+
+
+def test_preset_problems_without_a_category_or_presets():
+    assert cc.preset_problems(None, ["a"]) == ["code 'a' is not a preset of the category"]
+    assert cc.preset_problems(CATEGORY, ["a"]) == ["code 'a' is not a preset of the category"]
+    assert cc.preset_problems(None, []) == []
+
+
+def test_presets_without_annotate_reason_give_a_warning():
+    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    config = stored_c(annotation_span_categories=[CATEGORY, category], annotate_reason=False)
+    warnings = []
+    normalize(config, "crowdsourcing", warnings)
+    assert warnings == ["annotation_span_categories[1].reason_presets: not shown, because annotate_reason is false"]
+
+    warnings = []
+    normalize({**config, "annotate_reason": True}, "crowdsourcing", warnings)
+    assert warnings == []
+
+    # the form goes through the same check
+    warnings = []
+    from_form(
+        {**FORM_C, "annotateReason": False, "annotationSpanCategories": [category]}, "crowdsourcing", None, warnings
+    )
+    assert len(warnings) == 1
 
 
 def test_span_matching_is_checked_and_survives_the_form():
