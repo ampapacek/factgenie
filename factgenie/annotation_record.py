@@ -8,6 +8,8 @@ Plain functions on plain dicts; no Flask.
 - `state(record)`: SKIPPED, EMPTY or DONE for a saved record (a JSONL line or an annotation index row).
 """
 
+from factgenie import campaign_config
+
 SKIPPED, EMPTY, DONE = "skipped", "empty", "done"
 
 # The keys of a record that hold what the annotator filled in.
@@ -20,6 +22,25 @@ def _as_text(value):
 
 def _spans_with_text(annotations):
     return [a for a in annotations or [] if isinstance(a, dict) and a.get("text")]
+
+
+def _checked_spans(annotations, config, problems):
+    """The spans with text. An empty `reason_presets` is removed; other preset problems are reported, spans saved as sent."""
+    spans = []
+    categories = config.get("annotation_span_categories")
+    categories = categories if isinstance(categories, list) else []
+    for i, span in enumerate(_spans_with_text(annotations)):
+        if span.get("reason_presets") == []:
+            span = {k: v for k, v in span.items() if k != "reason_presets"}
+        spans.append(span)
+        if "reason_presets" not in span:
+            continue
+        span_type = span.get("type")
+        in_range = isinstance(span_type, int) and not isinstance(span_type, bool) and 0 <= span_type < len(categories)
+        category = categories[span_type] if in_range else None
+        for problem in campaign_config.preset_problems(category, span["reason_presets"]):
+            problems.append(f"annotations[{i}].reason_presets: {problem}")
+    return spans
 
 
 def _filled_text_fields(text_fields):
@@ -42,7 +63,7 @@ def from_submission(submission, output, config, problems=None):
 
     if submission.get("skipped") is not True:
         return {
-            "annotations": _spans_with_text(submission.get("annotations")),
+            "annotations": _checked_spans(submission.get("annotations"), config, problems),
             "flags": submission.get("flags", []),
             "options": submission.get("options", []),
             "sliders": submission.get("sliders", []),
