@@ -178,6 +178,8 @@ def test_table_rows_have_known_modes_and_stored_names():
 )
 def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
     warnings = []
+    if mode == "crowdsourcing":
+        expected = {**expected, "batch_order": "random"}  # a key upstream does not have
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
     assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
 
@@ -376,6 +378,17 @@ def test_complete_fills_defaults_and_keeps_unknown_keys():
     assert config == {"service": "local", "save_mod": "x", "final_message": "Bye."}
 
 
+def test_batch_order_values():
+    assert normalize(stored_c(batch_order="sequential"), "crowdsourcing")["batch_order"] == "sequential"
+    assert normalize(stored_c(batch_order="random"), "crowdsourcing")["batch_order"] == "random"
+    assert len(problems_of(stored_c(batch_order="bogus"), "crowdsourcing")) == 1
+
+
+def test_batch_order_from_form_and_complete():
+    assert from_form({**FORM_C, "batchOrder": "sequential"}, "crowdsourcing")["batch_order"] == "sequential"
+    assert complete({"service": "local"}, "crowdsourcing")["batch_order"] == "random"
+
+
 def test_complete_never_raises():
     broken = {"examples_per_batch": "many", "sliders": "none", "annotation_granularity": None}
     out = complete(broken, "crowdsourcing")
@@ -416,6 +429,7 @@ def test_llm_subset():
             "idle_time: not used by LLM evaluation",
             "service: not used by LLM evaluation",
             "sort_order: not used by LLM evaluation",
+            "batch_order: not used by LLM evaluation",
             "data_view_width: not used by LLM evaluation",
             "output_format: not used by LLM evaluation",
             "citation_display: not used by LLM evaluation",

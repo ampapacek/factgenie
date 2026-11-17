@@ -38,6 +38,7 @@ UNKNOWN_KEY_IS_ERROR = False
 IGNORED_FORM_KEYS = {"purpose"}
 
 SORT_ORDERS = ("shuffle-all", "sort-example-ids-shuffle-setups", "sort-example-ids-keep-setups", "keep-all")
+BATCH_ORDERS = ("random", "sequential")
 SERVICES = ("local", "prolific", "mturk")
 GRANULARITIES = ("words", "chars")
 OUTPUT_FORMATS = ("plain", "markdown")
@@ -440,6 +441,15 @@ _ROWS = [
     Key("idle_time", "idleTime", C, _positive_int, 120, "minutes", form_parse=_form_int),
     Key("service", "service", C, _one_of(SERVICES), REQUIRED),
     Key("sort_order", "sortOrder", C, _one_of(SORT_ORDERS), REQUIRED),
+    Key(
+        "batch_order",
+        "batchOrder",
+        C,
+        _one_of(BATCH_ORDERS),
+        "random",
+        "which free batch an annotator gets next",
+        form_parse=_form_select_or_null,
+    ),
     Key("annotate_reason", "annotateReason", C, _bool, False),
     Key("annotation_granularity", "annotationGranularity", CE, _one_of(GRANULARITIES), "words"),
     Key("annotation_overlap_allowed", "annotationOverlapAllowed", CE, _bool, False),

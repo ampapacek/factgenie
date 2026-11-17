@@ -74,6 +74,7 @@ class FakeCampaign:
     def __init__(self, db):
         self.db = db
         self.updated = 0
+        self.metadata = {"config": {"batch_order": "random"}}
 
     def load_db(self):
         pass
@@ -99,7 +100,7 @@ def test_make_seed_is_a_32_bit_number():
 def test_batch_selection_gets_a_real_seed(monkeypatch):
     seeds = []
 
-    def fake_select_batch(db, seed, annotator_id):
+    def fake_select_batch(db, seed, annotator_id, batch_order):
         seeds.append(seed)
         return 2
 

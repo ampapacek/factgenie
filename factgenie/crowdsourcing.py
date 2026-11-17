@@ -263,7 +263,7 @@ def parse_crowdsourcing_config(config, base=None, warnings=None):
     return campaign_config.from_form(config, CampaignMode.CROWDSOURCING, base, warnings)
 
 
-def select_batch(db, seed, annotator_id):
+def select_batch(db, seed, annotator_id, batch_order="random"):
     # If the annotator already has any examples with ExampleStatus.ASSIGNED, return that batch
     if annotator_id != PREVIEW_STUDY_ID:
         if not db.loc[(db["annotator_id"] == annotator_id) & (db["status"] == ExampleStatus.ASSIGNED)].empty:
@@ -285,6 +285,9 @@ def select_batch(db, seed, annotator_id):
             free_keys = pd.Series(list(map(tuple, free_batches[key_cols].to_numpy())), index=free_batches.index)
             free_batches = free_batches[~free_keys.isin(taken_keys)]
 
+    if batch_order == "sequential":
+        return select_sequential_batch(free_batches, db)
+
     # Choose from the batches with the lowest annotator group
     eligible_batches = free_batches.groupby("batch_idx")["annotator_group"].min()
 
@@ -301,6 +304,23 @@ def select_batch(db, seed, annotator_id):
         return selected_batch_idx
     else:
         raise ValueError("No available batches")
+
+
+def select_sequential_batch(free_batches, db):
+    """The free batch of the lowest position (rank of batch_idx inside its annotator group),
+    then the lowest annotator group, then the lowest batch_idx. Raises ValueError when nothing is free."""
+    if free_batches.empty:
+        raise ValueError("No available batches")
+
+    # positions come from the whole table, so they do not shift when earlier batches are taken
+    batches = db[["annotator_group", "batch_idx"]].drop_duplicates()
+    batches["position"] = batches.groupby("annotator_group")["batch_idx"].rank(method="dense") - 1
+    free = free_batches[["annotator_group", "batch_idx"]].drop_duplicates()
+    free = free.merge(batches, on=["annotator_group", "batch_idx"])
+    selected = free.sort_values(["position", "annotator_group", "batch_idx"]).iloc[0]
+
+    logging.info(f"Selected batch {selected['batch_idx']} (position {int(selected['position'])})")
+    return selected["batch_idx"]
 
 
 def get_examples_for_batch(db, batch_idx):
@@ -345,7 +365,7 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
         if not batch_idx:
             # usual case: an annotator opened the annotation page, we need to select the batch
             try:
-                batch_idx = select_batch(db, seed, annotator_id)
+                batch_idx = select_batch(db, seed, annotator_id, campaign.metadata["config"]["batch_order"])
             except ValueError as e:
                 logger.info(str(e))
                 # no available batches
