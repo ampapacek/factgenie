@@ -11,9 +11,10 @@ const total_examples = annotation_set.length;
 
 var examples_cached = {};
 
-var splitInstance = Split(['#centerpanel', '#rightpanel'], {
+// a width remembered for this campaign wins over the campaign's start width
+var splitInstance = PanelDivider.create('#centerpanel', '#rightpanel', {
     sizes: sizes,
-    gutterSize: 1,
+    storageKey: "factgenie:panels:annotate:" + metadata.id,
 });
 
 function clearExampleLevelFields() {
