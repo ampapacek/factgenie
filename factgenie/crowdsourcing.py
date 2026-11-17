@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import random
+import re
 import shutil
 import time
 
@@ -73,7 +74,8 @@ def create_crowdsourcing_page(campaign_id, config):
         with open(part_path, "r") as f:
             parts.append(f.read())
 
-    instructions_html = markdown.markdown(config["annotator_instructions"])
+    # the page is rendered by Jinja on every request, so the placeholder becomes the instance's prefix then
+    instructions_html = link_static_files(markdown.markdown(config["annotator_instructions"]), "{{ host_prefix }}")
 
     # format only the body, keeping the unfilled templates in header and footer
     template = Template(parts[1])
@@ -92,6 +94,11 @@ def create_crowdsourcing_page(campaign_id, config):
 
     with open(final_page_path, "w") as f:
         f.write(content)
+
+
+def link_static_files(html: str, prefix: str) -> str:
+    """Put `prefix` before every src or href attribute that starts with /static/."""
+    return re.sub(r"""\b(src|href)=(["'])/static/""", lambda m: f"{m.group(1)}={m.group(2)}{prefix}/static/", html)
 
 
 def generate_text_fields(text_fields):
