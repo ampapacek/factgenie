@@ -398,6 +398,7 @@ function gatherConfig() {
         config.annotateReason = $("#annotateReason").is(":checked");
         config.service = $("#service").val();
         config.sortOrder = $("#sortOrder").val();
+        config.batchOrder = $("#batchOrder").val();
         config.annotationSpanCategories = getAnnotationSpanCategories();
         config.flags = getKeys($("#flags"));
         config.options = getOptions();
@@ -794,6 +795,7 @@ function updateCrowdsourcingConfig() {
     $("#annotateReason").prop("checked", annotateReason);
     $("#service").val(service);
     $("#sortOrder").val(sortOrder);
+    $("#batchOrder").val(cfg.batch_order ?? "random");
     $("#outputFormat").val(cfg.output_format ?? "plain");
     $("#citationDisplay").val(cfg.citation_display ?? "");
     $("#annotationView").val(cfg.annotation_view ?? "rendered");

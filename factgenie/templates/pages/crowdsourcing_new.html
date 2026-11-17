@@ -206,6 +206,17 @@
                   <option value="keep-all">Keep the default order</option>
                 </select>
               </div>
+              <div class="form-group mt-4">
+                <label for="batchOrder">Batch order</label>
+                <div class="mb-2">
+                  <small class="form-text text-muted">With the same order, every annotator gets the batches in the order
+                    of the output ordering above.</small>
+                </div>
+                <select class="form-select" id="batchOrder" name="batchOrder">
+                  <option value="random">Random free batch (default)</option>
+                  <option value="sequential">Same order for every annotator</option>
+                </select>
+              </div>
               <div class="form-group mt-4" id="output-display">
                 <label>Output display</label>
                 <div class="mb-2">
