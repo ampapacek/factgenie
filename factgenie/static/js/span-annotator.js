@@ -15,7 +15,6 @@ class SpanAnnotator {
         this.history = new Map(); // Map of document ID -> array of history states
         this.currentHistoryIndex = new Map(); // Map of document ID -> current history index
         this.annotateReason = false; // Whether to collect reasons for annotations
-        this.pendingAnnotation = null; // Store annotation data while waiting for reason input
     }
 
     init(granularity, overlapAllowed, annotationTypes, annotateReason = false) {
@@ -503,6 +502,14 @@ class SpanAnnotator {
             if (this.startSpan && endSpan) {
                 if (this.currentType === -1) {
                     this._removeAnnotation(objectId, endSpan);
+                    return;
+                }
+                // a click (down and up on one atom) on a span edits its reason
+                const sameAtom = this.startSpan.attr('data-index') === endSpan.attr('data-index');
+                const edited = this.annotateReason && sameAtom ? this._spanToEdit(objectId, endSpan) : null;
+                if (edited) {
+                    this._renderAnnotations(objectId);
+                    this._openReasonDialog(objectId, edited, true);
                 } else {
                     this._createAnnotation(objectId, this.startSpan, endSpan);
                 }
@@ -673,10 +680,8 @@ class SpanAnnotator {
             id: id
         };
 
-        // If reason collection is enabled, show reason input dialog
         if (this.annotateReason) {
-            this.pendingAnnotation = { objectId, annotation };
-            this._showReasonDialog(annotation);
+            this._openReasonDialog(objectId, annotation, false);
         } else {
             // Add annotation directly without reason
             doc.annotations.push(annotation);
@@ -685,78 +690,49 @@ class SpanAnnotator {
         }
     }
 
-    _showReasonDialog(annotation) {
-        // Create modal dialog for reason input
-        const modalHtml = `
-            <div class="modal fade" id="annotation-reason-modal" tabindex="-1" aria-hidden="true">
-                <div class="modal-dialog">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h5 class="modal-title">Annotation reason</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                        </div>
-                        <div class="modal-body">
-                            <p>Please provide a reason for annotating "<strong>${annotation.text}</strong>":</p>
-                            <textarea class="form-control" id="annotation-reason-input" rows="3" placeholder="Enter your reason..."></textarea>
-                        </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="spanAnnotator._handleReasonSubmit('')">Skip</button>
-                            <button type="button" class="btn btn-primary" onclick="spanAnnotator._handleReasonSubmit(document.getElementById('annotation-reason-input').value)">Submit</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-
-        // Remove existing modal if any
-        $('#annotation-reason-modal').remove();
-
-        // Add modal to body
-        $('body').append(modalHtml);
-
-        // Show modal
-        const modal = new bootstrap.Modal(document.getElementById('annotation-reason-modal'));
-        modal.show();
-
-        // Focus on text area
-        $('#annotation-reason-modal').on('shown.bs.modal', function () {
-            $('#annotation-reason-input').focus();
-        });
-
-        // Handle Enter key to submit
-        $('#annotation-reason-input').on('keydown', function (e) {
-            if (e.key === 'Enter' && e.ctrlKey) {
-                e.preventDefault();
-                spanAnnotator._handleReasonSubmit($(this).val());
-            }
+    // The reason dialog (span-reasons.js) for a new span or an existing one.
+    _openReasonDialog(objectId, annotation, isEdit) {
+        const doc = this.documents.get(objectId);
+        spanReasons.open({
+            annotation,
+            category: this.annotationTypes[annotation.type],
+            text: annotation.text,
+            isEdit,
+            onSave: (result) => {
+                if (isEdit) {
+                    // Undo restores the old reason
+                    this._addToHistory(objectId);
+                }
+                delete annotation.reason;
+                delete annotation.reason_presets;
+                Object.assign(annotation, result);
+                if (!isEdit) {
+                    doc.annotations.push(annotation);
+                }
+                this._renderAnnotations(objectId);
+                if (!isEdit) {
+                    this.emit('annotationAdded', { objectId, annotation });
+                }
+            },
+            // removes the drag highlight; a new span is not added
+            onCancel: () => this._renderAnnotations(objectId),
         });
     }
 
-    _handleReasonSubmit(reason) {
-        if (!this.pendingAnnotation) return;
-
-        const { objectId, annotation } = this.pendingAnnotation;
+    // The span a single click on `$span` edits: the last of the spans of the
+    // current category under it; with overlap not allowed (no new span can
+    // start there), the last span under it. Null when there is none.
+    _spanToEdit(objectId, $span) {
         const doc = this.documents.get(objectId);
-
-        // Add reason to annotation if provided
-        if (reason && reason.trim()) {
-            annotation.reason = reason.trim();
+        const under = this._annotationsForSpan(doc, $span);
+        const ofType = under.filter(a => a.type === this.currentType);
+        if (ofType.length > 0) {
+            return ofType[ofType.length - 1];
         }
-
-        // Add annotation to document
-        doc.annotations.push(annotation);
-        this._renderAnnotations(objectId);
-        this.emit('annotationAdded', { objectId, annotation });
-
-        // Clean up
-        this.pendingAnnotation = null;
-
-        // Hide modal
-        const modal = bootstrap.Modal.getInstance(document.getElementById('annotation-reason-modal'));
-        if (modal) {
-            modal.hide();
+        if (!this.overlapAllowed && under.length > 0) {
+            return under[under.length - 1];
         }
-        $('#annotation-reason-modal').remove();
+        return null;
     }
 
     _removeAnnotation(objectId, $span) {
@@ -786,7 +762,6 @@ class SpanAnnotator {
         const editable = doc.dynamic && !doc.readOnly;
         hidden.forEach(ann => {
             const annotationType = this.annotationTypes[ann.type];
-            const note = ann.reason || ann.note;
             const marker = $('<span>', { class: 'annotation-marker' })
                 .text('\u25C6')
                 .css('color', annotationType.color)
@@ -795,7 +770,7 @@ class SpanAnnotator {
                     'data-start': ann.start,
                     'data-bs-toggle': 'tooltip',
                     'data-bs-placement': 'top',
-                    title: `${annotationType.name}${note ? ` (${note})` : ''}: ${ann.text} (hidden in this view${editable ? '; right-click to remove' : ''})`,
+                    title: `${spanReasons.describe(ann, annotationType)}: ${ann.text} (hidden in this view${editable ? '; right-click to remove' : ''})`,
                 })
                 .data('annotations', [ann]);
             // place it before the next visible atom, or after the last one
@@ -821,8 +796,9 @@ class SpanAnnotator {
             const spanAnnotations = this._annotationsForSpan(doc, $span);
             spanAnnotations.forEach(ann => shownAnnotations.add(ann));
 
-            // Reset styling
+            // Reset styling and the tooltip of a removed span
             $span.attr('style', '');
+            $span.removeAttr('title data-bs-toggle data-bs-placement data-bs-original-title');
             $('.whitespace', $span).removeClass('whitespace-hidden');
 
             if (spanAnnotations.length > 0) {
@@ -860,16 +836,10 @@ class SpanAnnotator {
                     'font-weight': 'bold'
                 });
 
-                // const note = annotation.reason || annotation.note;
-                // const tooltip_text = note ? `${error_name} (${note})` : error_name;
+                const tooltipText = spanAnnotations
+                    .map(ann => spanReasons.describe(ann, this.annotationTypes[ann.type]))
+                    .join(', ');
 
-                const tooltipText = spanAnnotations.map(ann => {
-                    const name = this.annotationTypes[ann.type].name;
-                    const note = ann.reason || ann.note;
-                    return note ? `${name} (${note})` : name;
-                }).join(', ');
-
-                // data-bs-toggle="tooltip" data-bs-placement="top" title="${tooltip_text}"
                 $span.attr('data-bs-toggle', 'tooltip');
                 $span.attr('data-bs-placement', 'top');
                 $span.attr('title', tooltipText);
