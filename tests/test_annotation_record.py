@@ -183,3 +183,62 @@ def test_state_works_on_an_index_row():
         "jsonl_file": "f.jsonl",
     }
     assert ar.state(row) == ar.DONE
+
+
+# -----------------
+# reason presets
+# -----------------
+
+PRESET_CONFIG = {
+    **CONFIG,
+    "annotation_span_categories": [
+        {
+            "name": "Wrong",
+            "color": "#ff0000",
+            "reason_presets": [
+                {"label": "Wrong number", "code": "num", "group": "facts"},
+                {"label": "Wrong name", "group": "facts"},
+            ],
+        }
+    ],
+}
+
+
+def presets_entry(*presets):
+    spans = [{**SPAN, "reason_presets": codes} for codes in presets]
+    return {**ENTRY, "annotations": spans}
+
+
+def test_empty_reason_presets_are_removed():
+    entry = presets_entry([])
+    problems = []
+    record = ar.from_submission(entry, "o", PRESET_CONFIG, problems)
+    assert record["annotations"] == [SPAN]
+    assert problems == []
+    assert entry["annotations"][0]["reason_presets"] == []  # the submission is not changed
+
+
+def test_known_reason_presets_are_saved_without_problems():
+    problems = []
+    record = ar.from_submission(presets_entry(["num"]), "o", PRESET_CONFIG, problems)
+    assert record["annotations"][0]["reason_presets"] == ["num"]
+    assert problems == []
+
+
+def test_preset_problems_are_reported_and_spans_saved_as_sent():
+    problems = []
+    entry = presets_entry(["num"], ["unknown"], ["num", "Wrong name"])
+    record = ar.from_submission(entry, "o", PRESET_CONFIG, problems)
+    assert [span["reason_presets"] for span in record["annotations"]] == [["num"], ["unknown"], ["num", "Wrong name"]]
+    assert problems == [
+        "annotations[1].reason_presets: code 'unknown' is not a preset of the category",
+        "annotations[2].reason_presets: codes 'num' and 'Wrong name' are both in group 'facts'",
+    ]
+
+
+def test_preset_of_a_span_with_an_unknown_category_is_a_problem():
+    problems = []
+    entry = {**ENTRY, "annotations": [{**SPAN, "type": 5, "reason_presets": ["num"]}]}
+    record = ar.from_submission(entry, "o", PRESET_CONFIG, problems)
+    assert record["annotations"][0]["reason_presets"] == ["num"]
+    assert problems == ["annotations[0].reason_presets: code 'num' is not a preset of the category"]

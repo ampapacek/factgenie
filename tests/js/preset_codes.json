@@ -1,0 +1,6 @@
+[
+    { "preset": { "label": "Wrong number" }, "code": "Wrong number" },
+    { "preset": { "label": "Wrong number", "code": "num" }, "code": "num" },
+    { "preset": { "label": "Typo", "group": "form" }, "code": "Typo" },
+    { "preset": { "label": "Typo", "code": "typo", "group": "form" }, "code": "typo" }
+]

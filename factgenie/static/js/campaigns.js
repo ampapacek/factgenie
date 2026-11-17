@@ -801,7 +801,7 @@ function updateCrowdsourcingConfig() {
     $("#annotation-span-categories").empty();
 
     annotationSpanCategories.forEach((annotationSpanCategory) => {
-        addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color);
+        addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color, annotationSpanCategory);
     });
     $("#flags").empty();
 
@@ -946,7 +946,7 @@ function fillLLMForm(cfg, partial) {
         if (has("annotation_granularity")) $("#annotationGranularity").val(annotation_granularity);
 
         annotationSpanCategories.forEach((annotationSpanCategory) => {
-            addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color);
+            addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color, annotationSpanCategory);
         });
         fillExtraFields(cfg);
     }
