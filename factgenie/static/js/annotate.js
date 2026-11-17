@@ -11,9 +11,10 @@ const total_examples = annotation_set.length;
 
 var examples_cached = {};
 
-var splitInstance = Split(['#centerpanel', '#rightpanel'], {
+// a width remembered for this campaign wins over the campaign's start width
+var splitInstance = PanelDivider.create('#centerpanel', '#rightpanel', {
     sizes: sizes,
-    gutterSize: 1,
+    storageKey: "factgenie:panels:annotate:" + metadata.id,
 });
 
 function clearExampleLevelFields() {
@@ -32,7 +33,7 @@ function clearExampleLevelFields() {
     });
 
     // clear the values in text inputs
-    $(".crowdsourcing-text input[type='text']").val("");
+    $(".crowdsourcing-text .textbox-crowdsourcing").val("");
 }
 
 
@@ -99,12 +100,29 @@ function collectSliders() {
     return sliders;
 }
 
+// Put the saved values back on the sliders with the same label (the first one wins); the others stay unset.
+function restoreSliders(sliders) {
+    const saved = {};
+    for (const slider of Object.values(sliders)) {
+        if (!(slider.label in saved)) {
+            saved[slider.label] = slider.value;
+        }
+    }
+    $(".crowdsourcing-slider").each(function () {
+        const label = $(this).find("label").text();
+        if (label in saved) {
+            $(this).find("input[type='range']").val(saved[label]);
+            $(this).find(".slider-crowdsourcing-value").text(saved[label]);
+        }
+    });
+}
+
 function collectTextFields() {
     const textFields = [];
 
     $(".crowdsourcing-text").each(function (x) {
         const label = $(this).find("label").text().trim();
-        const value = $(this).find("input[type='text']").val();
+        const value = $(this).find(".textbox-crowdsourcing").val();
         textFields.push({ label: label, value: value });
     });
     return textFields;
@@ -188,15 +206,12 @@ function goToAnnotation(example_idx) {
     }
 
     if (sliders !== undefined) {
-        for (const [i, slider] of Object.entries(sliders)) {
-            $(`.crowdsourcing-slider input:eq(${i})`).val(slider.value);
-            $(`.slider-crowdsourcing-value:eq(${i})`).text(slider.value);
-        }
+        restoreSliders(sliders);
     }
 
     if (textFields !== undefined) {
         for (const [i, textField] of Object.entries(textFields)) {
-            $(`.crowdsourcing-text input:eq(${i})`).val(textField.value);
+            $(`.crowdsourcing-text .textbox-crowdsourcing:eq(${i})`).val(textField.value);
         }
     }
 

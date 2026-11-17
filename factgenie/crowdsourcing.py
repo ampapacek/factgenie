@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import random
+import re
 import shutil
 import time
 
@@ -73,7 +74,8 @@ def create_crowdsourcing_page(campaign_id, config):
         with open(part_path, "r") as f:
             parts.append(f.read())
 
-    instructions_html = markdown.markdown(config["annotator_instructions"])
+    # the page is rendered by Jinja on every request, so the placeholder becomes the instance's prefix then
+    instructions_html = link_static_files(markdown.markdown(config["annotator_instructions"]), "{{ host_prefix }}")
 
     # format only the body, keeping the unfilled templates in header and footer
     template = Template(parts[1])
@@ -94,6 +96,11 @@ def create_crowdsourcing_page(campaign_id, config):
         f.write(content)
 
 
+def link_static_files(html: str, prefix: str) -> str:
+    """Put `prefix` before every src or href attribute that starts with /static/."""
+    return re.sub(r"""\b(src|href)=(["'])/static/""", lambda m: f"{m.group(1)}={m.group(2)}{prefix}/static/", html)
+
+
 def generate_text_fields(text_fields):
     if not text_fields:
         return ""
@@ -102,8 +109,8 @@ def generate_text_fields(text_fields):
     for i, text_field in enumerate(text_fields):
         text_fields_segment += f"""
             <div class="form-group crowdsourcing-text mb-4">
-                <label for="textbox-{i}"><b>{text_field}</b></label>
-                <input type="text" class="form-control textbox-crowdsourcing" id="textbox-crowdsourcing-{i}">
+                <label for="textbox-crowdsourcing-{i}"><b>{text_field}</b></label>
+                <textarea rows="3" class="form-control textbox-crowdsourcing" id="textbox-crowdsourcing-{i}"></textarea>
             </div>
         """
     text_fields_segment += "</div>"
@@ -118,7 +125,7 @@ def generate_options(options):
     for i, option in enumerate(options):
         options_segment += f"""
             <div class="form-group crowdsourcing-option option-select mb-4">
-                <div><label for="select-{i}"><b>{option["label"]}</b></label></div>
+                <div><label for="select-crowdsourcing-{i}"><b>{option["label"]}</b></label></div>
                 <select class="form-select select-crowdsourcing mb-1" id="select-crowdsourcing-{i}">
                     <option value="" selected disabled>Select an option...</option>
         """
@@ -141,7 +148,7 @@ def generate_sliders(sliders):
     for i, slider in enumerate(sliders):
         sliders_segment += f"""
             <div class="form-group crowdsourcing-slider mb-4">
-                <label for="slider-{i}"><b>{slider["label"]}</b></label>
+                <label for="slider-crowdsourcing-{i}"><b>{slider["label"]}</b></label>
                 <input type="range" class="form-range slider-crowdsourcing" id="slider-crowdsourcing-{i}" min="{slider["min"]}" max="{slider["max"]}" step="{slider["step"]}">
                 <div class="d-flex justify-content-between">
                     <div class="text-muted small"><span>{slider["min"]}</span></div>
