@@ -140,7 +140,7 @@ const exampleSkip = {
         const hasSlider = $(".slider-crowdsourcing-value").filter(function () {
             return $(this).text() != $(this).attr('data-default-value');
         }).length > 0;
-        const hasText = $(".crowdsourcing-text input[type='text']").filter(function () {
+        const hasText = $(".crowdsourcing-text .textbox-crowdsourcing").filter(function () {
             return ($(this).val() || "").trim() !== "";
         }).length > 0;
         return hasSpan || hasFlag || hasOption || hasSlider || hasText;

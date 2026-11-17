@@ -1258,3 +1258,7 @@ a:hover {
         background-color: transparent;
     }
 }
+
+textarea.textbox-crowdsourcing {
+    resize: vertical;
+}

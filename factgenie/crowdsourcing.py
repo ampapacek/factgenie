@@ -102,8 +102,8 @@ def generate_text_fields(text_fields):
     for i, text_field in enumerate(text_fields):
         text_fields_segment += f"""
             <div class="form-group crowdsourcing-text mb-4">
-                <label for="textbox-{i}"><b>{text_field}</b></label>
-                <input type="text" class="form-control textbox-crowdsourcing" id="textbox-crowdsourcing-{i}">
+                <label for="textbox-crowdsourcing-{i}"><b>{text_field}</b></label>
+                <textarea rows="3" class="form-control textbox-crowdsourcing" id="textbox-crowdsourcing-{i}"></textarea>
             </div>
         """
     text_fields_segment += "</div>"
@@ -118,7 +118,7 @@ def generate_options(options):
     for i, option in enumerate(options):
         options_segment += f"""
             <div class="form-group crowdsourcing-option option-select mb-4">
-                <div><label for="select-{i}"><b>{option["label"]}</b></label></div>
+                <div><label for="select-crowdsourcing-{i}"><b>{option["label"]}</b></label></div>
                 <select class="form-select select-crowdsourcing mb-1" id="select-crowdsourcing-{i}">
                     <option value="" selected disabled>Select an option...</option>
         """
@@ -141,7 +141,7 @@ def generate_sliders(sliders):
     for i, slider in enumerate(sliders):
         sliders_segment += f"""
             <div class="form-group crowdsourcing-slider mb-4">
-                <label for="slider-{i}"><b>{slider["label"]}</b></label>
+                <label for="slider-crowdsourcing-{i}"><b>{slider["label"]}</b></label>
                 <input type="range" class="form-range slider-crowdsourcing" id="slider-crowdsourcing-{i}" min="{slider["min"]}" max="{slider["max"]}" step="{slider["step"]}">
                 <div class="d-flex justify-content-between">
                     <div class="text-muted small"><span>{slider["min"]}</span></div>
