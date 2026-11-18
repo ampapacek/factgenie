@@ -37,7 +37,7 @@ def test_good_config(client):
     assert config["system_msg"] == "Mark the errors."
     assert config["annotation_span_categories"] == [{"name": "Wrong", "color": "#ff0000", "description": "wrong fact"}]
     assert config["flags"] == ["Unclear"]
-    assert any(line.startswith("service:") for line in answer["left_out"])
+    assert answer["left_out"] == []
     assert answer["warnings"] == []
 
 
@@ -57,7 +57,7 @@ def test_left_out_is_reported_with_status_200(client):
     answer = response.get_json()
     assert answer["success"] is True
     left_out = "\n".join(answer["left_out"])
-    assert "skip:" in left_out
+    assert "skip:" not in left_out
     assert "annotation_span_categories[0].reason_presets: not used" in left_out
     assert "mystery: unknown key" in left_out
     assert "skip" not in answer["config"]

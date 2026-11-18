@@ -622,6 +622,8 @@ def llm_subset(config):
     """
     The part of a normalized crowdsourcing config that an LLM evaluation campaign can use.
     Returns (subset, left_out), where left_out lists each key that was not taken as "<key>: <why>".
+    Crowdsourcing-only keys (batches, timing, skip, view) are left out without a line: every
+    crowdsourcing config has them, so listing them would only hide the lines worth reading.
     """
     subset, left_out = {}, []
     for key, value in config.items():
@@ -640,7 +642,7 @@ def llm_subset(config):
         elif key in KEYS and LLM_EVAL in KEYS[key].modes:
             subset[key] = copy.deepcopy(value)
         elif key in KEYS:
-            left_out.append(f"{key}: not used by LLM evaluation")
+            continue
         else:
             left_out.append(f"{key}: unknown key")
     return subset, left_out
