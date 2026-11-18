@@ -917,11 +917,11 @@ function fillLLMForm(cfg, partial) {
     // for metric, we need to select the appropriate one from the values in the select box
     if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
     if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
-    if (has("model")) $("#model-name").html(model_name);
+    if (has("model")) $("#model-name").val(model_name);
     if (has("prompt_template")) $("#prompt-template").val(prompt_template);
     if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
-    if (has("api_url")) $("#api-url").html(api_url);
+    if (has("api_url")) $("#api-url").val(api_url);
     if (has("model_args")) $("#model-arguments").empty();
     // a partial fill (config import) merges into the extra arguments instead of replacing them
     if (has("extra_args") && !partial) $("#extra-arguments").empty();
