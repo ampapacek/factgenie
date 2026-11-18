@@ -488,11 +488,27 @@ function prefillInstructions() {
     annotatorInstructionsMDE.value(instructions);
 }
 
-function prefillPrompt() {
+// The default llm_eval prompt with {error_list} filled from the current span
+// categories, or null when there are no categories.
+function buildDefaultPrompt() {
     const annotationSpanCategories = getAnnotationSpanCategories();
-    const defaultPrompt = window.default_prompts.llm_eval;
-
     if (annotationSpanCategories.length == 0) {
+        return null;
+    }
+    const errorList = annotationSpanCategories.map((category, idx) => `${idx}: ${category.name} (${category.description})`);
+    return window.default_prompts.llm_eval.replace(/{error_list}/g, errorList.join("\n"));
+}
+
+// Shows the default prompt as the grey placeholder of the empty prompt template.
+function updatePromptPlaceholder() {
+    if (mode != "llm_eval" || !window.default_prompts) return;
+    $("#prompt-template").attr("placeholder", buildDefaultPrompt() || "");
+}
+
+function prefillPrompt() {
+    const prompt = buildDefaultPrompt();
+
+    if (prompt === null) {
         alert("Please add at least one annotation span category.");
         return;
     }
@@ -503,15 +519,27 @@ function prefillPrompt() {
             return;
         }
     }
-    var errorList = [];
-
-    annotationSpanCategories.forEach((category, idx) => {
-        const span = `${idx}: ${category.name} (${category.description})`;
-        errorList.push(span);
-    });
-
-    var prompt = defaultPrompt.replace(/{error_list}/g, errorList.join("\n"));
     $("#prompt-template").val(prompt);
+}
+
+// Keeps the placeholder in step with the categories (added, removed or edited rows)
+// and lets Tab accept the grey text in an empty prompt template.
+function initPromptHelp() {
+    if (mode != "llm_eval") return;
+    const container = document.getElementById("annotation-span-categories");
+    if (container) {
+        new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true });
+        $(container).on("input", updatePromptPlaceholder);
+    }
+    $("#prompt-template").on("keydown", function (event) {
+        if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+        const prompt = buildDefaultPrompt();
+        if ($(this).val().length === 0 && prompt !== null) {
+            event.preventDefault();
+            $(this).val(prompt);
+        }
+    });
+    updatePromptPlaceholder();
 }
 
 
@@ -856,6 +884,7 @@ function updateLLMMetricConfig() {
         $("#annotation-span-categories").empty();
         $("#extra-arguments").empty();
         $("#annotationOverlapAllowed").prop("checked", false);
+        updatePromptPlaceholder();
         if (mode == "llm_eval") {
             fillExtraFields({});
         }
@@ -888,11 +917,11 @@ function fillLLMForm(cfg, partial) {
     // for metric, we need to select the appropriate one from the values in the select box
     if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
     if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
-    if (has("model")) $("#model-name").html(model_name);
-    if (has("prompt_template")) $("#prompt-template").html(prompt_template);
-    if (has("system_msg")) $("#system-message").html(system_msg);
+    if (has("model")) $("#model-name").val(model_name);
+    if (has("prompt_template")) $("#prompt-template").val(prompt_template);
+    if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
-    if (has("api_url")) $("#api-url").html(api_url);
+    if (has("api_url")) $("#api-url").val(api_url);
     if (has("model_args")) $("#model-arguments").empty();
     // a partial fill (config import) merges into the extra arguments instead of replacing them
     if (has("extra_args") && !partial) $("#extra-arguments").empty();
@@ -957,6 +986,7 @@ function fillLLMForm(cfg, partial) {
         $("#start-with").val(start_with);
     }
 
+    updatePromptPlaceholder();
     scheduleOpenRouterValidation();
 }
 
@@ -1076,6 +1106,7 @@ $(document).on("change", "#prompt-strat", function () {
 });
 
 $(document).ready(function () {
+    initPromptHelp();
     // rows are added and deleted by the buttons of utils.js
     if (window.mode === "llm_eval") {
         const observer = new MutationObserver(() => updateExtraFieldsPromptEditor());

@@ -16,8 +16,8 @@ function readStatic(relPath) {
 
 // A window with jQuery and the given scripts evaluated as one script, so
 // they share top-level declarations. The listed globals become window
-// properties. Console output of the scripts is collected in window.__warnings.
-function createWindow(scripts = SCRIPTS, expose = ['SpanAnnotator']) {
+// properties. `setup(window)` runs before the scripts (to set the globals they read). Console output of the scripts is collected in window.__warnings.
+function createWindow(scripts = SCRIPTS, expose = ['SpanAnnotator'], setup = null) {
     const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', {
         runScripts: 'outside-only',
         virtualConsole: new VirtualConsole(),
@@ -25,6 +25,7 @@ function createWindow(scripts = SCRIPTS, expose = ['SpanAnnotator']) {
     const { window } = dom;
     window.eval(readStatic('lib/jquery.min.js'));
     window.__warnings = [];
+    if (setup) setup(window);
     window.console.warn = (...args) => window.__warnings.push(args);
     const exposeCode = expose.map(name => `window.${name} = ${name};`).join('\n');
     window.eval(`${scripts.map(readStatic).join('\n;\n')}\n;${exposeCode}`);

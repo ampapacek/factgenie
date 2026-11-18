@@ -207,6 +207,13 @@
 
                 <div class="form-group mt-1">
                   <textarea class="form-control" id="prompt-template" name="prompt-template" rows="8"></textarea>
+                  {% if mode == 'llm_eval' %}
+                  <div class="mt-1">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="prefillPrompt();">Use
+                      default</button>
+                    <small class="form-text text-muted ms-2">Press Tab in the empty field to accept the grey text.</small>
+                  </div>
+                  {% endif %}
                 </div>
               </div>
 
@@ -215,7 +222,8 @@
                   <i class="fa fa-user"></i>
                   <span style="margin-left: 5px; margin-right: 10px;">System message</span>
                   <div class="mb-2">
-                    <small class="form-text text-muted">Role of the model (optional).
+                    <small class="form-text text-muted">Role and rules for the model (optional). Importing a crowdsourcing config puts its annotator
+                      instructions here.
                     </small>
                   </div>
                 </div>
