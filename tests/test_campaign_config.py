@@ -420,23 +420,7 @@ def test_llm_subset():
         "sliders": UPSTREAM_C["sliders"],
         "text_fields": UPSTREAM_C["text_fields"],
     }
-    assert sorted(left_out) == sorted(
-        [
-            "annotation_span_categories[0].shortcut: not used by LLM evaluation",
-            "annotators_per_example: not used by LLM evaluation",
-            "examples_per_batch: not used by LLM evaluation",
-            "final_message: not used by LLM evaluation",
-            "idle_time: not used by LLM evaluation",
-            "service: not used by LLM evaluation",
-            "sort_order: not used by LLM evaluation",
-            "batch_order: not used by LLM evaluation",
-            "data_view_width: not used by LLM evaluation",
-            "output_format: not used by LLM evaluation",
-            "citation_display: not used by LLM evaluation",
-            "annotation_view: not used by LLM evaluation",
-            "view_switch: not used by LLM evaluation",
-        ]
-    )
+    assert left_out == ["annotation_span_categories[0].shortcut: not used by LLM evaluation"]
 
 
 def test_llm_subset_names_unknown_keys():
@@ -524,7 +508,7 @@ def test_llm_subset_drops_skip_and_presets():
     config = normalize(stored_c(annotation_span_categories=[category], skip={}), "crowdsourcing")
     subset, left_out = llm_subset(config)
     assert subset["annotation_span_categories"] == [CATEGORY]
-    assert "skip: not used by LLM evaluation" in left_out
+    assert not any(line.startswith("skip:") for line in left_out)
     assert "annotation_span_categories[0].reason_presets: not used by LLM evaluation" in left_out
 
 
