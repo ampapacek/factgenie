@@ -8,6 +8,8 @@ The campaign's metadata.json is the only source of truth about a run, so that an
 - a running campaign has `status: running`, a `heartbeat` time and a `run_id`,
 - the run loop updates the heartbeat before every example and stops as soon as the file no longer
   says `running` with its own `run_id` (this is how pause reaches the worker that runs the loop),
+- the heartbeat is also refreshed by a small thread while one example is processed, so a slow example
+  does not make the campaign look idle,
 - a heartbeat older than HEARTBEAT_LIMIT_SECONDS means the run died: the campaign counts as idle,
 - an error is stored as `last_error`.
 
@@ -18,10 +20,12 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import traceback
 import uuid
+from types import SimpleNamespace
 
 import factgenie.workflows as workflows
 from factgenie import OUTPUT_DIR
@@ -190,6 +194,23 @@ def clear_outputs(campaign, idx=None):
             campaign.clear_output(idx)
 
 
+def remove_campaign_dir(campaign_dir):
+    """Delete a campaign folder (for overwriting it), refused while a live run owns it."""
+    shell = SimpleNamespace(
+        dir=campaign_dir,
+        campaign_id=os.path.basename(campaign_dir),
+        metadata_path=os.path.join(campaign_dir, "metadata.json"),
+    )
+    with _locked(shell):
+        try:
+            metadata = _read_metadata(shell)
+        except (OSError, ValueError):
+            metadata = {}
+        if is_alive(metadata):
+            raise RunActive(f"Campaign {shell.campaign_id} is running. Pause it before overwriting it.")
+        shutil.rmtree(campaign_dir)
+
+
 def update_config(campaign, config):
     """Replace the config in the current file content, leaving the run state as the run loop wrote it."""
     with _locked(campaign):
@@ -236,6 +257,28 @@ def _beat(campaign, run_id):
         metadata["heartbeat"] = time.time()
         _write_metadata(campaign, metadata)
         return True
+
+
+@contextlib.contextmanager
+def _keep_beating(campaign, run_id):
+    """Refresh the heartbeat in the background while one (possibly very slow) example is processed."""
+    stop = threading.Event()
+
+    def beat_until_stopped():
+        while not stop.wait(HEARTBEAT_LIMIT_SECONDS / 5):
+            try:
+                if not _beat(campaign, run_id):
+                    return  # paused or taken over: the run loop notices before its next example
+            except Exception:
+                logger.exception("Heartbeat refresh failed")
+
+    thread = threading.Thread(target=beat_until_stopped, daemon=True, name=f"llm-beat-{campaign.campaign_id}")
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
 
 
 def _is_current_run(campaign, run_id):
@@ -375,7 +418,8 @@ def run_loop(app, campaign, mode, model, run_id):
             db.loc[i, "start"] = float(time.time())
             db.loc[i, "annotator_id"] = config["model"] + "-" + campaign_id
 
-            res = _process_example(app, mode, campaign_id, row, datasets, model, config)
+            with _keep_beating(campaign, run_id):
+                res = _process_example(app, mode, campaign_id, row, datasets, model, config)
 
             # a run started after this one died must not get this result mixed into its db
             if not _is_current_run(campaign, run_id):

@@ -291,3 +291,70 @@ def test_stale_cached_campaign_does_not_reset_a_running_campaign(setup):
     assert metadata["config"] == {"model": "changed-model"}
     assert metadata["status"] == CampaignStatus.RUNNING
     assert metadata["run_id"] == "other" and "heartbeat" in metadata
+
+
+def test_overwriting_a_campaign_is_refused_during_a_live_run(setup, monkeypatch):
+    from factgenie import llm_campaign
+
+    monkeypatch.setattr(llm_campaign, "CAMPAIGN_DIR", setup.dir.parent)
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=time.time(), run_id="other")
+    before = {p.name: p.read_text() for p in setup.dir.iterdir() if p.is_file() and p.name != llm_runs.LOCK_FILENAME}
+
+    with pytest.raises(llm_runs.RunActive):
+        llm_campaign.create_llm_campaign(
+            setup.app, CampaignMode.LLM_GEN, CAMPAIGN_ID, {}, [], {}, overwrite=True
+        )
+
+    assert {p.name: p.read_text() for p in setup.dir.iterdir() if p.is_file() and p.name != llm_runs.LOCK_FILENAME} == before
+
+
+def test_overwriting_a_campaign_works_for_a_dead_run(setup, monkeypatch):
+    from factgenie import llm_campaign
+
+    monkeypatch.setattr(llm_campaign, "CAMPAIGN_DIR", setup.dir.parent)
+    monkeypatch.setattr(llm_campaign, "generate_llm_campaign_db", lambda *a, **k: pd.DataFrame({"status": []}))
+    stale = time.time() - llm_runs.HEARTBEAT_LIMIT_SECONDS - 1
+    write_metadata(setup, status=CampaignStatus.RUNNING, heartbeat=stale, run_id="dead")
+    (setup.dir / "old-file.txt").write_text("old")
+
+    llm_campaign.create_llm_campaign(
+        setup.app, CampaignMode.LLM_GEN, CAMPAIGN_ID, {"model": "new"}, [], {}, overwrite=True
+    )
+
+    assert not (setup.dir / "old-file.txt").exists()
+    metadata = read_metadata(setup)
+    assert metadata["status"] == CampaignStatus.IDLE and metadata["config"] == {"model": "new"}
+
+
+def test_slow_example_keeps_the_heartbeat_fresh(setup, monkeypatch):
+    monkeypatch.setattr(llm_runs, "HEARTBEAT_LIMIT_SECONDS", 0.5)
+    seen = []
+
+    def slow(n):
+        if n == 1:
+            # longer than the limit; without the background beat the campaign would look idle
+            for _ in range(8):
+                time.sleep(0.15)
+                seen.append(llm_runs.status(setup.app, setup.campaign)["status"])
+
+    setup.model.on_call = slow
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.FINISHED
+    assert seen and all(s == CampaignStatus.RUNNING for s in seen)
+
+
+def test_pause_during_a_slow_example_is_still_noticed(setup, monkeypatch):
+    monkeypatch.setattr(llm_runs, "HEARTBEAT_LIMIT_SECONDS", 0.5)
+
+    def slow_then_pause(n):
+        if n == 1:
+            time.sleep(0.4)
+            llm_runs.pause(setup.app, LLMCampaignGen(CAMPAIGN_ID))
+            time.sleep(0.3)  # the beat thread must not revive the run
+
+    setup.model.on_call = slow_then_pause
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.IDLE
+    assert len(setup.model.calls) == 1

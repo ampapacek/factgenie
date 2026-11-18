@@ -34,7 +34,9 @@ def create_llm_campaign(app, mode, campaign_id, config, campaign_data, datasets,
         if not overwrite:
             raise ValueError(f"Campaign {campaign_id} already exists")
         else:
-            shutil.rmtree(os.path.join(CAMPAIGN_DIR, campaign_id))
+            from factgenie import llm_runs  # imported here: llm_runs imports this module
+
+            llm_runs.remove_campaign_dir(os.path.join(CAMPAIGN_DIR, campaign_id))
 
     try:
         os.makedirs(os.path.join(CAMPAIGN_DIR, campaign_id, "files"), exist_ok=True)
