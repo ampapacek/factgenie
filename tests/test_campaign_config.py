@@ -179,7 +179,8 @@ def test_table_rows_have_known_modes_and_stored_names():
 def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
     warnings = []
     if mode == "crowdsourcing":
-        expected = {**expected, "batch_order": "random"}  # a key upstream does not have
+        # keys upstream does not have
+        expected = {**expected, "batch_order": "random", "pseudonymize_annotators": True}
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
     assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
 
@@ -578,3 +579,13 @@ def test_span_matching_is_checked_and_survives_the_form():
 
     with pytest.raises(ConfigError, match="span_matching"):
         normalize({**copy.deepcopy(UPSTREAM_E), "span_matching": "loose"}, "llm_eval")
+
+
+def test_pseudonymize_annotators_form_switch_and_default():
+    # the form checkbox "Show real annotator IDs to everyone" is sent inverted as pseudonymizeAnnotators
+    stored = from_form({**FORM_C, "pseudonymizeAnnotators": False}, "crowdsourcing", None)
+    assert stored["pseudonymize_annotators"] is False
+    stored = from_form({**FORM_C, "pseudonymizeAnnotators": True}, "crowdsourcing", None)
+    assert stored["pseudonymize_annotators"] is True
+    assert complete({}, "crowdsourcing")["pseudonymize_annotators"] is True
+    assert complete({"pseudonymize_annotators": False}, "crowdsourcing")["pseudonymize_annotators"] is False

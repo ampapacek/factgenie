@@ -451,6 +451,14 @@ _ROWS = [
         form_parse=_form_select_or_null,
     ),
     Key("annotate_reason", "annotateReason", C, _bool, False),
+    Key(
+        "pseudonymize_annotators",
+        "pseudonymizeAnnotators",
+        C,
+        _bool,
+        True,
+        "annotators are shown under an alias to viewers who are not logged in",
+    ),
     Key("annotation_granularity", "annotationGranularity", CE, _one_of(GRANULARITIES), "words"),
     Key("annotation_overlap_allowed", "annotationOverlapAllowed", CE, _bool, False),
     Key(

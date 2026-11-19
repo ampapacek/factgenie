@@ -396,6 +396,7 @@ function gatherConfig() {
         config.annotationGranularity = $("#annotationGranularity").val();
         config.annotationOverlapAllowed = $("#annotationOverlapAllowed").is(":checked");
         config.annotateReason = $("#annotateReason").is(":checked");
+        config.pseudonymizeAnnotators = !$("#showRealIds").is(":checked");
         config.service = $("#service").val();
         config.sortOrder = $("#sortOrder").val();
         config.batchOrder = $("#batchOrder").val();
@@ -781,6 +782,7 @@ function updateCrowdsourcingConfig() {
         $("#idleTime").val("");
         $("#annotationOverlapAllowed").prop("checked", false);
         $("#annotateReason").prop("checked", false);
+        $("#showRealIds").prop("checked", false);
         $("#outputFormat").val("plain");
         $("#citationDisplay").val("");
         $("#annotationView").val("rendered");
@@ -821,6 +823,7 @@ function updateCrowdsourcingConfig() {
     $("#annotationGranularity").val(annotationGranularity);
     $("#annotationOverlapAllowed").prop("checked", annotationOverlapAllowed);
     $("#annotateReason").prop("checked", annotateReason);
+    $("#showRealIds").prop("checked", cfg.pseudonymize_annotators === false);
     $("#service").val(service);
     $("#sortOrder").val(sortOrder);
     $("#batchOrder").val(cfg.batch_order ?? "random");
