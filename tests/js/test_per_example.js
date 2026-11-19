@@ -35,5 +35,13 @@ assert.strictEqual(perExample.remaining(set, false)[0].skipped, undefined);
 // unsaved work
 assert.strictEqual(perExample.hasUnsavedWork([{ saved: true, annotations: [{ text: "x" }] }, empty()]), false);
 assert.strictEqual(perExample.hasUnsavedWork([empty(), { ...empty(), textFields: [{ value: "x" }] }]), true);
+// a saved item changed since it was saved; one never opened (no key) does not count
+const saved = { ...empty(), saved: true, annotations: [{ text: "x" }] };
+const keys = { 0: perExample.contentKey(saved) };
+assert.strictEqual(perExample.hasUnsavedWork([saved], keys), false);
+assert.strictEqual(perExample.hasUnsavedWork([{ ...saved, annotations: [] }], keys), true);
+assert.strictEqual(perExample.hasUnsavedWork([{ ...saved, skipped: true }], keys), true);
+assert.strictEqual(perExample.hasUnsavedWork([{ ...saved, annotations: [] }], {}), false);
+assert.strictEqual(perExample.contentKey({ ...saved, timeLastSaved: 5 }), perExample.contentKey(saved));
 
 console.log("per-example ok");

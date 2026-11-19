@@ -7,6 +7,8 @@ const perExampleSaveMode = metadata?.config?.save_mode === "per_example" && !is_
 // opened from "Review saved annotations": no instructions screen, and a fully saved batch opens on its first example
 const reviewSaved = window.show_saved_items === true;
 var perExampleFinalMessage = "";
+// per-example: the content of each saved example as it was saved (`perExample.contentKey`), set when it is opened
+var savedContentKeys = {};
 const sizes = metadata?.config?.data_view_width
     ? [metadata.config.data_view_width, 100 - metadata.config.data_view_width]
     : [50, 50];
@@ -227,6 +229,11 @@ function goToAnnotation(example_idx) {
 
     OutputView.show(example_idx);
     exampleSkip.show(example_idx);
+
+    // the baseline is read back from the page, so it has the same shape as what the page collects later
+    if (perExampleSaveMode && annotation_set[example_idx].saved === true && savedContentKeys[example_idx] === undefined) {
+        savedContentKeys[example_idx] = perExample.contentKey({ ...annotation_set[example_idx], ...collectedFields(example_idx) });
+    }
 }
 
 function goToPage(page) {
@@ -363,14 +370,19 @@ function markAnnotationAsComplete() {
     }
 }
 
-function saveCurrentAnnotations(example_idx) {
-    const annotations = spanAnnotator.getAnnotations(`p${example_idx}`);
+// what the page shows for an example now (the example must be the one on the page)
+function collectedFields(example_idx) {
+    return {
+        annotations: spanAnnotator.getAnnotations(`p${example_idx}`),
+        flags: collectFlags(),
+        options: collectOptions(),
+        sliders: collectSliders(),
+        textFields: collectTextFields(),
+    };
+}
 
-    annotation_set[example_idx]["annotations"] = annotations;
-    annotation_set[example_idx]["flags"] = collectFlags();
-    annotation_set[example_idx]["options"] = collectOptions();
-    annotation_set[example_idx]["sliders"] = collectSliders();
-    annotation_set[example_idx]["textFields"] = collectTextFields();
+function saveCurrentAnnotations(example_idx) {
+    Object.assign(annotation_set[example_idx], collectedFields(example_idx));
     annotation_set[example_idx]["timeLastSaved"] = Math.floor(Date.now() / 1000);
 }
 
@@ -520,6 +532,7 @@ function saveCurrentExample() {
                 return;
             }
             annotation_set[idx].saved = true;
+            savedContentKeys[idx] = perExample.contentKey(annotation_set[idx]);
             perExampleFinalMessage = response.final_message || perExampleFinalMessage;
             markPageLinkSaved(idx);
             setPerExampleStatus("Saved.", "success");
@@ -712,11 +725,11 @@ $(document).ready(function () {
 
 window.onbeforeunload = function () {
     if (perExampleSaveMode) {
-        // saved examples are not lost: ask only when there is unsaved work
+        // ask only when something would be lost: an unsaved example with content, or a saved one changed since
         if (annotation_set[current_example_idx] && examples_cached[current_example_idx]) {
             saveCurrentAnnotations(current_example_idx);
         }
-        if (!perExample.hasUnsavedWork(annotation_set)) {
+        if (!perExample.hasUnsavedWork(annotation_set, savedContentKeys)) {
             return undefined;
         }
     }
