@@ -124,8 +124,9 @@ def _row_key(mode, row):
 def finished_results(campaign):
     """
     Finished examples with their saved result, in the order in which they finished, computed from db.csv and the
-    saved files (so any worker can answer). Stops at the first finished example whose record is not saved yet
-    (the run loop marks the example finished just before it saves the record), so the list only ever grows.
+    saved files (so any worker can answer). Stops at the first finished example without a record (the run loop
+    saves the record before it marks the example finished, so only older data can have one), so the list only
+    ever grows.
     """
     campaign.load_metadata()
     campaign.load_db()
@@ -425,11 +426,16 @@ def run_loop(app, campaign, mode, model, run_id):
             if not _is_current_run(campaign, run_id):
                 break
 
-            db.loc[i, "end"] = float(time.time())
+            # the record first, then db.csv: a failed write leaves the example unfinished, never finished without
+            # its record
+            finished_row = db.loc[i].copy()
+            finished_row["end"] = float(time.time())
+            finished_row["status"] = ExampleStatus.FINISHED
+            workflows.save_record(mode=mode, campaign=campaign, row=finished_row, result=res)
+
+            db.loc[i, "end"] = finished_row["end"]
             db.loc[i, "status"] = ExampleStatus.FINISHED
             campaign.update_db(db)
-
-            workflows.save_record(mode=mode, campaign=campaign, row=db.loc[i], result=res)
 
             stats = campaign.get_stats()
             logger.info(f"-" * 50)
