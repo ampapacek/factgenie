@@ -84,6 +84,20 @@
       </div>
 
       <div class="mt-3 p-3 rounded border">
+        <h5>Annotators</h5>
+        <div class="form-group mt-3">
+          <label for="annotator_aliases">Annotator aliases</label>
+          <div class="mb-2">
+            <small class="form-text text-muted">Display names given to the annotators of a campaign in order of
+              arrival, one per line. When all are used, "Name 2", "Name 3", ... follow. Empty: "Annotator 1",
+              "Annotator 2", ...</small>
+          </div>
+          <textarea class="form-control" id="annotator_aliases" name="annotator_aliases"
+            rows="5">{{ (app_config.annotator_aliases or []) | join('\n') }}</textarea>
+        </div>
+      </div>
+
+      <div class="mt-3 p-3 rounded border">
         <h5>Logging</h5>
         <div class="form-group mt-3">
           <label for="logging_level">Logging Level</label>

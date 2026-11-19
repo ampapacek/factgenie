@@ -6,6 +6,7 @@ function updateConfig() {
             level: $('#logging_level').val(),
         },
         host_prefix: $('#host_prefix').val(),
+        annotator_aliases: $('#annotator_aliases').val().split('\n').map(word => word.trim()).filter(word => word),
         login: {
             active: $('#login_active').is(':checked'),
             lock_view_pages: $('#lock_view_pages').is(':checked'),

@@ -12,6 +12,9 @@ logging:
   level: INFO
   # printing extra Flask debug logs
   flask_debug: false
+# display names given to the annotators of a human campaign, in this order (e.g. a list of city names);
+# when all are used, "<word> 2", "<word> 3", ... follow; empty: "Annotator 1", "Annotator 2", ...
+annotator_aliases: []
 # set e.g. to "/demo/factgenie" if your app is running behind a reverse proxy on https://your-server.com/demo/factgenie
 host_prefix: ""
 # API keys: set the keys for the services you will be using

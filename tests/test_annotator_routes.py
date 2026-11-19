@@ -258,3 +258,27 @@ def test_clearing_the_campaign_empties_the_registry(client, campaign):
     assert registry().entries() == []
     assert not os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, "annotators.json"))
     assert registry().register("Bob")["key"] == "a1"
+
+
+def test_config_word_list_gives_the_aliases_and_shows_on_the_config_page(client, campaign):
+    app.config["annotator_aliases"] = ["Prague", "Brno"]
+    app.config.setdefault("logging", {"level": "INFO", "flask_debug": False})
+    app.config.setdefault("api_keys", {})
+    try:
+        post(client, "register", "Anna")
+        post(client, "register", "Bob")
+        post(client, "register", "Cyril")
+        assert [e["alias"] for e in registry().entries()] == ["Prague", "Brno", "Prague 2"]
+        html = client.get("/app_config").get_data(as_text=True)
+        assert "Prague\nBrno</textarea>" in html
+    finally:
+        app.config["annotator_aliases"] = []
+
+
+def test_config_template_has_an_empty_word_list():
+    import yaml
+
+    from factgenie import MAIN_CONFIG_TEMPLATE_PATH
+
+    with open(MAIN_CONFIG_TEMPLATE_PATH) as f:
+        assert yaml.safe_load(f)["annotator_aliases"] == []
