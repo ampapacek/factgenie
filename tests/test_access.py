@@ -78,7 +78,9 @@ SHOWN = {"hidden_from_regular_users": False}
 
 
 def test_can_see_dataset():
-    assert access.can_see_dataset(OUT, {})
+    assert not access.can_see_dataset(OUT, {})  # unknown dataset
+    assert not access.can_see_dataset(OUT, {**SHOWN, "enabled": False})
+    assert access.can_see_dataset(IN, {**SHOWN, "enabled": False})
     assert access.can_see_dataset(OUT, SHOWN)
     assert not access.can_see_dataset(OUT, HIDDEN)
     assert access.can_see_dataset(IN, HIDDEN)
@@ -93,17 +95,19 @@ def test_can_see_campaign():
 
 
 def test_visible_filters():
-    datasets = {"a": SHOWN, "b": HIDDEN}
+    datasets = {"a": SHOWN, "b": HIDDEN, "d": {**SHOWN, "enabled": False}}
     campaigns = {
         "c1": {"datasets": ["a"]},
         "c2": {"datasets": ["a", "b"]},
         "c3": {**HIDDEN, "datasets": ["a"]},
         "c4": {},
+        "c5": {"datasets": ["d"]},  # disabled dataset: hidden from logged-out viewers, as on personal/main
+        "c6": {"datasets": ["gone"]},  # unknown dataset: likewise
     }
     assert set(access.visible_datasets(OUT, datasets)) == {"a"}
-    assert set(access.visible_datasets(IN, datasets)) == {"a", "b"}
+    assert set(access.visible_datasets(IN, datasets)) == {"a", "b", "d"}
     assert set(access.visible_campaigns(OUT, campaigns, datasets)) == {"c1", "c4"}
-    assert set(access.visible_campaigns(IN, campaigns, datasets)) == {"c1", "c2", "c3", "c4"}
+    assert set(access.visible_campaigns(IN, campaigns, datasets)) == {"c1", "c2", "c3", "c4", "c5", "c6"}
     assert access.visible_scope(OUT, campaigns, datasets) == ({"c1", "c4"}, {"a"})
 
 
