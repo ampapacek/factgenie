@@ -1,8 +1,16 @@
+{% if is_preview %}
+<div class="alert alert-warning text-center mb-0 py-1" role="alert"
+  style="position: fixed; top: 0; left: 0; right: 0; z-index: 10000; border-radius: 0;">
+  <b>Preview: nothing you do here is saved.</b>
+</div>
+{% endif %}
 <script>
   window.url_prefix = "{{ host_prefix }}";
   window.annotation_set = {{ annotation_set | tojson | safe }};
   window.mode = "annotate";
-  window.annotator_id = "{{ annotator_id }}";
+  window.annotator_id = {{ annotator_id | tojson }};
+  window.annotator_preferences = {{ (annotator_preferences or {"hide_instructions_next_time": false}) | tojson }};
+  window.is_preview = {{ (is_preview or false) | tojson }};
   window.metadata = {{ metadata | tojson | safe }};
 </script>
 

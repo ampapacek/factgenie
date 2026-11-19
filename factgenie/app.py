@@ -23,6 +23,7 @@ from slugify import slugify
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import factgenie.analysis as analysis
+import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.crowdsourcing as crowdsourcing
 import factgenie.llm_campaign as llm_campaign
@@ -174,6 +175,23 @@ def analyze_detail(campaign_id):
     )
 
 
+def annotator_registry(campaign):
+    return annotators.Registry(campaign.dir, app.config.get("annotator_aliases") or [])
+
+
+def render_access_page(campaign_id, annotator_id):
+    # an unknown but usable name is offered for registration; empty or reserved names are not shown
+    prefill_id = "" if annotators.is_reserved(annotator_id) else annotator_id
+    host_prefix = app.config["host_prefix"]
+    return render_template(
+        "crowdsourcing/annotate_auth.html",
+        host_prefix=host_prefix,
+        campaign_id=campaign_id,
+        prefill_id=prefill_id,
+        redirect_template=f"{host_prefix}/annotate/{urllib.parse.quote(campaign_id)}?annotatorId=__ANNOTATOR__",
+    )
+
+
 @app.route("/annotate/<campaign_id>", methods=["GET", "POST"])
 def annotate(campaign_id):
     workflows.refresh_indexes(app)
@@ -184,6 +202,22 @@ def annotate(campaign_id):
 
     service = campaign.metadata["config"]["service"]
     service_ids = crowdsourcing.get_service_ids(service, request.args)
+    preferences = {"hide_instructions_next_time": False}
+
+    if batch_idx is not None:
+        # the operator's preview of a given batch: never assigned, never saved
+        service_ids["annotator_id"] = annotators.PREVIEW_ID
+    elif service == "local":
+        entry = annotator_registry(campaign).get(service_ids["annotator_id"])
+        if entry is None:
+            return render_access_page(campaign_id, service_ids["annotator_id"])
+        service_ids["annotator_id"] = entry["id"]
+        preferences["hide_instructions_next_time"] = entry["hide_instructions_next_time"]
+    elif service_ids["annotator_id"] != annotators.PREVIEW_ID:
+        # Prolific and MTurk annotators get their entry at first sight
+        entry = annotator_registry(campaign).ensure(service_ids["annotator_id"])
+        service_ids["annotator_id"] = entry["id"]
+        preferences["hide_instructions_next_time"] = entry["hide_instructions_next_time"]
 
     metadata = campaign.metadata
     annotation_set = crowdsourcing.get_annotator_batch(app, campaign, service_ids, batch_idx=batch_idx)
@@ -201,8 +235,59 @@ def annotate(campaign_id):
         host_prefix=app.config["host_prefix"],
         annotation_set=annotation_set,
         annotator_id=service_ids["annotator_id"],
+        is_preview=service_ids["annotator_id"] == annotators.PREVIEW_ID,
+        annotator_preferences=preferences,
         metadata=metadata,
     )
+
+
+def load_human_campaign(campaign_id):
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id) if campaign_id else None
+    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        raise annotators.IdentityError("Unknown campaign.")
+    return campaign
+
+
+def annotator_answer(entry):
+    return jsonify(
+        success=True,
+        annotator_id=entry["id"],
+        key=entry["key"],
+        hide_instructions_next_time=entry["hide_instructions_next_time"],
+    )
+
+
+@app.route("/annotator/exists", methods=["GET"])
+def annotator_exists():
+    try:
+        campaign = load_human_campaign(request.args.get("campaign_id"))
+    except annotators.IdentityError as e:
+        return utils.error(str(e))
+    entry = annotator_registry(campaign).get(request.args.get("annotator_id"))
+    return jsonify(success=True, exists=entry is not None, annotator_id=entry["id"] if entry else None)
+
+
+@app.route("/annotator/register", methods=["POST"])
+@app.route("/annotator/login", methods=["POST"])
+@app.route("/annotator/update_preferences", methods=["POST"])
+def annotator_action():
+    data = request.get_json(silent=True) or {}
+    action = request.path.rsplit("/", 1)[-1]
+    try:
+        registry = annotator_registry(load_human_campaign(data.get("campaign_id")))
+        annotator_id = data.get("annotator_id")
+        if action == "register":
+            entry = registry.register(annotator_id)
+            logger.info(f"Annotator {entry['id']} registered for {data.get('campaign_id')}")
+        elif action == "login":
+            entry = registry.get(annotator_id)
+            if entry is None:
+                raise annotators.IdentityError("Annotator not found. Register first.")
+        else:
+            entry = registry.set_hide_instructions(annotator_id, data.get("hide_instructions_next_time") is True)
+    except annotators.IdentityError as e:
+        return utils.error(str(e))
+    return annotator_answer(entry)
 
 
 @app.route("/app_config", methods=["GET"])
@@ -264,6 +349,8 @@ def clear_campaign():
             return utils.error(str(e))
     else:
         campaign.clear_all_outputs()
+        # clearing is a reset: old links go to the access page again and keys restart at a1
+        annotator_registry(campaign).clear()
 
     return utils.success()
 
@@ -882,7 +969,10 @@ def submit_annotations():
     data = request.get_json()
     campaign_id = data["campaign_id"]
     annotation_set = data["annotation_set"]
-    annotator_id = data["annotator_id"]
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error(f"Unknown campaign {campaign_id}")
+    annotator_id = annotator_registry(campaign).resolve(data["annotator_id"])
 
     logger.info(f"Received annotations for {campaign_id} by {annotator_id}")
 
@@ -992,7 +1082,10 @@ def import_annotations():
 
         # Extract data from backup
         campaign_id = backup_data["campaign_id"]
-        annotator_id = backup_data["annotator_id"]
+        campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+        if campaign is None:
+            return utils.error(f"Unknown campaign {campaign_id}")
+        annotator_id = annotator_registry(campaign).resolve(backup_data["annotator_id"])
         annotation_set = backup_data["annotation_set"]
         timestamp = backup_data["timestamp"]
 
@@ -1005,8 +1098,9 @@ def import_annotations():
         if result.json.get("success"):
             logger.info(f"Successfully imported backup annotations for {campaign_id}/{annotator_id}")
         else:
-            error_msg = result.get("message")
+            error_msg = result.json.get("error")
             logger.error(f"Failed to import backup annotations: {error_msg}")
+            return utils.error(error_msg)
 
     except Exception as e:
         logger.exception(f"Error importing annotations: {str(e)}")

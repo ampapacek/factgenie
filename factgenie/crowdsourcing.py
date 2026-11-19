@@ -16,6 +16,7 @@ from flask import jsonify
 from jinja2 import Template
 
 import factgenie.annotation_record as annotation_record
+import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 import factgenie.workflows as workflows
@@ -246,12 +247,17 @@ def generate_crowdsourcing_campaign_db(app, campaign_data, config):
 
 
 def get_service_ids(service, args):
+    """The service parameters of an annotation link; the annotator ID is normalized.
+
+    Prolific and MTurk: a missing, empty or reserved ID means preview (`PREVIEW_STUDY_ID`).
+    Local: an empty or reserved ID becomes "", and the route sends the person to the access page.
+    """
     # we always need to have at least the annotator_id
     service_ids = {
         "annotator_id": None,
     }
     if service == "local":
-        service_ids["annotator_id"] = args.get("annotatorId", PREVIEW_STUDY_ID)
+        service_ids["annotator_id"] = args.get("annotatorId", "")
     elif service == "prolific":
         service_ids["annotator_id"] = args.get("PROLIFIC_PID", PREVIEW_STUDY_ID)
         service_ids["session_id"] = args.get("SESSION_ID", PREVIEW_STUDY_ID)
@@ -263,6 +269,11 @@ def get_service_ids(service, args):
     else:
         raise ValueError(f"Unknown service {service}")
 
+    annotator_id = annotators.normalize_id(service_ids["annotator_id"])
+    if annotators.is_reserved(annotator_id):
+        annotator_id = "" if service == "local" else PREVIEW_STUDY_ID
+    service_ids["annotator_id"] = annotator_id
+
     return service_ids
 
 
@@ -273,10 +284,11 @@ def parse_crowdsourcing_config(config, base=None, warnings=None):
 def select_batch(db, seed, annotator_id, batch_order="random"):
     # If the annotator already has any examples with ExampleStatus.ASSIGNED, return that batch
     if annotator_id != PREVIEW_STUDY_ID:
-        if not db.loc[(db["annotator_id"] == annotator_id) & (db["status"] == ExampleStatus.ASSIGNED)].empty:
-            assigned_batch = db.loc[
-                (db["annotator_id"] == annotator_id) & (db["status"] == ExampleStatus.ASSIGNED)
-            ].iloc[0]
+        own_assigned = annotators.id_series_equals(db["annotator_id"], annotator_id) & (
+            db["status"] == ExampleStatus.ASSIGNED
+        )
+        if own_assigned.any():
+            assigned_batch = db.loc[own_assigned].iloc[0]
             logging.info(f"Reusing batch {assigned_batch['batch_idx']}")
             return assigned_batch["batch_idx"]
 
@@ -286,7 +298,8 @@ def select_batch(db, seed, annotator_id, batch_order="random"):
     # do not offer an example this annotator has already taken
     if annotator_id != PREVIEW_STUDY_ID:
         key_cols = ["dataset", "split", "setup_id", "example_idx"]
-        taken = db.loc[(db["annotator_id"] == annotator_id) & (db["status"] != ExampleStatus.FREE), key_cols]
+        own_taken = annotators.id_series_equals(db["annotator_id"], annotator_id) & (db["status"] != ExampleStatus.FREE)
+        taken = db.loc[own_taken, key_cols]
         if not taken.empty:
             taken_keys = set(map(tuple, taken.to_numpy()))
             free_keys = pd.Series(list(map(tuple, free_batches[key_cols].to_numpy())), index=free_batches.index)
@@ -397,12 +410,44 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
     return annotator_batch
 
 
+def save_refusal(annotator_id):
+    """The error text when annotations may not be saved under this ID, else None.
+
+    Kept on its own so that the store of saved annotations can take it over later."""
+    if annotators.is_reserved(annotator_id):
+        return "Annotations cannot be saved under this annotator ID."
+    return None
+
+
+def preview_message(app):
+    return (
+        '<div class="alert alert-info" role="alert"><p>You are in a preview mode: nothing was saved. '
+        f'Click <a href="{app.config["host_prefix"]}/crowdsourcing"><b>here</b></a> to go back to the campaign view.</p>'
+        "<p><i>This message will not be displayed to the annotators.</i></p></div>"
+    )
+
+
 def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_import=False):
     now = int(time.time())
 
     save_dir = os.path.join(CAMPAIGN_DIR, campaign_id, "files")
     os.makedirs(save_dir, exist_ok=True)
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+
+    # the operator's preview: answer as if saved, but write nothing
+    if not is_backup_import and annotator_id == PREVIEW_STUDY_ID:
+        final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
+        return utils.success(message=final_message_html + preview_message(app))
+
+    refusal = save_refusal(annotator_id)
+    if refusal:
+        logger.info(f"Annotations rejected for {campaign_id}: {refusal}")
+        return utils.error(refusal)
+
+    if is_backup_import:
+        # an imported backup may come from a name the registry does not know yet
+        registry = annotators.Registry(campaign.dir, app.config.get("annotator_aliases") or [])
+        annotator_id = registry.ensure(annotator_id)["id"]
 
     with app.db["lock"]:
         campaign.load_db()
@@ -417,7 +462,7 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
         if not is_backup_import:
             batch_annotator_id = db.loc[mask].iloc[0]["annotator_id"]
 
-            if batch_annotator_id != annotator_id and annotator_id != PREVIEW_STUDY_ID:
+            if not annotators.same_id(batch_annotator_id, annotator_id):
                 logger.info(
                     f"Annotations rejected: batch {batch_idx} in {campaign_id} not assigned to annotator {annotator_id}"
                 )
@@ -460,10 +505,5 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
         )
 
     final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
-
-    if annotator_id == PREVIEW_STUDY_ID:
-        preview_message = f'<div class="alert alert-info" role="alert"><p>You are in a preview mode. Click <a href="{app.config["host_prefix"]}/crowdsourcing"><b>here</b></a> to go back to the campaign view.</p><p><i>This message will not be displayed to the annotators.</i></p></div>'
-
-        return utils.success(message=final_message_html + preview_message)
 
     return utils.success(message=final_message_html)

@@ -70,6 +70,33 @@ def test_no_batch_left_when_only_taken_examples_are_free():
         crowdsourcing.select_batch(db, 0, "a")
 
 
+def test_select_batch_matches_the_annotator_without_case():
+    db = make_two_group_db()
+    db.loc[0, "annotator_id"] = "Anna"
+    # "anna" is the same person: example 0 is taken, so only batch 3 (example 1) is offered
+    for seed in range(20):
+        assert crowdsourcing.select_batch(db, seed, "anna") == 3
+
+    db.loc[3, ["annotator_id", "status"]] = ["Anna", ExampleStatus.ASSIGNED]
+    assert crowdsourcing.select_batch(db, 0, " anna ") == 3
+
+
+@pytest.mark.parametrize(
+    "service, args, expected",
+    [
+        ("local", {"annotatorId": " Anna  Maria "}, "Anna_Maria"),
+        ("local", {}, ""),
+        ("local", {"annotatorId": "FILL_YOUR_NAME_HERE"}, ""),
+        ("local", {"annotatorId": "factgenie_preview"}, ""),
+        ("prolific", {"PROLIFIC_PID": "a/b"}, "a_b"),
+        ("prolific", {}, "factgenie_preview"),
+        ("mturk", {"workerId": "  "}, "factgenie_preview"),
+    ],
+)
+def test_get_service_ids_normalizes(service, args, expected):
+    assert crowdsourcing.get_service_ids(service, args)["annotator_id"] == expected
+
+
 class FakeCampaign:
     def __init__(self, db):
         self.db = db

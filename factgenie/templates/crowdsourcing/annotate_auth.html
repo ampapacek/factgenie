@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <title>Annotator access</title>
+  <link rel="stylesheet" media="screen" href="{{ host_prefix }}/static/css/bootstrap.min.css">
+  <link rel="stylesheet" type="text/css" href="{{ host_prefix }}/static/css/custom.css">
+  <link rel="shortcut icon" href="{{ host_prefix }}/static/img/favicon.ico">
+  <link rel="stylesheet" href="{{ host_prefix }}/static/css/font-awesome.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script src="{{ host_prefix }}/static/js/lib/jquery.min.js"></script>
+  <style>
+    body.auth-page {
+      min-height: 100vh;
+      background: linear-gradient(180deg, #f7f9fc 0%, #eef3f8 100%);
+    }
+
+    .auth-page-shell {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem 1rem;
+    }
+
+    .auth-page-card {
+      width: min(900px, 100%);
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
+      overflow: hidden;
+      background: #fff;
+      border: 1px solid rgba(1, 117, 172, 0.12);
+      border-radius: 16px;
+      box-shadow: 0 20px 50px rgba(24, 39, 75, 0.14);
+    }
+
+    .auth-page-copy {
+      padding: 2.25rem;
+      background: linear-gradient(160deg, #0f6390 0%, #0e4f73 100%);
+      color: #fff;
+    }
+
+    .auth-page-copy h1 {
+      font-size: 2rem;
+      word-break: break-word;
+    }
+
+    .auth-page-form {
+      padding: 2.25rem;
+    }
+
+    @media (max-width: 760px) {
+      .auth-page-card {
+        grid-template-columns: 1fr;
+      }
+
+      .auth-page-copy,
+      .auth-page-form {
+        padding: 1.5rem;
+      }
+    }
+  </style>
+</head>
+
+<body class="body auth-page">
+  <div class="auth-page-shell">
+    <div class="auth-page-card">
+      <div class="auth-page-copy">
+        <h1>Welcome to {{ campaign_id }}</h1>
+        <p class="mt-3">Please identify yourself before the annotation page opens. Use the same name every time for
+          this campaign.</p>
+        <ul>
+          <li>Login if you already registered for this campaign.</li>
+          <li>Register if this is your first time here.</li>
+        </ul>
+      </div>
+
+      <div class="auth-page-form">
+        <div class="btn-group w-100" role="group" aria-label="Login or register">
+          <button type="button" class="btn btn-outline-primary active" id="annotator-auth-login-btn">Login</button>
+          <button type="button" class="btn btn-outline-primary" id="annotator-auth-register-btn">Register</button>
+        </div>
+
+        <div class="mt-3">
+          <label for="annotator-name-input" class="form-label">Name</label>
+          <input type="text" class="form-control form-control-lg" id="annotator-name-input" autocomplete="name"
+            placeholder="Enter your name">
+          <div class="form-text">Capitals are kept, and matching ignores them.</div>
+          <div id="annotator-auth-error" class="text-danger small mt-2" style="display: none;"></div>
+        </div>
+
+        <div class="d-grid mt-4">
+          <button type="button" class="btn btn-primary btn-lg" id="annotator-auth-submit-btn">
+            Continue to annotations
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const urlPrefix = {{ host_prefix | tojson }};
+    const campaignId = {{ campaign_id | tojson }};
+    const redirectTemplate = {{ redirect_template | tojson }};
+    const prefillId = {{ prefill_id | tojson }};
+    let authMode = "login";
+
+    function showError(text) {
+      $("#annotator-auth-error").text(text).toggle(!!text);
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      $("#annotator-auth-login-btn").toggleClass("active", mode === "login");
+      $("#annotator-auth-register-btn").toggleClass("active", mode === "register");
+      showError("");
+      $("#annotator-name-input").focus();
+    }
+
+    function submitAuth() {
+      // the server cleans the name and answers with the canonical spelling
+      const rawName = $("#annotator-name-input").val();
+      if (!rawName.trim()) {
+        showError("Please enter your name.");
+        return;
+      }
+      showError("");
+      $("#annotator-auth-submit-btn").prop("disabled", true);
+      $.post({
+        url: `${urlPrefix}/annotator/${authMode}`,
+        contentType: "application/json",
+        data: JSON.stringify({ campaign_id: campaignId, annotator_id: rawName }),
+        success: function (response) {
+          if (response.success !== true) {
+            showError(response.error || "Authentication failed.");
+            $("#annotator-auth-submit-btn").prop("disabled", false);
+            return;
+          }
+          window.location.href = redirectTemplate.replace("__ANNOTATOR__", encodeURIComponent(response.annotator_id));
+        },
+        error: function () {
+          showError("Authentication failed. Please try again.");
+          $("#annotator-auth-submit-btn").prop("disabled", false);
+        }
+      });
+    }
+
+    $(document).ready(function () {
+      if (prefillId) {
+        setAuthMode("register");
+        $("#annotator-name-input").val(prefillId);
+        showError(`The name "${prefillId}" is not registered for this campaign. Register or log in with another name.`);
+      } else {
+        setAuthMode("login");
+      }
+      $("#annotator-auth-login-btn").on("click", () => setAuthMode("login"));
+      $("#annotator-auth-register-btn").on("click", () => setAuthMode("register"));
+      $("#annotator-auth-submit-btn").on("click", submitAuth);
+      $("#annotator-name-input").on("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitAuth();
+        }
+      });
+    });
+  </script>
+</body>
+
+</html>
