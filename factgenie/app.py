@@ -12,6 +12,7 @@ from math import isnan
 from flask import (
     Flask,
     Response,
+    abort,
     jsonify,
     make_response,
     redirect,
@@ -113,6 +114,23 @@ def login_required(f):
     return wrapper
 
 
+def campaign_visible_to(viewer, campaign):
+    datasets = utils.load_dataset_config()
+    configs = [datasets.get(dataset_id, {}) for dataset_id in workflows.campaign_dataset_ids(campaign)]
+    return access.can_see_campaign(viewer, campaign.metadata, configs)
+
+
+def visible_campaign_list(viewer, campaigns):
+    """The campaigns of `get_sorted_campaign_list` this viewer may see."""
+    datasets = utils.load_dataset_config()
+    metadata = {
+        campaign_id: {**c["metadata"], "datasets": sorted({str(row["dataset"]) for row in c["data"]})}
+        for campaign_id, c in campaigns.items()
+    }
+    shown = access.visible_campaigns(viewer, metadata, datasets)
+    return {campaign_id: c for campaign_id, c in campaigns.items() if campaign_id in shown}
+
+
 # -----------------
 # Flask endpoints
 # -----------------
@@ -139,6 +157,7 @@ def analyze():
     campaigns = workflows.get_sorted_campaign_list(
         app, modes=[CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL, CampaignMode.EXTERNAL]
     )
+    campaigns = visible_campaign_list(access.viewer(app, request), campaigns)
 
     return render_template(
         "pages/analyze.html",
@@ -151,6 +170,9 @@ def analyze():
 @login_required
 def analyze_detail(campaign_id):
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    # a hidden campaign is answered like an unknown one
+    if campaign is None or not campaign_visible_to(access.viewer(app, request), campaign):
+        abort(404)
 
     statistics = analysis.compute_statistics(app, campaign)
 
@@ -296,29 +318,35 @@ def browse():
     setup_id = request.args.get("setup_id")
     ann_campaign = request.args.get("ann_campaign")
 
-    if dataset_id and split and example_idx:
-        display_example = {"dataset": dataset_id, "split": split, "example_idx": int(example_idx)}
-        logger.info(f"Serving permalink {dataset_id} / {split} / {example_idx}")
-    else:
-        display_example = None
-
     workflows.refresh_indexes(app)
     datasets = workflows.get_local_dataset_overview(app)
     datasets = {k: v for k, v in datasets.items() if v["enabled"]}
+    datasets = access.visible_datasets(access.viewer(app, request), datasets)
+
+    notice = None
+    display_example = None
+    if dataset_id and dataset_id not in datasets:
+        # one answer for a hidden, a disabled and an unknown dataset: nothing says which of the three it is
+        notice = "This dataset is not available. Sign in if you expect it to be."
+    elif dataset_id and split and example_idx:
+        display_example = {"dataset": dataset_id, "split": split, "example_idx": int(example_idx)}
+        logger.info(f"Serving permalink {dataset_id} / {split} / {example_idx}")
 
     if not datasets:
         return render_template(
             "pages/no_datasets.html",
             host_prefix=app.config["host_prefix"],
         )
-    return render_template(
+    page = render_template(
         "pages/browse.html",
         display_example=display_example,
         highlight_setup_id=setup_id,
         highlight_ann_campaign=ann_campaign,
         datasets=datasets,
+        notice=notice,
         host_prefix=app.config["host_prefix"],
     )
+    return page, (404 if notice else 200)
 
 
 @app.route("/clear_campaign", methods=["POST"])
@@ -383,6 +411,8 @@ def crowdsourcing_page():
 @login_required
 def crowdsourcing_detail(campaign_id):
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None or not campaign_visible_to(access.viewer(app, request), campaign):
+        abort(404)
     overview = campaign.get_overview()
     stats = campaign.get_stats()
 
@@ -974,6 +1004,39 @@ def set_dataset_enabled():
     enabled = data.get("enabled")
 
     workflows.set_dataset_enabled(app, dataset_id, enabled)
+
+    return utils.success()
+
+
+@app.route("/set_dataset_hidden_from_regular_users", methods=["POST"])
+@login_required
+def set_dataset_hidden_from_regular_users():
+    data = request.get_json()
+    workflows.set_dataset_hidden_from_regular_users(app, data.get("datasetId"), data.get("hidden"))
+
+    return utils.success()
+
+
+@app.route("/set_campaign_hidden_from_regular_users", methods=["POST"])
+@login_required
+def set_campaign_hidden_from_regular_users():
+    data = request.get_json()
+    try:
+        workflows.set_campaign_hidden_from_regular_users(app, data.get("campaignId"), data.get("hidden"))
+    except ValueError as e:
+        return utils.error(str(e))
+
+    return utils.success()
+
+
+@app.route("/set_campaign_pseudonymize_annotators", methods=["POST"])
+@login_required
+def set_campaign_pseudonymize_annotators():
+    data = request.get_json()
+    try:
+        workflows.set_campaign_pseudonymize_annotators(app, data.get("campaignId"), data.get("pseudonymize"))
+    except ValueError as e:
+        return utils.error(str(e))
 
     return utils.success()
 

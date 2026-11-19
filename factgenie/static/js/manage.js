@@ -192,6 +192,20 @@ function uploadModelOutputs() {
 }
 
 
+function setDatasetHidden(name, hidden) {
+    $.post({
+        url: `${url_prefix}/set_dataset_hidden_from_regular_users`,
+        contentType: 'application/json',
+        data: JSON.stringify({ datasetId: name, hidden: hidden }),
+        success: function (response) {
+            if (response.success !== true) {
+                alert(response.error);
+            }
+        }
+    });
+}
+
+
 function setDatasetEnabled(name, enabled) {
     $.post({
         url: `${url_prefix}/set_dataset_enabled`,

@@ -53,3 +53,135 @@ def test_old_key_is_ignored_and_pages_stay_closed(client):
         assert client.get("/analyze").status_code == 302
     finally:
         app.config["login"].pop("lock_view_pages")
+
+
+# -- hidden datasets and campaigns
+
+import pandas as pd
+
+import factgenie.analysis as analysis
+import factgenie.utils as utils
+import factgenie.workflows as workflows
+
+DATASETS = {
+    "open": {"hidden_from_regular_users": False},
+    "secret": {"hidden_from_regular_users": True},
+}
+
+
+class FakeCampaign:
+    def __init__(self, campaign_id, datasets, hidden=False):
+        self.campaign_id = campaign_id
+        self.metadata = {"id": campaign_id, "mode": "crowdsourcing", "hidden_from_regular_users": hidden, "config": {}}
+        self.db = pd.DataFrame({"dataset": datasets})
+
+
+@pytest.fixture
+def hidden_setup(client, monkeypatch):
+    set_pages(["browse", "analyze"])
+    overview = {
+        name: {"enabled": True, "name": name, "splits": ["test"], "example_count": {"test": 1}, **cfg}
+        for name, cfg in DATASETS.items()
+    }
+    overview["off"] = {**overview["open"], "enabled": False}
+    campaigns = {
+        "c-open": FakeCampaign("c-open", ["open"]),
+        "c-secret-data": FakeCampaign("c-secret-data", ["open", "secret"]),
+        "c-hidden": FakeCampaign("c-hidden", ["open"], hidden=True),
+    }
+    monkeypatch.setattr(workflows, "refresh_indexes", lambda app: None)
+    monkeypatch.setattr(workflows, "get_local_dataset_overview", lambda app: overview)
+    monkeypatch.setattr(utils, "load_dataset_config", lambda: DATASETS)
+    monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
+    monkeypatch.setattr(analysis, "compute_statistics", lambda app, campaign: {})
+    return client
+
+
+def test_browse_hides_hidden_dataset_from_logged_out_viewer(hidden_setup):
+    html = hidden_setup.get("/browse").get_data(as_text=True)
+    assert 'value="open"' in html and 'value="secret"' not in html
+
+
+def test_browse_logged_in_sees_hidden_dataset(hidden_setup):
+    login(hidden_setup)
+    assert 'value="secret"' in hidden_setup.get("/browse").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("dataset", ["secret", "off", "nonexistent"])
+def test_browse_one_notice_and_status_for_hidden_disabled_and_unknown(hidden_setup, dataset):
+    response = hidden_setup.get(f"/browse?dataset={dataset}&split=test&example_idx=0")
+    assert response.status_code == 404
+    html = response.get_data(as_text=True)
+    assert "This dataset is not available. Sign in if you expect it to be." in html
+    assert 'data-bs-dismiss="alert"' in html
+
+
+def test_browse_permalink_of_visible_dataset_has_no_notice(hidden_setup):
+    response = hidden_setup.get("/browse?dataset=open&split=test&example_idx=0")
+    assert response.status_code == 200 and "browse-notice" not in response.get_data(as_text=True)
+
+
+def test_analyze_lists_only_visible_campaigns(hidden_setup, monkeypatch):
+    monkeypatch.setattr(
+        workflows,
+        "get_sorted_campaign_list",
+        lambda app, modes: {
+            c: {"metadata": campaign.metadata, "stats": {}, "data": workflows.get_campaign_data(campaign)}
+            for c, campaign in {
+                "c-open": FakeCampaign("c-open", ["open"]),
+                "c-secret-data": FakeCampaign("c-secret-data", ["secret"]),
+                "c-hidden": FakeCampaign("c-hidden", ["open"], hidden=True),
+            }.items()
+        },
+    )
+    captured = {}
+    monkeypatch.setattr("factgenie.app.render_template", lambda template, **kw: captured.update(kw) or "ok")
+    hidden_setup.get("/analyze")
+    assert set(captured["campaigns"]) == {"c-open"}
+    login(hidden_setup)
+    hidden_setup.get("/analyze")
+    assert set(captured["campaigns"]) == {"c-open", "c-secret-data", "c-hidden"}
+
+
+@pytest.mark.parametrize("campaign_id", ["c-secret-data", "c-hidden", "c-unknown"])
+def test_analyze_detail_hides_campaigns_like_unknown_ones(hidden_setup, campaign_id):
+    assert hidden_setup.get(f"/analyze/detail/{campaign_id}").status_code == 404
+
+
+def test_analyze_detail_of_visible_campaign_opens(hidden_setup, monkeypatch):
+    monkeypatch.setattr("factgenie.app.render_template", lambda template, **kw: "ok")
+    assert hidden_setup.get("/analyze/detail/c-open").status_code == 200
+    login(hidden_setup)
+    assert hidden_setup.get("/analyze/detail/c-hidden").status_code == 200
+
+
+def test_set_routes_need_login(hidden_setup):
+    for url, body in (
+        ("/set_dataset_hidden_from_regular_users", {"datasetId": "open", "hidden": True}),
+        ("/set_campaign_hidden_from_regular_users", {"campaignId": "c-open", "hidden": True}),
+        ("/set_campaign_pseudonymize_annotators", {"campaignId": "c-open", "pseudonymize": False}),
+    ):
+        assert hidden_setup.post(url, json=body).status_code == 302
+
+
+def test_set_dataset_hidden_writes_the_flag(hidden_setup, monkeypatch):
+    saved = {}
+    config = {"open": {"class": "x"}}
+    monkeypatch.setattr(utils, "load_dataset_config", lambda: config)
+    monkeypatch.setattr(utils, "save_dataset_config", lambda c: saved.update(c))
+    login(hidden_setup)
+    response = hidden_setup.post("/set_dataset_hidden_from_regular_users", json={"datasetId": "open", "hidden": True})
+    assert response.get_json()["success"] is True
+    assert saved["open"]["hidden_from_regular_users"] is True
+
+
+def test_set_campaign_flags_write_metadata(hidden_setup):
+    campaign = workflows.load_campaign(None, "c-open")
+    campaign.update_metadata = lambda: None
+    login(hidden_setup)
+    hidden_setup.post("/set_campaign_hidden_from_regular_users", json={"campaignId": "c-open", "hidden": True})
+    hidden_setup.post("/set_campaign_pseudonymize_annotators", json={"campaignId": "c-open", "pseudonymize": False})
+    assert campaign.metadata["hidden_from_regular_users"] is True
+    assert campaign.metadata["config"]["pseudonymize_annotators"] is False
+    response = hidden_setup.post("/set_campaign_hidden_from_regular_users", json={"campaignId": "nope", "hidden": True})
+    assert response.get_json()["success"] is False

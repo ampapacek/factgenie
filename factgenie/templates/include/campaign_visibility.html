@@ -1,0 +1,38 @@
+<dt class="col-sm-3"> Hidden </dt>
+<dd class="col-sm-9">
+  <div class="form-check form-switch">
+    <input class="form-check-input" type="checkbox" id="campaign-hidden-switch" {% if
+      metadata.hidden_from_regular_users %} checked {% endif %} onclick="setCampaignVisibility('hidden', this.checked)">
+    <label class="form-check-label small text-muted" for="campaign-hidden-switch">Hide from viewers who are not logged
+      in</label>
+  </div>
+</dd>
+{% if metadata.mode == 'crowdsourcing' %}
+<dt class="col-sm-3"> Real IDs </dt>
+<dd class="col-sm-9">
+  <div class="form-check form-switch">
+    <input class="form-check-input" type="checkbox" id="campaign-real-ids-switch" {% if
+      metadata.config.pseudonymize_annotators===false %} checked {% endif %}
+      onclick="setCampaignVisibility('real_ids', this.checked)">
+    <label class="form-check-label small text-muted" for="campaign-real-ids-switch">Show real annotator IDs to
+      everyone</label>
+  </div>
+</dd>
+{% endif %}
+<script>
+  function setCampaignVisibility(kind, checked) {
+    const hidden = kind === 'hidden';
+    $.post({
+      url: `{{ host_prefix }}/${hidden ? 'set_campaign_hidden_from_regular_users' : 'set_campaign_pseudonymize_annotators'}`,
+      contentType: 'application/json',
+      data: JSON.stringify(hidden
+        ? { campaignId: "{{ metadata.id }}", hidden: checked }
+        : { campaignId: "{{ metadata.id }}", pseudonymize: !checked }),
+      success: function (response) {
+        if (response.success !== true) {
+          alert(response.error);
+        }
+      }
+    });
+  }
+</script>
