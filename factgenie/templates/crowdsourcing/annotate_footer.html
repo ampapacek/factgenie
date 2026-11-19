@@ -1,8 +1,11 @@
 {% if is_preview %}
-<div class="alert alert-warning text-center mb-0 py-1" role="alert"
-  style="position: fixed; top: 0; left: 0; right: 0; z-index: 10000; border-radius: 0;">
+<div id="preview-banner" class="alert alert-warning text-center mb-0 py-1" role="alert" style="border-radius: 0;">
   <b>Preview: nothing you do here is saved.</b>
 </div>
+<script>
+  // the footer comes last; put the banner above the navbar so it covers nothing
+  document.body.prepend(document.getElementById("preview-banner"));
+</script>
 {% endif %}
 <script>
   window.url_prefix = "{{ host_prefix }}";
