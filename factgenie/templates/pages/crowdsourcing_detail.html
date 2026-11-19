@@ -52,7 +52,7 @@
           </dd>
         </dl>
         <div class="mb-4">
-          <a href="{{ host_prefix }}/annotate/{{ metadata.id }}?batch_idx=0" class="btn btn-outline-secondary"
+          <a href="{{ host_prefix }}/annotate/{{ metadata.id }}?batch_idx={{ (overview | map(attribute='batch_idx') | min) if overview else 0 }}" class="btn btn-outline-secondary"
             data-bs-toggle="tooltip" title="Preview the crowdsourcing page">
             <i class="fa fa-eye"></i> Preview page
           </a>

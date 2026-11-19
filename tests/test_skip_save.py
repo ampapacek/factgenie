@@ -62,6 +62,7 @@ def entry(example_idx, **changes):
         "setup_id": "setup",
         "example_idx": example_idx,
         "batch_idx": 0,
+        "annotator_group": 0,
         "annotations": [],
         "flags": [],
         "options": [],

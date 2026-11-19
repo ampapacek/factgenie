@@ -42,7 +42,8 @@ app.db["annotation_index"] = None
 app.db["annotation_index_cache"] = {}
 app.db["output_index"] = None
 app.db["output_index_cache"] = {}
-app.db["lock"] = threading.Lock()
+# reentrant: the idle check holds it and clears rows through a store transaction, which takes it again
+app.db["lock"] = threading.RLock()
 app.wsgi_app = ProxyFix(app.wsgi_app, x_host=1)
 
 logger = logging.getLogger("factgenie")
@@ -973,6 +974,10 @@ def submit_annotations():
     if campaign is None:
         return utils.error(f"Unknown campaign {campaign_id}")
     annotator_id = annotator_registry(campaign).resolve(data["annotator_id"])
+
+    if annotator_id == annotators.PREVIEW_ID:
+        # the operator's preview: checked like a real submit, nothing saved (the store would refuse it anyway)
+        return crowdsourcing.preview_submission(app, campaign, annotation_set)
 
     logger.info(f"Received annotations for {campaign_id} by {annotator_id}")
 

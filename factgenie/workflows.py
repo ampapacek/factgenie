@@ -121,8 +121,10 @@ def instantiate_campaign(app, campaign_id, mode):
     if mode == CampaignMode.CROWDSOURCING:
         scheduler = app.db["scheduler"]
         campaign = HumanCampaign(campaign_id=campaign_id, scheduler=scheduler, lock=app.db["lock"])
+        campaign.on_change = lambda campaign_dir: mark_annotation_index_stale(app)
     elif mode == CampaignMode.LLM_EVAL:
         campaign = LLMCampaignEval(campaign_id=campaign_id)
+        campaign.on_change = lambda campaign_dir: mark_annotation_index_stale(app)
     elif mode == CampaignMode.LLM_GEN:
         campaign = LLMCampaignGen(campaign_id=campaign_id)
     elif mode == CampaignMode.EXTERNAL:
@@ -282,9 +284,16 @@ def remove_annotations(app, file_path):
         app.db["annotation_index"] = app.db["annotation_index"][app.db["annotation_index"]["jsonl_file"] != file_path]
 
 
+def mark_annotation_index_stale(app):
+    """Called by the annotation store after a commit: the next read of the index rereads the changed files."""
+    app.db["annotation_index_stale"] = True
+
+
 def get_annotation_index(app, force_reload=True):
-    if app and app.db["annotation_index"] is not None and not force_reload:
+    if app and app.db["annotation_index"] is not None and not force_reload and not app.db.get("annotation_index_stale"):
         return app.db["annotation_index"]
+
+    app.db["annotation_index_stale"] = False
 
     logger.debug("Reloading annotation index")
 
@@ -946,11 +955,9 @@ def refresh_indexes(app):
     get_output_index(app=app, force_reload=True)
 
 
-def save_record(mode, campaign, row, result):
+def build_record(mode, campaign, row, result):
+    """The record of one example (no I/O): `row` is its db.csv row, `result` what the model or the annotator gave."""
     campaign_id = campaign.metadata["id"]
-
-    save_dir = os.path.join(CAMPAIGN_DIR, campaign_id, "files")
-    os.makedirs(save_dir, exist_ok=True)
 
     dataset_id = str(row["dataset"])
     split = str(row["split"])
@@ -985,26 +992,13 @@ def save_record(mode, campaign, row, result):
         if result.get("skip_reason"):
             record["skip_reason"] = result["skip_reason"]
 
-    if mode == CampaignMode.LLM_EVAL:
+    if mode == CampaignMode.LLM_EVAL or mode == CampaignMode.LLM_GEN:
         record["metadata"] |= result.get("metadata", {})  # Typical workflows contain result["metadata"]["prompt"]
-        last_run = campaign.metadata.get("last_run", int(time.time()))
-        filename = f"{dataset_id}-{split}-{setup_id}-{last_run}.jsonl"
     elif mode == CampaignMode.CROWDSOURCING:
         if result.get("time_last_saved", None):
             record["time_last_saved"] = result.get("time_last_saved", None)
         if result.get("time_last_accessed", None):
             record["time_last_accessed"] = result.get("time_last_accessed", None)
-
-        batch_idx = row["batch_idx"]
-        annotator_group = row.get("annotator_group", 0)
-        batch_end = int(row["end"])
-        filename = f"{batch_idx}-{annotator_group}-{annotator_id}-{batch_end}.jsonl"
-    elif mode == CampaignMode.LLM_GEN:
-        last_run = campaign.metadata.get("last_run", int(time.time()))
-        filename = f"{dataset_id}-{split}-{last_run}.jsonl"
-        record["metadata"] |= result.get(
-            "metadata", {}
-        )  # For typical workflows, result["metadata"]["prompt"] contains the prompt.
 
     record["metadata"]["annotator_id"] = str(annotator_id)
     record["metadata"]["annotator_group"] = int(row["annotator_group"])
@@ -1012,6 +1006,25 @@ def save_record(mode, campaign, row, result):
 
     record["metadata"]["start_timestamp"] = row.get("start", int(time.time()))
     record["metadata"]["end_timestamp"] = row.get("end", int(time.time()))
+
+    return record
+
+
+def save_record(mode, campaign, row, result):
+    """Append the record of an LLM run to the run's file. Human records are written by the annotation store."""
+    if mode not in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+        raise ValueError(f"save_record is for LLM runs only, not {mode}")
+
+    record = build_record(mode, campaign, row, result)
+
+    save_dir = os.path.join(CAMPAIGN_DIR, campaign.metadata["id"], "files")
+    os.makedirs(save_dir, exist_ok=True)
+
+    last_run = campaign.metadata.get("last_run", int(time.time()))
+    if mode == CampaignMode.LLM_EVAL:
+        filename = f"{record['dataset']}-{record['split']}-{record['setup_id']}-{last_run}.jsonl"
+    else:
+        filename = f"{record['dataset']}-{record['split']}-{last_run}.jsonl"
 
     # append the record to the file from the current run
     with open(os.path.join(save_dir, filename), "a") as f:

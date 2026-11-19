@@ -11,6 +11,7 @@ from datetime import datetime
 import pandas as pd
 
 from factgenie import CAMPAIGN_DIR, campaign_config
+from factgenie.annotation_store import Store, unit_of
 
 logger = logging.getLogger("factgenie")
 
@@ -122,41 +123,30 @@ class Campaign:
         self.metadata["status"] = CampaignStatus.IDLE
         self.update_metadata()
 
-    def clear_output_by_idx(self, db_idx):
-        self.db.loc[db_idx, "status"] = ExampleStatus.FREE
-        self.db.loc[db_idx, "annotator_id"] = ""
-        self.db.loc[db_idx, "start"] = None
-        self.db.loc[db_idx, "end"] = None
+    def store(self, lock=None):
+        """The annotation store of this campaign (M5)."""
+        config = self.metadata.get("config") or {}
+        return Store(
+            self.dir,
+            lock if lock is not None else getattr(self, "lock", None),
+            save_mode=config.get("save_mode", "batch"),
+            on_change=getattr(self, "on_change", None),
+        )
 
-        self.update_db(self.db)
+    def clear_output_by_idx(self, db_idx):
+        """Free one row or a list of rows and remove their records, in one store transaction."""
+        indexes = list(db_idx) if isinstance(db_idx, (list, tuple, pd.Index)) else [db_idx]
+
+        with self.store().transaction() as tx:
+            for idx in indexes:
+                tx.remove(unit_of(tx.db.loc[idx]), free=True)
+        self.db = tx.db
 
         if self.metadata.get("status") == CampaignStatus.FINISHED:
             self.metadata["status"] = CampaignStatus.IDLE
             self.update_metadata()
 
-        # remove any outputs from JSONL files
-        dataset = self.db.loc[db_idx, "dataset"]
-        split = self.db.loc[db_idx, "split"]
-        setup_id = self.db.loc[db_idx, "setup_id"]
-        example_idx = self.db.loc[db_idx, "example_idx"]
-
-        for jsonl_file in glob.glob(os.path.join(self.dir, "files/*.jsonl")):
-            with open(jsonl_file, "r") as f:
-                lines = f.readlines()
-
-            with open(jsonl_file, "w") as f:
-                for line in lines:
-                    data = json.loads(line)
-                    if not (
-                        data["dataset"] == dataset
-                        and data["split"] == split
-                        and data.get("setup_id") == setup_id
-                        and data["example_idx"] == example_idx
-                        and data["metadata"].get("annotator_group", 0) == self.db.loc[db_idx, "annotator_group"]
-                    ):
-                        f.write(line)
-
-        logger.info(f"Cleared outputs and assignments for {db_idx}")
+        logger.info(f"Cleared outputs and assignments for {indexes}")
 
 
 class ExternalCampaign(Campaign):
@@ -193,7 +183,8 @@ class HumanCampaign(Campaign):
                 logger.info(
                     f"Freeing example {self.db.loc[db_index, 'example_idx']} for {self.campaign_id} due to idle time"
                 )
-                self.clear_output_by_idx(db_index)
+            if idle_indexes:
+                self.clear_output_by_idx(idle_indexes)
 
     def get_stats(self):
         # if there is no batch_idx in the db, return the stats for the whole db
@@ -215,10 +206,7 @@ class HumanCampaign(Campaign):
         with self.lock:
             self.load_db()
             examples_for_batch = self.db[self.db["batch_idx"] == idx]
-
-            for _, example in examples_for_batch.iterrows():
-                db_index = example.name
-                self.clear_output_by_idx(db_index)
+            self.clear_output_by_idx(list(examples_for_batch.index))
 
     def clear_all_outputs(self):
         with self.lock:

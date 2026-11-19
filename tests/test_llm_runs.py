@@ -301,11 +301,11 @@ def test_overwriting_a_campaign_is_refused_during_a_live_run(setup, monkeypatch)
     before = {p.name: p.read_text() for p in setup.dir.iterdir() if p.is_file() and p.name != llm_runs.LOCK_FILENAME}
 
     with pytest.raises(llm_runs.RunActive):
-        llm_campaign.create_llm_campaign(
-            setup.app, CampaignMode.LLM_GEN, CAMPAIGN_ID, {}, [], {}, overwrite=True
-        )
+        llm_campaign.create_llm_campaign(setup.app, CampaignMode.LLM_GEN, CAMPAIGN_ID, {}, [], {}, overwrite=True)
 
-    assert {p.name: p.read_text() for p in setup.dir.iterdir() if p.is_file() and p.name != llm_runs.LOCK_FILENAME} == before
+    assert {
+        p.name: p.read_text() for p in setup.dir.iterdir() if p.is_file() and p.name != llm_runs.LOCK_FILENAME
+    } == before
 
 
 def test_overwriting_a_campaign_works_for_a_dead_run(setup, monkeypatch):
@@ -358,3 +358,30 @@ def test_pause_during_a_slow_example_is_still_noticed(setup, monkeypatch):
 
     assert final == CampaignStatus.IDLE
     assert len(setup.model.calls) == 1
+
+
+def test_a_failed_record_write_leaves_the_example_unfinished(setup, monkeypatch):
+    def failing_save_record(**kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(workflows, "save_record", failing_save_record)
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.IDLE
+    result = llm_runs.status(setup.app, setup.campaign)
+    assert result["finished"] == 0 and "disk full" in result["error"]
+    assert (pd.read_csv(setup.dir / "db.csv")["status"] == ExampleStatus.FREE).all()
+
+
+def test_the_record_is_written_before_the_row_is_finished(setup, monkeypatch):
+    real_save_record = workflows.save_record
+    seen = []
+
+    def save_record(**kwargs):
+        seen.append(list(pd.read_csv(setup.dir / "db.csv")["status"]))
+        return real_save_record(**kwargs)
+
+    monkeypatch.setattr(workflows, "save_record", save_record)
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert seen == [[ExampleStatus.FREE, ExampleStatus.FREE], [ExampleStatus.FINISHED, ExampleStatus.FREE]]

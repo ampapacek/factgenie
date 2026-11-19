@@ -2,7 +2,9 @@ import threading
 
 import pandas as pd
 import pytest
+from flask import Flask
 
+import factgenie.annotation_store as annotation_store
 import factgenie.crowdsourcing as crowdsourcing
 from factgenie.campaign import ExampleStatus, HumanCampaign
 
@@ -177,15 +179,24 @@ def test_get_annotator_batch_reloads_inside_the_lock():
     assert campaign.reloaded_inside_lock is True
 
 
-def test_save_annotations_reloads_inside_the_lock(monkeypatch, tmp_path):
+def test_save_annotations_loads_and_writes_inside_the_lock(monkeypatch, tmp_path):
     app = FakeApp()
     app.db["lock"] = RecordingLock()
-    campaign = ReloadRecorder(make_two_group_db(), app.db["lock"])
-    monkeypatch.setattr(crowdsourcing, "CAMPAIGN_DIR", str(tmp_path))
+    app.config = {"annotator_aliases": []}
+    campaign = make_clearing_campaign(app.db["lock"], tmp_path)
+    campaign.campaign_id = "campaign"
+    campaign.metadata = {"id": "campaign", "config": {"final_message": "Thanks"}}
+    campaign.db.loc[2, ["annotator_id", "status"]] = ["c", ExampleStatus.ASSIGNED]
+    campaign.db.to_csv(tmp_path / "db.csv", index=False)
     monkeypatch.setattr(crowdsourcing.workflows, "load_campaign", lambda app, campaign_id: campaign)
-    with pytest.raises(StopHere):
-        crowdsourcing.save_annotations(app, "campaign", [{"batch_idx": 0}], "a")
-    assert campaign.reloaded_inside_lock is True
+    monkeypatch.setattr(crowdsourcing.workflows, "get_output_for_setup", lambda **kwargs: {"output": "Output."})
+    events = record_store_io(monkeypatch, app.db["lock"])
+
+    item = {"dataset": "ds", "split": "test", "setup_id": "setup", "example_idx": 0, "annotator_group": 1}
+    with Flask("test").app_context():
+        answer = crowdsourcing.save_annotations(app, "campaign", [item], "c")
+    assert answer.json["success"] is True
+    assert events == [("load", True), ("write", True)]
 
 
 def test_check_idle_time_reloads_inside_the_lock():
@@ -212,6 +223,7 @@ def make_clearing_campaign(lock, tmp_path):
     campaign.metadata = {}
     campaign.update_metadata = lambda: None
     campaign.db = make_two_group_db()
+    campaign.db.to_csv(tmp_path / "db.csv", index=False)
     campaign.events = []
 
     def load_db():
@@ -225,14 +237,34 @@ def make_clearing_campaign(lock, tmp_path):
     return campaign
 
 
+def record_store_io(monkeypatch, lock):
+    """Make the annotation store note whether it reads and writes db.csv while the lock is held."""
+    events = []
+    real_load, real_write = annotation_store._load_db, annotation_store._write_db
+
+    def load(path):
+        events.append(("load", lock.held))
+        return real_load(path)
+
+    def write(db, path):
+        events.append(("write", lock.held))
+        real_write(db, path)
+
+    monkeypatch.setattr(annotation_store, "_load_db", load)
+    monkeypatch.setattr(annotation_store, "_write_db", write)
+    return events
+
+
 def test_clear_all_outputs_reloads_and_writes_inside_the_lock(tmp_path):
     campaign = make_clearing_campaign(RecordingLock(), tmp_path)
     campaign.clear_all_outputs()
     assert campaign.events == [("load", True), ("write", True)]
 
 
-def test_clear_output_reloads_and_writes_inside_the_lock(tmp_path):
-    campaign = make_clearing_campaign(RecordingLock(), tmp_path)
+def test_clear_output_reloads_and_writes_inside_the_lock(tmp_path, monkeypatch):
+    lock = RecordingLock()
+    campaign = make_clearing_campaign(lock, tmp_path)
+    events = record_store_io(monkeypatch, lock)
     campaign.clear_output(0)
-    assert campaign.events[0] == ("load", True)
-    assert campaign.events[1:] and all(event == ("write", True) for event in campaign.events[1:])
+    assert campaign.events == [("load", True)]
+    assert events == [("load", True), ("write", True)]

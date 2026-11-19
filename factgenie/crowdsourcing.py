@@ -16,11 +16,13 @@ from flask import jsonify
 from jinja2 import Template
 
 import factgenie.annotation_record as annotation_record
+import factgenie.annotation_store as annotation_store
 import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, PREVIEW_STUDY_ID, TEMPLATES_DIR
+from factgenie.annotation_store import StoreError, unit_of
 from factgenie.campaign import CampaignMode, ExampleStatus
 
 logger = logging.getLogger("factgenie")
@@ -410,99 +412,137 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
     return annotator_batch
 
 
-def save_refusal(annotator_id):
-    """The error text when annotations may not be saved under this ID, else None.
-
-    Kept on its own so that the store of saved annotations can take it over later."""
-    if annotators.is_reserved(annotator_id):
-        return "Annotations cannot be saved under this annotator ID."
-    return None
-
-
 def preview_message(app):
     return (
-        '<div class="alert alert-info" role="alert"><p>You are in a preview mode: nothing was saved. '
+        '<div class="alert alert-info" role="alert"><p>This is a preview. No annotations were saved. '
         f'Click <a href="{app.config["host_prefix"]}/crowdsourcing"><b>here</b></a> to go back to the campaign view.</p>'
         "<p><i>This message will not be displayed to the annotators.</i></p></div>"
     )
 
 
-def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_import=False):
-    now = int(time.time())
+def preview_submission(app, campaign, annotation_set):
+    """The read-only completion of the operator's preview: the items are checked as a real submit would check
+    them (one batch, known examples, outputs found), then the final message is shown. Nothing is written."""
+    try:
+        with campaign.store(lock=app.db["lock"]).transaction() as tx:
+            # the preview page always sends a whole batch
+            rows = submission_rows(tx, annotation_set, batch_mode=True)
+            for item, idx in zip(annotation_set, rows):
+                submission_content(app, campaign, tx.db.loc[idx], item)
+            # nothing is saved, so the transaction ends without writing
+    except StoreError as e:
+        return utils.error(str(e))
 
-    save_dir = os.path.join(CAMPAIGN_DIR, campaign_id, "files")
-    os.makedirs(save_dir, exist_ok=True)
+    final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
+    return utils.success(message=final_message_html + preview_message(app))
+
+
+def submission_rows(tx, annotation_set, batch_mode):
+    """The db.csv row of each item, matched by unit. Refuses a set that does not map one to one onto rows and,
+    in batch mode, one that does not cover exactly the rows of one batch."""
+    if not annotation_set:
+        raise StoreError("No annotations were sent.")
+
+    rows = []
+    for item in annotation_set:
+        idx = tx.row(unit_of(item))
+        if idx in rows:
+            raise StoreError(f"Example {item.get('example_idx')} was sent twice.")
+        rows.append(idx)
+
+    if batch_mode:
+        batches = tx.db.loc[rows, "batch_idx"].unique()
+        if len(batches) != 1:
+            raise StoreError("The annotations sent belong to several batches.")
+        batch_rows = tx.db.index[tx.db["batch_idx"] == batches[0]]
+        if set(batch_rows) != set(rows):
+            raise StoreError(
+                f"The annotations sent do not cover batch {batches[0]}: {len(rows)} of {len(batch_rows)} examples."
+            )
+    return rows
+
+
+def check_row_owner(row, annotator_id, is_backup_import):
+    """Raises StoreError if this annotator may not save the record of this row."""
+    owner = row["annotator_id"]
+    if is_backup_import:
+        # a backup goes to free rows and to rows of the same annotator
+        if row["status"] != ExampleStatus.FREE and not annotators.same_id(owner, annotator_id):
+            raise StoreError(f"Batch {row['batch_idx']} is held by another annotator; nothing was imported.")
+        return
+    if row["status"] not in (ExampleStatus.ASSIGNED, ExampleStatus.FINISHED) or not annotators.same_id(
+        owner, annotator_id
+    ):
+        raise StoreError(f"Batch {row['batch_idx']} is not assigned to annotator {annotator_id}.")
+
+
+def submission_content(app, campaign, row, item):
+    """The saved content of one item (M2), with the output it annotates. Problems are logged."""
+    output = workflows.get_output_for_setup(
+        dataset=row["dataset"],
+        split=row["split"],
+        setup_id=row["setup_id"],
+        example_idx=row["example_idx"],
+        app=app,
+        force_reload=False,
+    )
+    if output is None:
+        raise StoreError(f"No output found for example {row['example_idx']} of {row['dataset']}/{row['split']}.")
+
+    problems = []
+    content = annotation_record.from_submission(item, output["output"], campaign.metadata["config"], problems)
+    for problem in problems:
+        logger.warning(
+            f"Annotation with a problem: {campaign.campaign_id}, batch {row['batch_idx']}, "
+            f"example {row['example_idx']}: {problem}"
+        )
+    return content
+
+
+def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_import=False):
+    """Save a submission through the annotation store: all of it or nothing, each item on the row of its unit."""
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
 
-    # the operator's preview: answer as if saved, but write nothing
-    if not is_backup_import and annotator_id == PREVIEW_STUDY_ID:
-        final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
-        return utils.success(message=final_message_html + preview_message(app))
-
-    refusal = save_refusal(annotator_id)
-    if refusal:
-        logger.info(f"Annotations rejected for {campaign_id}: {refusal}")
-        return utils.error(refusal)
-
-    if is_backup_import:
-        # an imported backup may come from a name the registry does not know yet
+    try:
+        annotation_store.check_annotator(annotator_id)
         registry = annotators.Registry(campaign.dir, app.config.get("annotator_aliases") or [])
-        annotator_id = registry.ensure(annotator_id)["id"]
+        if is_backup_import:
+            annotator_id = registry.resolve(annotator_id)
 
-    with app.db["lock"]:
-        campaign.load_db()
-        db = campaign.db
-        batch_idx = annotation_set[0]["batch_idx"]
+        store = campaign.store(lock=app.db["lock"])
+        with store.transaction() as tx:
+            rows = submission_rows(tx, annotation_set, batch_mode=store.save_mode == "batch")
+            for idx in rows:
+                check_row_owner(tx.db.loc[idx], annotator_id, is_backup_import)
+            if is_backup_import:
+                # an imported backup may come from a name the registry does not know yet
+                annotator_id = registry.ensure(annotator_id)["id"]
 
-        # select the examples for this batch and annotator group
-        mask = db["batch_idx"] == batch_idx
+            now = int(time.time())
+            for item, idx in zip(annotation_set, rows):
+                if is_backup_import:
+                    tx.db.loc[idx, "annotator_id"] = annotator_id
+                    if pd.isna(tx.db.loc[idx, "start"]):
+                        tx.db.loc[idx, "start"] = now
+                tx.db.loc[idx, "end"] = now
+                row = tx.db.loc[idx]
 
-        # if the batch is not assigned to this annotator, return an error
-        # Skip this check for backup imports (administrators can override)
-        if not is_backup_import:
-            batch_annotator_id = db.loc[mask].iloc[0]["annotator_id"]
+                content = submission_content(app, campaign, row, item)
+                record = workflows.build_record(CampaignMode.CROWDSOURCING, campaign, row, content)
+                tx.save(unit_of(row), record)
+    except (StoreError, annotators.IdentityError) as e:
+        logger.info(f"Annotations for {campaign_id} by {annotator_id} refused: {e}")
+        return utils.error(str(e))
+    except Exception as e:
+        logger.exception(f"Annotations for {campaign_id} by {annotator_id} could not be saved")
+        return utils.error(f"Annotations could not be saved: {e}")
 
-            if not annotators.same_id(batch_annotator_id, annotator_id):
-                logger.info(
-                    f"Annotations rejected: batch {batch_idx} in {campaign_id} not assigned to annotator {annotator_id}"
-                )
-                return utils.error(f"Batch not assigned to annotator {annotator_id}")
-
-        # update the db
-        db.loc[mask, "status"] = ExampleStatus.FINISHED
-        db.loc[mask, "end"] = now
-        campaign.update_db(db)
-
-        # save the annotations
-        for i, ann in enumerate(annotation_set):
-            row = db.loc[mask].iloc[i]
-
-            # retrieve the related model output to save it with the annotations
-            output = workflows.get_output_for_setup(
-                dataset=row["dataset"],
-                split=row["split"],
-                setup_id=row["setup_id"],
-                example_idx=row["example_idx"],
-                app=app,
-                force_reload=False,
-            )["output"]
-
-            problems = []
-            res = annotation_record.from_submission(ann, output, campaign.metadata["config"], problems)
-            for problem in problems:
-                logger.warning(
-                    f"Annotation saved with a problem: {campaign_id}, batch {batch_idx}, example {i}: {problem}"
-                )
-            # save the record to a JSONL file
-            workflows.save_record(
-                mode=CampaignMode.CROWDSOURCING,
-                campaign=campaign,
-                row=row,
-                result=res,
-            )
-        logger.info(
-            f"Annotations for {campaign_id} (batch {batch_idx}, annotator {annotator_id}) saved{' from backup import' if is_backup_import else ''}."
-        )
+    campaign.db = tx.db
+    batches = sorted(set(int(b) for b in tx.db.loc[rows, "batch_idx"]))
+    logger.info(
+        f"Annotations for {campaign_id} (batch {', '.join(map(str, batches))}, annotator {annotator_id}) "
+        f"saved{' from backup import' if is_backup_import else ''}."
+    )
 
     final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
 
