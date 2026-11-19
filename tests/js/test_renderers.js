@@ -612,4 +612,15 @@ test('the annotation page splits citations and shows superscripts by default', (
     $(window.document.body).empty();
 });
 
+test('the reason dialog shows a span as rendered, not its Markdown and citation markers', () => {
+    const text = '1. **Od 2000** text[^Z6][^Z9] end';
+    const { annotator } = annotationPageDoc(text, 'chars', { format: 'markdown', citations: 'superscript' });
+    const annotation = { type: 0, start: 3, text: '**Od 2000** text[^Z6][^Z9]' };
+    const doc = annotator.documents.get('p0');
+    assertEqual(annotator._shownPieces(doc, annotation), [{ text: 'Od 2000 text', sup: false }, { text: '6,9', sup: true }]);
+    const plain = annotationPageDoc('a *b* c', 'chars');
+    assertEqual(plain.annotator._shownPieces(plain.annotator.documents.get('p0'), { type: 0, start: 2, text: '*b*' }), null);
+    $(window.document.body).empty();
+});
+
 finish();
