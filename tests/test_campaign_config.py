@@ -179,7 +179,7 @@ def test_table_rows_have_known_modes_and_stored_names():
 def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
     warnings = []
     if mode == "crowdsourcing":
-        expected = {**expected, "batch_order": "random"}  # a key upstream does not have
+        expected = {**expected, "batch_order": "random", "save_mode": "batch"}  # keys upstream does not have
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
     assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
 
@@ -578,3 +578,17 @@ def test_span_matching_is_checked_and_survives_the_form():
 
     with pytest.raises(ConfigError, match="span_matching"):
         normalize({**copy.deepcopy(UPSTREAM_E), "span_matching": "loose"}, "llm_eval")
+
+
+def test_save_mode_values():
+    assert normalize(stored_c(save_mode="per_example"), "crowdsourcing")["save_mode"] == "per_example"
+    assert normalize(stored_c(save_mode="batch"), "crowdsourcing")["save_mode"] == "batch"
+    assert len(problems_of(stored_c(save_mode="bogus"), "crowdsourcing")) == 1
+
+
+def test_save_mode_from_form_and_complete():
+    assert from_form({**FORM_C, "saveMode": "per_example"}, "crowdsourcing")["save_mode"] == "per_example"
+    assert from_form(FORM_C, "crowdsourcing")["save_mode"] == "batch"
+    assert complete({"service": "local"}, "crowdsourcing")["save_mode"] == "batch"
+    with pytest.raises(ConfigError):
+        from_form({**FORM_C, "saveMode": "bogus"}, "crowdsourcing")

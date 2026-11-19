@@ -39,6 +39,7 @@ IGNORED_FORM_KEYS = {"purpose"}
 
 SORT_ORDERS = ("shuffle-all", "sort-example-ids-shuffle-setups", "sort-example-ids-keep-setups", "keep-all")
 BATCH_ORDERS = ("random", "sequential")
+SAVE_MODES = ("batch", "per_example")
 SERVICES = ("local", "prolific", "mturk")
 GRANULARITIES = ("words", "chars")
 OUTPUT_FORMATS = ("plain", "markdown")
@@ -448,6 +449,15 @@ _ROWS = [
         _one_of(BATCH_ORDERS),
         "random",
         "which free batch an annotator gets next",
+        form_parse=_form_select_or_null,
+    ),
+    Key(
+        "save_mode",
+        "saveMode",
+        C,
+        _one_of(SAVE_MODES),
+        "batch",
+        "whether a batch is saved at its end or each example when it is marked complete",
         form_parse=_form_select_or_null,
     ),
     Key("annotate_reason", "annotateReason", C, _bool, False),
