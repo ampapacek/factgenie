@@ -584,6 +584,21 @@ def sanitize_json(json_val):
         return json_val
 
 
+def example_for_viewer(viewer, example_data):
+    """The example data with the annotations and annotator labels this viewer may get."""
+    index = workflows.generate_campaign_index(app, force_reload=False)
+    campaigns = {slugify(campaign_id): campaign for campaign_id, campaign in index.items()}
+    metadata = {campaign_id: campaign.metadata for campaign_id, campaign in campaigns.items()}
+
+    def entry_for(campaign_id, annotator_id):
+        campaign = campaigns.get(campaign_id)
+        if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+            return None
+        return annotator_registry(campaign).get(annotator_id)
+
+    return access.example_payload(viewer, example_data, metadata, app.config["login"], entry_for)
+
+
 @app.route("/example", methods=["GET", "POST"])
 def render_example():
     dataset_id = request.args.get("dataset")
@@ -591,8 +606,24 @@ def render_example():
     example_idx = max(int(request.args.get("example_idx")), 0)
     setup_id = request.args.get("setup_id", None)
 
+    viewer = access.viewer(app, request)
+    dataset_config = utils.load_dataset_config().get(dataset_id, {})
+    assignment = None
+    campaign_id = request.args.get("campaign")
+    if campaign_id and not access.can_see_dataset(viewer, dataset_config):
+        # a logged-out annotator may open the examples assigned to them, also in a hidden dataset
+        campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+        if campaign is not None and campaign.metadata.get("mode") == CampaignMode.CROWDSOURCING:
+            assignment = access.find_assignment(
+                campaign.db, dataset_id, split, example_idx, request.args.get("annotator_id")
+            )
+
+    if not access.can_load_example(viewer, dataset_config, assignment):
+        return jsonify(success=False, error="This dataset is not available."), 404
+
     try:
         example_data = workflows.get_example_data(app, dataset_id, split, example_idx, setup_id)
+        example_data = example_for_viewer(viewer, example_data)
         example_data = sanitize_json(example_data)
         return jsonify(example_data)
     except Exception as e:

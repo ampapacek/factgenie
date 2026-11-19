@@ -185,3 +185,104 @@ def test_set_campaign_flags_write_metadata(hidden_setup):
     assert campaign.metadata["config"]["pseudonymize_annotators"] is False
     response = hidden_setup.post("/set_campaign_hidden_from_regular_users", json={"campaignId": "nope", "hidden": True})
     assert response.get_json()["success"] is False
+
+
+# -- /example
+
+
+class HumanFake(FakeCampaign):
+    def __init__(self, rows, config=None):
+        super().__init__("c-human", [r["dataset"] for r in rows])
+        self.db = pd.DataFrame(rows)
+        self.dir = "unused"
+        self.metadata["config"] = config or {}
+
+
+ASSIGNED_ROWS = [
+    {"dataset": "secret", "split": "test", "example_idx": 0, "status": "assigned", "annotator_id": "Bob"},
+    {"dataset": "secret", "split": "test", "example_idx": 1, "status": "finished", "annotator_id": "Bob"},
+    {"dataset": "secret", "split": "test", "example_idx": 2, "status": "free", "annotator_id": ""},
+]
+
+
+@pytest.fixture
+def example_setup(hidden_setup, monkeypatch):
+    import factgenie.annotators as annotators
+
+    human = HumanFake(ASSIGNED_ROWS)
+    monkeypatch.setattr(
+        workflows, "load_campaign", lambda app, campaign_id: human if campaign_id == "c-human" else None
+    )
+    monkeypatch.setattr(workflows, "generate_campaign_index", lambda app, force_reload=False: {"c-human": human})
+    annotation = {"campaign_id": "c-human", "annotator_id": "Bob", "annotator_group": 0, "jsonl_file": "/p/Bob.jsonl"}
+    monkeypatch.setattr(
+        workflows,
+        "get_example_data",
+        lambda app, dataset, split, idx, setup_id=None: {
+            "html": None,
+            "raw_data": {},
+            "generated_outputs": [{"setup_id": "m", "annotations": [dict(annotation)]}],
+        },
+    )
+    entry = {"id": "Bob", "key": "a1", "alias": "Annotator 1"}
+    monkeypatch.setattr(annotators.Registry, "get", lambda self, raw_id: entry if raw_id == "Bob" else None)
+    return hidden_setup
+
+
+def example_url(dataset, idx=0, **extra):
+    query = "&".join(f"{k}={v}" for k, v in {"dataset": dataset, "split": "test", "example_idx": idx, **extra}.items())
+    return f"/example?{query}"
+
+
+def test_example_hidden_dataset_refused_even_with_mode_annotate(example_setup):
+    # issue #3: the query string no longer decides
+    for extra in ({}, {"mode": "annotate"}):
+        response = example_setup.get(example_url("secret", **extra))
+        assert response.status_code == 404
+        assert "Bob" not in response.get_data(as_text=True)
+
+
+def test_example_hidden_dataset_works_for_the_assigned_annotator(example_setup):
+    for idx in (0, 1):  # assigned, finished
+        response = example_setup.get(example_url("secret", idx, campaign="c-human", annotator_id="bob"))
+        assert response.status_code == 200, idx
+
+
+def test_example_hidden_dataset_refused_without_assignment(example_setup):
+    assert example_setup.get(example_url("secret", 2, campaign="c-human", annotator_id="Bob")).status_code == 404
+    assert example_setup.get(example_url("secret", 0, campaign="c-human", annotator_id="Eve")).status_code == 404
+    assert example_setup.get(example_url("secret", 7, campaign="c-human", annotator_id="Bob")).status_code == 404
+    assert example_setup.get(example_url("secret", 0, campaign="c-nope", annotator_id="Bob")).status_code == 404
+
+
+def test_example_annotator_page_gets_no_annotations(example_setup):
+    app.config["login"]["public_pages"] = []
+    response = example_setup.get(example_url("secret", 0, campaign="c-human", annotator_id="Bob"))
+    assert response.get_json()["generated_outputs"][0]["annotations"] == []
+    assert "Bob" not in response.get_data(as_text=True)
+
+
+def test_example_logged_out_viewer_of_open_browse_sees_alias_only(example_setup):
+    data = example_setup.get(example_url("open")).get_json()
+    annotation = data["generated_outputs"][0]["annotations"][0]
+    assert annotation["annotator"] == {"key": "a1", "label": "Annotator 1"}
+    assert "Bob" not in str(data) and "annotator_id" not in annotation
+    assert data["can_show_names"] is False
+
+
+def test_example_logged_out_sees_real_id_when_campaign_allows(example_setup):
+    campaign = workflows.load_campaign(None, "c-human")
+    campaign.metadata["config"]["pseudonymize_annotators"] = False
+    annotation = example_setup.get(example_url("open")).get_json()["generated_outputs"][0]["annotations"][0]
+    assert annotation["annotator"]["label"] == "Bob"
+
+
+def test_example_logged_in_gets_name_and_alias(example_setup):
+    login(example_setup)
+    data = example_setup.get(example_url("secret")).get_json()
+    assert data["generated_outputs"][0]["annotations"][0]["annotator"] == {
+        "key": "a1",
+        "label": "Bob",
+        "alias": "Annotator 1",
+    }
+    assert data["can_show_names"] is True
