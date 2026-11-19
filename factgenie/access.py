@@ -93,7 +93,11 @@ def can_open(v, page, login_config):
 
 
 def can_see_dataset(v, dataset_config):
-    return v.logged_in or not (dataset_config or {}).get("hidden_from_regular_users", False)
+    """Logged out: only a known dataset that is enabled and not hidden."""
+    if v.logged_in:
+        return True
+    cfg = dataset_config or {}
+    return bool(cfg) and cfg.get("enabled", True) and not cfg.get("hidden_from_regular_users", False)
 
 
 def can_see_campaign(v, campaign_metadata, dataset_configs=None):
@@ -114,11 +118,11 @@ def visible_campaigns(v, campaigns, datasets):
     """The campaigns (`{id: metadata}`) this viewer may see.
 
     `datasets` is `{dataset_id: config}`; a campaign's datasets come from `metadata["datasets"]` when given
-    (a list of ids), and an unknown dataset id is judged by the campaign's own flag alone.
+    (a list of ids); an unknown dataset id counts as not visible.
     """
     out = {}
     for campaign_id, metadata in campaigns.items():
-        configs = [datasets[d] for d in metadata.get("datasets", []) if d in datasets]
+        configs = [datasets.get(d, {}) for d in metadata.get("datasets", [])]
         if can_see_campaign(v, metadata, configs):
             out[campaign_id] = metadata
     return out
