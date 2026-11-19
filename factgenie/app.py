@@ -42,7 +42,8 @@ app.db["annotation_index"] = None
 app.db["annotation_index_cache"] = {}
 app.db["output_index"] = None
 app.db["output_index_cache"] = {}
-app.db["lock"] = threading.Lock()
+# reentrant: the idle check holds it and clears rows through a store transaction, which takes it again
+app.db["lock"] = threading.RLock()
 app.wsgi_app = ProxyFix(app.wsgi_app, x_host=1)
 
 logger = logging.getLogger("factgenie")

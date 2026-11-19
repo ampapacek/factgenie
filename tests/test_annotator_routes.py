@@ -97,6 +97,7 @@ def entry(example_idx, batch_idx):
         "setup_id": "setup",
         "example_idx": example_idx,
         "batch_idx": batch_idx,
+        "annotator_group": 0,
         "annotations": [],
         "flags": [],
         "options": [],
