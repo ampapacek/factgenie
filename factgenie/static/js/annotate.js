@@ -1,4 +1,6 @@
 const annotator_id = window.annotator_id;
+const annotator_preferences = window.annotator_preferences || {};
+const is_preview = window.is_preview === true;
 const metadata = window.metadata;
 const sizes = metadata?.config?.data_view_width
     ? [metadata.config.data_view_width, 100 - metadata.config.data_view_width]
@@ -470,6 +472,46 @@ $("#hideOverlayBtn").click(function () {
     $("#overlay-start").fadeOut();
 });
 
+function applyInstructionPreference() {
+    // the preview has no annotator entry, so there is nothing to remember
+    if (is_preview) {
+        $(".hide-instructions-box").hide();
+        return;
+    }
+    const hidden = annotator_preferences.hide_instructions_next_time === true;
+    $(".hide-instructions-next-time").prop("checked", hidden);
+    if (hidden) {
+        $("#overlay-start").hide();
+    }
+}
+
+function saveInstructionPreference(hidden) {
+    annotator_preferences.hide_instructions_next_time = hidden;
+    $(".hide-instructions-next-time").prop("checked", hidden);
+
+    $.post({
+        url: `${url_prefix}/annotator/update_preferences`,
+        contentType: "application/json",
+        data: JSON.stringify({
+            campaign_id: metadata.id,
+            annotator_id: annotator_id,
+            hide_instructions_next_time: hidden,
+        }),
+        success: function (response) {
+            if (response.success !== true) {
+                console.error("Failed to update annotator preferences:", response.error);
+            }
+        },
+        error: function () {
+            console.error("Failed to update annotator preferences.");
+        }
+    });
+}
+
+$(".hide-instructions-next-time").change(function () {
+    saveInstructionPreference(this.checked);
+});
+
 $("#undo-button").click(function () {
     // Get current document ID based on current example index
     const currentDocId = `p${current_example_idx}`;
@@ -507,6 +549,7 @@ $('.btn-check').on('change', function () {
 });
 
 $(document).ready(function () {
+    applyInstructionPreference();
     loadAnnotations();
     $("#total-examples").html(total_examples - 1);
     enableTooltips();

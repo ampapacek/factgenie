@@ -51,6 +51,12 @@
                 <div id="instructions-acc-body" class="accordion-collapse collapse">
                   <div class="accordion-body instructions-accordion-body">
                     {{ instructions | safe }}
+                    <div class="form-check mt-2 hide-instructions-box">
+                      <input class="form-check-input hide-instructions-next-time" type="checkbox"
+                        id="hide-instructions-accordion">
+                      <label class="form-check-label" for="hide-instructions-accordion">Do not show the instructions
+                        next time</label>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -117,6 +123,11 @@
     <div id="overlay-start-content" class="overlay-content">
       <h1>Welcome!</h1>
       {{ instructions | safe }}
+      <div class="form-check d-inline-block mb-3 hide-instructions-box">
+        <input class="form-check-input hide-instructions-next-time" type="checkbox" id="hide-instructions-overlay">
+        <label class="form-check-label" for="hide-instructions-overlay">Do not show the instructions next time</label>
+      </div>
+      <br>
       <button id="hideOverlayBtn" class="btn btn-primary" disabled>Loading examples...</button>
     </div>
   </div>

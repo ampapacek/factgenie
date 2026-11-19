@@ -169,6 +169,7 @@ def test_update_preferences_then_the_next_page_carries_the_flag(client, campaign
     assert answer["success"] is True and answer["hide_instructions_next_time"] is True
     html = client.get(f"/annotate/{TMP_CAMPAIGN}?annotatorId=Anna").get_data(as_text=True)
     assert page_vars(html)["preferences"] == {"hide_instructions_next_time": True}
+    assert 'id="hide-instructions-overlay"' in html and 'id="hide-instructions-accordion"' in html
     assert post(client, "update_preferences", "Bob", hide_instructions_next_time=True)["success"] is False
 
 
