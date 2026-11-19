@@ -22,6 +22,7 @@ from flask import (
 from slugify import slugify
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import factgenie.access as access
 import factgenie.analysis as analysis
 import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
@@ -99,29 +100,12 @@ def prettify_json(value):
 # Very simple decorator to protect routes
 
 
-def is_view_allowed(path):
-    # if view pages are locked, do not allow any page
-    if app.config["login"].get("lock_view_pages", True):
-        return False
-
-    # otherwise allow to view the main page, browse and analyze pages
-    if path == "/" or path.startswith("/browse") or path.startswith("/analyze"):
-        return True
-
-    # and lock the rest of pages
-    return False
-
-
 def login_required(f):
     def wrapper(*args, **kwargs):
-        # the browse/analyze pages are allowed without login
-        if app.config["login"]["active"] and not is_view_allowed(request.path):
-            auth = request.cookies.get("auth")
-            if not auth:
-                return redirect(app.config["host_prefix"] + "/login")
-            username, password = auth.split(":")
-            if not utils.check_login(app, username, password):
-                return redirect(app.config["host_prefix"] + "/login")
+        # the pages listed in `login.public_pages` are open without login, everything else needs it
+        viewer = access.viewer(app, request)
+        if not access.can_open(viewer, access.page_of(request.path), app.config["login"]):
+            return redirect(app.config["host_prefix"] + "/login")
 
         return f(*args, **kwargs)
 
@@ -137,12 +121,15 @@ def login_required(f):
 def index():
     logger.info(f"Main page loaded")
 
-    dim_unaccessible_pages = app.config["login"]["active"] and app.config["login"].get("lock_view_pages") == False
+    viewer = access.viewer(app, request)
+    login = app.config["login"]
+    dim_pages = [page for page in access.PAGES if not access.can_open(viewer, page, login)]
 
     return render_template(
         "pages/index.html",
         host_prefix=app.config["host_prefix"],
-        dim_unaccessible_pages=dim_unaccessible_pages,
+        dim_pages=dim_pages,
+        dim_unaccessible_pages=not viewer.logged_in,
     )
 
 

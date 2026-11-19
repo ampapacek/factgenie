@@ -9,7 +9,7 @@ function updateConfig() {
         annotator_aliases: $('#annotator_aliases').val().split('\n').map(word => word.trim()).filter(word => word),
         login: {
             active: $('#login_active').is(':checked'),
-            lock_view_pages: $('#lock_view_pages').is(':checked'),
+            public_pages: ['browse', 'analyze'].filter(page => $(`#public_page_${page}`).is(':checked')),
             username: $('#login_username').val(),
             password: $('#login_password').val()
         },
