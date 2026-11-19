@@ -400,6 +400,7 @@ function gatherConfig() {
         config.service = $("#service").val();
         config.sortOrder = $("#sortOrder").val();
         config.batchOrder = $("#batchOrder").val();
+        config.saveMode = $("#saveMode").val();
         config.annotationSpanCategories = getAnnotationSpanCategories();
         config.flags = getKeys($("#flags"));
         config.options = getOptions();
@@ -827,6 +828,7 @@ function updateCrowdsourcingConfig() {
     $("#service").val(service);
     $("#sortOrder").val(sortOrder);
     $("#batchOrder").val(cfg.batch_order ?? "random");
+    $("#saveMode").val(cfg.save_mode ?? "batch");
     $("#outputFormat").val(cfg.output_format ?? "plain");
     $("#citationDisplay").val(cfg.citation_display ?? "");
     $("#annotationView").val(cfg.annotation_view ?? "rendered");

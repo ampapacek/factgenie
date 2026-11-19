@@ -14,6 +14,7 @@
   window.annotator_id = {{ annotator_id | tojson }};
   window.annotator_preferences = {{ (annotator_preferences or {"hide_instructions_next_time": false}) | tojson }};
   window.is_preview = {{ (is_preview or false) | tojson }};
+  window.show_saved_items = {{ (show_saved_items or false) | tojson }};
   window.metadata = {{ metadata | tojson | safe }};
 </script>
 
@@ -25,5 +26,6 @@
 <script src="{{ host_prefix }}/static/js/span-annotator.js"></script>
 <script src="{{ host_prefix }}/static/js/output-view.js"></script>
 <script src="{{ host_prefix }}/static/js/skip.js"></script>
+<script src="{{ host_prefix }}/static/js/per-example.js"></script>
 <script src="{{ host_prefix }}/static/js/panel-divider.js"></script>
 <script src="{{ host_prefix }}/static/js/annotate.js"></script>

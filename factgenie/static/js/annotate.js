@@ -2,6 +2,11 @@ const annotator_id = window.annotator_id;
 const annotator_preferences = window.annotator_preferences || {};
 const is_preview = window.is_preview === true;
 const metadata = window.metadata;
+// per-example saving: each example is saved when it is marked complete (never in the preview)
+const perExampleSaveMode = metadata?.config?.save_mode === "per_example" && !is_preview;
+const showSavedItems = window.show_saved_items === true;
+var hiddenSavedItems = new Set();
+var perExampleFinalMessage = "";
 const sizes = metadata?.config?.data_view_width
     ? [metadata.config.data_view_width, 100 - metadata.config.data_view_width]
     : [50, 50];
@@ -192,7 +197,7 @@ function goToAnnotation(example_idx) {
 
     if (flags !== undefined) {
         $(".crowdsourcing-flag").each(function (i) {
-            $(this).find("input[type='checkbox']").prop("checked", flags[i]["value"]);
+            $(this).find("input[type='checkbox']").prop("checked", flags[i]?.value === true);
         });
     }
 
@@ -275,11 +280,25 @@ function loadAnnotations() {
                 const p = $('<p>', { id: `out-text-${annotation_idx}-par`, class: 'annotatable-paragraph' });
                 $(`#out-text-${annotation_idx}`).append(p);
                 OutputView.addDocument(annotation_idx, p, data.generated_outputs.output, data.generated_outputs);
+                if (Array.isArray(annotation_set[annotation_idx].annotations)) {
+                    spanAnnotator.addAnnotations(`p${annotation_idx}`, annotation_set[annotation_idx].annotations);
+                }
                 spanAnnotator.setCurrentAnnotationType(0);
                 addPageLink(annotation_idx);
+                if (annotation_set[annotation_idx].saved === true) {
+                    markPageLinkSaved(annotation_idx);
+                }
             }
 
-            goToAnnotation(0);
+            const first = perExampleSaveMode ? perExample.next(visibleExamples(), -1) : 0;
+            if (first === null) {
+                // everything is saved already and the saved items are not asked for
+                $("#overlay-start").hide();
+                showPerExampleEnd();
+                return;
+            }
+            current_example_idx = first;
+            goToAnnotation(first);
 
             $("#hideOverlayBtn").attr("disabled", false);
             $("#hideOverlayBtn").html("View the annotation page");
@@ -315,6 +334,11 @@ function markAnnotationAsComplete() {
         return;
     }
 
+    if (perExampleSaveMode) {
+        saveCurrentExample();
+        return;
+    }
+
     $('#page-link-' + current_example_idx).removeClass("bg-incomplete");
     $('#page-link-' + current_example_idx).addClass("bg-complete");
 
@@ -347,17 +371,33 @@ function saveCurrentAnnotations(example_idx) {
     annotation_set[example_idx]["timeLastSaved"] = Math.floor(Date.now() / 1000);
 }
 
-function submitAnnotations(campaign_id) {
+function submitAnnotations(options) {
+    if (perExampleSaveMode && options?.confirmed !== true) {
+        showPerExampleFinishConfirmation();
+        return;
+    }
+
+    let submitted = annotation_set;
+    if (perExampleSaveMode) {
+        saveCurrentAnnotations(current_example_idx);
+        // saved examples are not sent again; an empty one is skipped when the campaign has a skip element
+        submitted = perExample.remaining(annotation_set, !!metadata.config.skip);
+        if (submitted.length === 0) {
+            showPerExampleEnd();
+            return;
+        }
+    }
+
     // Save to local storage before attempting submission
     saveAnnotationsToLocalStorage();
 
     const submissionData = {
         campaign_id: metadata.id,
         annotator_id: annotator_id,
-        annotation_set: annotation_set
+        annotation_set: submitted
     };
 
-    $("#submit-annotations-btn").prop("disabled", true).text("Submitting...");
+    $("#submit-annotations-btn").prop("disabled", true).text(perExampleSaveMode ? "Saving..." : "Submitting...");
 
     $.post({
         url: `${url_prefix}/submit_annotations`,
@@ -368,14 +408,19 @@ function submitAnnotations(campaign_id) {
             console.log(response);
             window.onbeforeunload = null;
 
-            // Clear local storage backup on successful submission
-            clearAnnotationsFromLocalStorage();
-
             if (response.success !== true) {
                 handleSubmissionError(response.error, submissionData);
             } else {
-                $("#final-message").html(response.message);
-                $("#overlay-end").show();
+                // Clear local storage backup on successful submission
+                clearAnnotationsFromLocalStorage();
+                if (perExampleSaveMode) {
+                    submitted.forEach((item) => { item.saved = true; });
+                    perExampleFinalMessage = response.message;
+                    showPerExampleEnd();
+                } else {
+                    $("#final-message").html(response.message);
+                    $("#overlay-end").show();
+                }
             }
         },
         error: function (xhr, textStatus, errorThrown) {
@@ -387,7 +432,7 @@ function submitAnnotations(campaign_id) {
 }
 
 function handleSubmissionError(submissionData) {
-    $("#submit-annotations-btn").prop("disabled", false).text("👉️ Submit Annotations");
+    $("#submit-annotations-btn").prop("disabled", false).text(submitButtonText());
 
     $("#retry-section").show();
     $("#backup-section").show();
@@ -401,10 +446,147 @@ function retrySubmission() {
     // Add a brief delay to show the "Retrying..." status and prevent flicker
     setTimeout(() => {
         $("#overlay-fail").hide();
-        submitAnnotations();
+        submitAnnotations({ confirmed: true });
         // Re-enable the button in case of another error
         $("#retry-btn").prop("disabled", false).text("🔄 Retry Now");
     }, 800); // 800ms delay
+}
+
+// -- saving after each example
+
+function submitButtonText() {
+    return perExampleSaveMode ? "Save all and finish" : "👉️ Submit Annotations";
+}
+
+function visibleExamples() {
+    return perExample.visible(annotation_set, showSavedItems, hiddenSavedItems).filter((i) => examples_cached[i]);
+}
+
+function markPageLinkSaved(idx) {
+    $(`#page-link-${idx}`).removeClass("bg-incomplete").addClass("bg-complete");
+    if (!showSavedItems) {
+        $(`#page-link-${idx}`).closest(".page-item").hide();
+    }
+}
+
+function setPerExampleStatus(message, level) {
+    $("#per-example-status").removeClass("text-muted text-success text-danger").addClass(`text-${level}`)
+        .text(message).show();
+}
+
+function reviewSavedUrl() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("show_saved_items", "1");
+    return url.toString();
+}
+
+// the end overlay: the final message and a link back to the saved examples
+function showPerExampleEnd() {
+    window.onbeforeunload = null;
+    $("#final-message").html(perExampleFinalMessage);
+    $("#review-saved-link").attr("href", reviewSavedUrl());
+    $("#review-saved-box").show();
+    $("#overlay-end").show();
+}
+
+function goToNextVisibleExample() {
+    const next = perExample.next(visibleExamples(), current_example_idx);
+    if (next === null) {
+        showPerExampleEnd();
+    } else {
+        goToPage(next);
+    }
+}
+
+// "Mark example as complete": the example is posted to the server alone; on an error it stays where it is
+function saveCurrentExample() {
+    const idx = current_example_idx;
+    saveCurrentAnnotations(idx);
+    saveAnnotationsToLocalStorage();
+
+    $("#submit-annotations-btn").prop("disabled", true);
+    setPerExampleStatus("Saving this example...", "muted");
+    $.post({
+        url: `${url_prefix}/save_annotation_item`,
+        contentType: 'application/json',
+        data: JSON.stringify({ campaign_id: metadata.id, annotator_id: annotator_id, annotation: annotation_set[idx] }),
+        timeout: 30000,
+        success: function (response) {
+            $("#submit-annotations-btn").prop("disabled", false);
+            if (response.success !== true) {
+                setPerExampleStatus(response.error || "The example could not be saved.", "danger");
+                return;
+            }
+            annotation_set[idx].saved = true;
+            perExampleFinalMessage = response.final_message || perExampleFinalMessage;
+            markPageLinkSaved(idx);
+            setPerExampleStatus("Saved.", "success");
+            goToNextVisibleExample();
+        },
+        error: function () {
+            $("#submit-annotations-btn").prop("disabled", false);
+            setPerExampleStatus("The example could not be saved. Your work is still on this page.", "danger");
+        }
+    });
+}
+
+function showPerExampleFinishConfirmation() {
+    $("#per-example-finish-confirm-btn").off("click").on("click", function () {
+        bootstrap.Modal.getInstance(document.getElementById("per-example-finish-modal")).hide();
+        submitAnnotations({ confirmed: true });
+    });
+    new bootstrap.Modal(document.getElementById("per-example-finish-modal")).show();
+}
+
+// "Hide saved items" on the review page: the saved examples leave the list
+function hideSavedItems() {
+    annotation_set.forEach((item, i) => {
+        if (item.saved === true) {
+            hiddenSavedItems.add(i);
+            $(`#page-link-${i}`).closest(".page-item").hide();
+        }
+    });
+    if (hiddenSavedItems.has(current_example_idx)) {
+        goToNextVisibleExample();
+    }
+    setSavedItemsLink(true);
+}
+
+function unhideSavedItems() {
+    hiddenSavedItems.forEach((i) => $(`#page-link-${i}`).closest(".page-item").show());
+    hiddenSavedItems = new Set();
+    setSavedItemsLink(false);
+}
+
+function setSavedItemsLink(hidden) {
+    $("#saved-items-link").text(hidden ? "Show saved items" : "Hide saved items").attr("href", "#")
+        .off("click").on("click", function (event) {
+            event.preventDefault();
+            hidden ? unhideSavedItems() : hideSavedItems();
+        });
+}
+
+function initPerExampleControls() {
+    if (!perExampleSaveMode) {
+        return;
+    }
+    $("#submit-annotations-btn").show().text(submitButtonText());
+    $("#per-example-banner").show();
+    $("#saved-items-link").show();
+    if (showSavedItems) {
+        setSavedItemsLink(false);
+        return;
+    }
+    // the review reloads the page (the server sends the saved examples with their content)
+    $("#saved-items-link").text("Show saved items").attr("href", reviewSavedUrl()).off("click").on("click", function (event) {
+        saveCurrentAnnotations(current_example_idx);
+        if (perExample.hasUnsavedWork(annotation_set) && !confirm(
+            "You have an example in progress that is not saved yet. Showing saved items reloads the page and discards it. Continue?")) {
+            event.preventDefault();
+            return;
+        }
+        window.onbeforeunload = null;
+    });
 }
 
 function saveAnnotationsToLocalStorage() {
@@ -553,6 +735,7 @@ $('.btn-check').on('change', function () {
 
 $(document).ready(function () {
     applyInstructionPreference();
+    initPerExampleControls();
     loadAnnotations();
     $("#total-examples").html(total_examples - 1);
     enableTooltips();
@@ -566,5 +749,14 @@ $(document).ready(function () {
 });
 
 window.onbeforeunload = function () {
+    if (perExampleSaveMode) {
+        // saved examples are not lost: ask only when there is unsaved work
+        if (annotation_set[current_example_idx] && examples_cached[current_example_idx]) {
+            saveCurrentAnnotations(current_example_idx);
+        }
+        if (!perExample.hasUnsavedWork(annotation_set)) {
+            return undefined;
+        }
+    }
     return "Are you sure you want to reload the page? Your work will be lost.";
 }

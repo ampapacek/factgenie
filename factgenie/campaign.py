@@ -187,12 +187,7 @@ class HumanCampaign(Campaign):
                 self.clear_output_by_idx(idle_indexes)
 
     def get_stats(self):
-        # if there is no batch_idx in the db, return the stats for the whole db
-        if "batch_idx" not in self.db.columns:
-            batch_stats = self.db.groupby(["example_idx"]).first()
-        else:
-            # group by batch_idx, keep the first row of each group
-            batch_stats = self.db.groupby(["batch_idx"]).first()
+        batch_stats = pd.DataFrame(self.get_overview(), columns=["status"])
 
         return {
             "total": len(batch_stats),
@@ -212,6 +207,25 @@ class HumanCampaign(Campaign):
         with self.lock:
             self.load_db()
             super().clear_all_outputs()
+
+    @staticmethod
+    def _batch_status(statuses):
+        """The status of a batch. Rows that are partly finished (per-example saving) make it `assigned`."""
+        statuses = [str(status) for status in statuses if pd.notnull(status) and str(status)]
+        if not statuses:
+            return ExampleStatus.FREE
+        if all(status == ExampleStatus.FINISHED for status in statuses):
+            return ExampleStatus.FINISHED
+        if any(status in (ExampleStatus.ASSIGNED, ExampleStatus.FINISHED) for status in statuses):
+            return ExampleStatus.ASSIGNED
+        return ExampleStatus.FREE
+
+    @staticmethod
+    def _first_non_empty(values):
+        for value in values:
+            if pd.notnull(value) and str(value):
+                return value
+        return ""
 
     def get_overview(self):
         self.load_db()
@@ -245,8 +259,9 @@ class HumanCampaign(Campaign):
                 ).tolist(),
             ),
             example_cnt=pd.NamedAgg(column="example_idx", aggfunc="count"),
-            status=pd.NamedAgg(column="status", aggfunc="first"),
-            annotator_id=pd.NamedAgg(column="annotator_id", aggfunc="first"),
+            finished_cnt=pd.NamedAgg(column="status", aggfunc=lambda x: int((x == ExampleStatus.FINISHED).sum())),
+            status=pd.NamedAgg(column="status", aggfunc=self._batch_status),
+            annotator_id=pd.NamedAgg(column="annotator_id", aggfunc=self._first_non_empty),
             start=pd.NamedAgg(column="start", aggfunc="min"),
             end=pd.NamedAgg(column="end", aggfunc="max"),
         ).reset_index()

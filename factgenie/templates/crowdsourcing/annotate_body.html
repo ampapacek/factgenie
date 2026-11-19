@@ -13,6 +13,10 @@
 
         <ul class="pagination" style="margin-left: 10px;">
           <li class="page-item">
+            <a href="#" class="btn btn-sm btn-outline-secondary me-2" id="saved-items-link"
+              style="display: none;">Show saved items</a>
+          </li>
+          <li class="page-item">
             <button type="button" class="btn btn-sm btn-success" id="submit-annotations-btn"
               onclick="submitAnnotations();" style="display: none;">👉️ Submit annotations</button>
           </li>
@@ -60,6 +64,10 @@
                   </div>
                 </div>
               </div>
+            </div>
+            <div id="per-example-banner" class="alert alert-info py-2 small" style="display: none;">
+              Each example is saved when you mark it complete. Use "Show saved items" to review and edit saved
+              examples.
             </div>
             <div id='output-content'>
               <div class="annotation-categories-sticky">
@@ -111,12 +119,33 @@
                     complete</button>
                 </div>
               </div>
+              <div id="per-example-status" class="small text-center mt-2" style="display: none;"></div>
             </div>
           </div>
         </div>
       </div>
     </div>
   </div>
+  </div>
+
+  <div class="modal fade" id="per-example-finish-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title">Finish this batch?</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p>All remaining examples in this batch will be saved now.</p>
+          <p>Examples with no annotation will be marked as skipped when the campaign allows skipping.</p>
+          <p class="mb-0">After this, you cannot go back to continue the batch as unfinished.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Go back</button>
+          <button type="button" class="btn btn-success" id="per-example-finish-confirm-btn">Save all and finish</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="overlay-start" class="overlay">
@@ -137,6 +166,11 @@
       <h1>Thank you!</h1>
 
       <div id="final-message">
+      </div>
+      <div id="review-saved-box" style="display: none">
+        <p class="mt-4">Your annotations are saved. You can close this page, or review the saved examples if you
+          want to edit them.</p>
+        <a id="review-saved-link" class="btn btn-primary mt-2" href="#">Review saved annotations</a>
       </div>
     </div>
   </div>

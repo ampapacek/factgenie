@@ -1,0 +1,41 @@
+const assert = require("assert");
+const perExample = require("../../factgenie/static/js/per-example.js");
+
+const empty = () => ({ annotations: [], flags: [{ label: "a", value: false }], options: [{ index: "" }], sliders: [], textFields: [{ value: " " }] });
+
+// content
+assert.strictEqual(perExample.hasContent(empty()), false);
+assert.strictEqual(perExample.hasContent({ ...empty(), annotations: [{ text: "x" }] }), true);
+assert.strictEqual(perExample.hasContent({ ...empty(), flags: [{ value: true }] }), true);
+assert.strictEqual(perExample.hasContent({ ...empty(), options: [{ index: "0" }] }), true);
+assert.strictEqual(perExample.hasContent({ ...empty(), textFields: [{ value: "hi" }] }), true);
+assert.strictEqual(perExample.hasContent({ ...empty(), sliders: [{ value: "3" }] }), true);
+assert.strictEqual(perExample.hasContent({}), false);
+
+// visible
+const items = [{ saved: true }, {}, { saved: true }, {}];
+assert.deepStrictEqual(perExample.visible(items, false), [1, 3]);
+assert.deepStrictEqual(perExample.visible(items, true), [0, 1, 2, 3]);
+assert.deepStrictEqual(perExample.visible(items, true, new Set([0, 2])), [1, 3]);
+assert.deepStrictEqual(perExample.visible([{ saved: true }], false), []);
+
+// next
+assert.strictEqual(perExample.next([1, 3], 1), 3);
+assert.strictEqual(perExample.next([1, 3], 3), 1);
+assert.strictEqual(perExample.next([1, 3], 0), 1);
+assert.strictEqual(perExample.next([], 0), null);
+
+// remaining: saved ones are not sent, empty ones are skipped only when the campaign can skip
+let set = [{ saved: true }, empty(), { ...empty(), annotations: [{ text: "x" }] }];
+let sent = perExample.remaining(set, true);
+assert.strictEqual(sent.length, 2);
+assert.strictEqual(sent[0].skipped, true);
+assert.strictEqual(sent[1].skipped, undefined);
+set = [empty()];
+assert.strictEqual(perExample.remaining(set, false)[0].skipped, undefined);
+
+// unsaved work
+assert.strictEqual(perExample.hasUnsavedWork([{ saved: true, annotations: [{ text: "x" }] }, empty()]), false);
+assert.strictEqual(perExample.hasUnsavedWork([empty(), { ...empty(), textFields: [{ value: "x" }] }]), true);
+
+console.log("per-example ok");

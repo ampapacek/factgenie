@@ -180,7 +180,7 @@ def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
     warnings = []
     if mode == "crowdsourcing":
         # keys upstream does not have
-        expected = {**expected, "batch_order": "random", "pseudonymize_annotators": True}
+        expected = {**expected, "batch_order": "random", "pseudonymize_annotators": True, "save_mode": "batch"}
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
     assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
 
@@ -589,3 +589,17 @@ def test_pseudonymize_annotators_form_switch_and_default():
     assert stored["pseudonymize_annotators"] is True
     assert complete({}, "crowdsourcing")["pseudonymize_annotators"] is True
     assert complete({"pseudonymize_annotators": False}, "crowdsourcing")["pseudonymize_annotators"] is False
+
+
+def test_save_mode_values():
+    assert normalize(stored_c(save_mode="per_example"), "crowdsourcing")["save_mode"] == "per_example"
+    assert normalize(stored_c(save_mode="batch"), "crowdsourcing")["save_mode"] == "batch"
+    assert len(problems_of(stored_c(save_mode="bogus"), "crowdsourcing")) == 1
+
+
+def test_save_mode_from_form_and_complete():
+    assert from_form({**FORM_C, "saveMode": "per_example"}, "crowdsourcing")["save_mode"] == "per_example"
+    assert from_form(FORM_C, "crowdsourcing")["save_mode"] == "batch"
+    assert complete({"service": "local"}, "crowdsourcing")["save_mode"] == "batch"
+    with pytest.raises(ConfigError):
+        from_form({**FORM_C, "saveMode": "bogus"}, "crowdsourcing")
