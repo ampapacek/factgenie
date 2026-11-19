@@ -59,9 +59,21 @@ const perExample = {
         return out;
     },
 
-    // Work that would be lost by leaving the page.
-    hasUnsavedWork(items) {
-        return items.some((item) => item.saved !== true && perExample.hasContent(item));
+    // What an item holds, as a string to compare: the parts the annotator can change.
+    contentKey(item) {
+        const { annotations, flags, options, sliders, textFields, skipped, skipReason } = item || {};
+        return JSON.stringify({ annotations, flags, options, sliders, textFields, skipped, skipReason });
+    },
+
+    // Work that would be lost by leaving the page: an unsaved item with content, or a saved item changed since it
+    // was saved. `savedKeys` maps an index to the `contentKey` of what was saved (an item never opened has none).
+    hasUnsavedWork(items, savedKeys = {}) {
+        return items.some((item, i) => {
+            if (item.saved !== true) {
+                return perExample.hasContent(item);
+            }
+            return savedKeys[i] !== undefined && perExample.contentKey(item) !== savedKeys[i];
+        });
     },
 };
 
