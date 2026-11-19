@@ -189,7 +189,7 @@ def test_atomic_write_leaves_no_temporary_file(tmp_path):
     for name in ["Anna", "Bob"]:
         registry.register(name)
     registry.set_hide_instructions("Anna", True)
-    assert sorted(os.listdir(tmp_path)) == ["annotators.json"]
+    assert sorted(os.listdir(tmp_path)) == ["annotators.json", "annotators.lock"]
 
 
 def test_concurrent_registration_gives_distinct_keys_and_aliases(tmp_path):
@@ -216,3 +216,29 @@ def test_public(tmp_path):
     entry = Registry(tmp_path).register("Anna")
     assert public(entry, show_real_id=False) == {"key": "a1", "label": "Annotator 1"}
     assert public(entry, show_real_id=True) == {"key": "a1", "label": "Anna"}
+
+
+_REGISTER_MANY = """
+import sys
+from factgenie.annotators import Registry
+registry = Registry(sys.argv[1])
+for i in range(15):
+    registry.ensure(f"{sys.argv[2]}{i}")
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="file lock needs fcntl")
+def test_two_processes_keep_every_entry_and_distinct_keys(tmp_path):
+    import subprocess
+    import sys
+
+    env = {**os.environ, "PYTHONPATH": os.getcwd()}
+    procs = [
+        subprocess.Popen([sys.executable, "-c", _REGISTER_MANY, str(tmp_path), prefix], env=env)
+        for prefix in ("p", "q")
+    ]
+    assert [proc.wait(timeout=60) for proc in procs] == [0, 0]
+    entries = Registry(str(tmp_path)).entries()
+    assert len(entries) == 30
+    assert len({e["key"] for e in entries}) == 30
+    assert len({e["alias"] for e in entries}) == 30

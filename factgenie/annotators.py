@@ -10,6 +10,7 @@ The module does not import Flask and does not read the app config: callers pass 
 campaign directory and the alias word list (`annotator_aliases` in `config.yml`).
 """
 
+import contextlib
 import json
 import math
 import os
@@ -17,6 +18,11 @@ import re
 import tempfile
 import threading
 import unicodedata
+
+try:
+    import fcntl
+except ImportError:  # Windows: the thread lock alone
+    fcntl = None
 
 from factgenie import PREVIEW_STUDY_ID
 
@@ -30,8 +36,25 @@ _EMPTY_VALUES = {"nan", "<na>"}
 _RESERVED_FOLDED = {r.casefold() for r in RESERVED_IDS}
 _KEY_RE = re.compile(r"^a(\d+)$")
 
-# one lock for every registry of this process: read-modify-write of annotators.json happens under it
+# read-modify-write of annotators.json happens under _locked(): a thread lock for this process and a file
+# lock next to the registry for the other server processes (the server runs several workers)
 _LOCK = threading.Lock()
+LOCK_FILE = "annotators.lock"
+
+
+@contextlib.contextmanager
+def _locked(path):
+    with _LOCK:
+        if fcntl is None:
+            yield
+            return
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(os.path.join(os.path.dirname(path), LOCK_FILE), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
 
 class IdentityError(ValueError):
@@ -111,7 +134,7 @@ class Registry:
     def register(self, raw_id):
         """Create the entry of a new annotator. Refuses reserved, empty and existing names."""
         normalized = _usable(raw_id)
-        with _LOCK:
+        with _locked(self.path):
             entries = self._load()
             if _find(entries, normalized):
                 raise IdentityError(f'The name "{normalized}" already exists. Use Login instead.')
@@ -120,7 +143,7 @@ class Registry:
     def ensure(self, raw_id):
         """The entry of this annotator, created at first sight (Prolific/MTurk, backup import)."""
         normalized = _usable(raw_id)
-        with _LOCK:
+        with _locked(self.path):
             entries = self._load()
             entry = _find(entries, normalized)
             if entry:
@@ -130,7 +153,7 @@ class Registry:
     def set_hide_instructions(self, raw_id, value):
         """Remember whether this annotator wants the instructions hidden next time."""
         normalized = normalize_id(raw_id)
-        with _LOCK:
+        with _locked(self.path):
             entries = self._load()
             entry = _find(entries, normalized) if normalized else None
             if entry is None:
@@ -141,7 +164,7 @@ class Registry:
 
     def clear(self):
         """Forget every annotator of the campaign; the next key is `a1` again."""
-        with _LOCK:
+        with _locked(self.path):
             if os.path.exists(self.path):
                 os.remove(self.path)
 
