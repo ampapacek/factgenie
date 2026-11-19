@@ -221,7 +221,10 @@ def annotate(campaign_id):
         preferences["hide_instructions_next_time"] = entry["hide_instructions_next_time"]
 
     metadata = campaign.metadata
-    annotation_set = crowdsourcing.get_annotator_batch(app, campaign, service_ids, batch_idx=batch_idx)
+    show_saved_items = request.args.get("show_saved_items") == "1"
+    annotation_set = crowdsourcing.get_annotator_batch(
+        app, campaign, service_ids, batch_idx=batch_idx, show_saved_items=show_saved_items
+    )
 
     if not annotation_set:
         # no more available examples
@@ -237,6 +240,7 @@ def annotate(campaign_id):
         annotation_set=annotation_set,
         annotator_id=service_ids["annotator_id"],
         is_preview=service_ids["annotator_id"] == annotators.PREVIEW_ID,
+        show_saved_items=show_saved_items,
         annotator_preferences=preferences,
         metadata=metadata,
     )
@@ -982,6 +986,17 @@ def submit_annotations():
     logger.info(f"Received annotations for {campaign_id} by {annotator_id}")
 
     return crowdsourcing.save_annotations(app, campaign_id, annotation_set, annotator_id)
+
+
+@app.route("/save_annotation_item", methods=["POST"])
+def save_annotation_item():
+    data = request.get_json() or {}
+    campaign = workflows.load_campaign(app, campaign_id=data.get("campaign_id"))
+    if campaign is None:
+        return utils.error(f"Unknown campaign {data.get('campaign_id')}")
+    annotator_id = annotator_registry(campaign).resolve(data.get("annotator_id"))
+
+    return crowdsourcing.save_annotation_item(app, campaign.campaign_id, data.get("annotation"), annotator_id)
 
 
 @app.route("/set_dataset_enabled", methods=["POST"])

@@ -315,3 +315,133 @@ def test_the_preview_button_opens_the_lowest_batch(client, campaign, monkeypatch
     html = client.get(f"/crowdsourcing/detail/{CAMPAIGN_ID}").get_data(as_text=True)
     button = html.split("Preview page")[0].rsplit("<a ", 1)[1]
     assert f"/annotate/{CAMPAIGN_ID}?batch_idx=3" in button
+
+
+# -- 7c: saving after each example
+
+
+@pytest.fixture
+def per_example(campaign):
+    campaign.metadata["config"]["save_mode"] = "per_example"
+    return campaign
+
+
+def save_item(client, annotator_id, annotation):
+    data = {"campaign_id": CAMPAIGN_ID, "annotator_id": annotator_id, "annotation": annotation}
+    return client.post("/save_annotation_item", json=data).get_json()
+
+
+def batch_of(campaign, annotator_id, **kwargs):
+    return crowdsourcing.get_annotator_batch(app, campaign, {"annotator_id": annotator_id}, **kwargs)
+
+
+def test_per_example_save_one_example_then_reload(client, per_example):
+    answer = save_item(client, "anna", item(0, 0))
+    assert answer["success"] is True and answer["final_message"] == "<p>Thanks!</p>"
+    assert answer["item"]["example_idx"] == 0
+
+    rows = db(per_example)
+    assert list(rows["status"][:3]) == [ExampleStatus.FINISHED, ExampleStatus.ASSIGNED, ExampleStatus.ASSIGNED]
+    assert len(stored(per_example)) == 1
+
+    # the reload keeps the saved row as it is and sends it with its content; the others stay assigned
+    start_before = list(rows["start"][:3])
+    served = batch_of(per_example, "anna")
+    assert [i.get("saved", False) for i in served] == [True, False, False]
+    assert served[0]["textFields"] == [{"label": "note", "value": "about 0"}]
+    rows = db(per_example)
+    assert list(rows["status"][:3]) == [ExampleStatus.FINISHED, ExampleStatus.ASSIGNED, ExampleStatus.ASSIGNED]
+    assert list(rows["start"][:1]) == start_before[:1]
+
+
+def test_per_example_resave_replaces_the_record_in_place(client, per_example):
+    save_item(client, "anna", item(0, 0, text="first"))
+    name = stored(per_example)[0][0]
+    assert save_item(client, "anna", item(0, 0, text="second"))["success"] is True
+    records = stored(per_example)
+    assert len(records) == 1 and records[0][0] == name
+    assert records[0][1]["text_fields"] == [{"label": "note", "value": "second"}]
+
+
+def test_per_example_save_all_and_finish_saves_the_rest(client, per_example):
+    save_item(client, "anna", item(0, 0))
+    answer = submit(client, "anna", [item(1, 0), item(2, 0)])
+    assert answer["success"] is True
+    assert list(db(per_example)["status"][:3]) == [ExampleStatus.FINISHED] * 3
+    records = stored(per_example)
+    assert len(records) == 3 and len({name for name, _ in records}) == 1
+
+
+def test_per_example_item_of_another_annotator_or_batch_mode_is_refused(client, campaign):
+    # batch mode: the route is closed
+    assert save_item(client, "anna", item(0, 0))["success"] is False
+    campaign.metadata["config"]["save_mode"] = "per_example"
+    before = snapshot(campaign)
+    assert save_item(client, "bob", item(0, 0))["success"] is False
+    assert save_item(client, "anna", item(3, 1))["success"] is False
+    assert snapshot(campaign) == before
+
+
+def test_per_example_idle_time_frees_only_the_unsaved_rows(client, per_example):
+    save_item(client, "anna", item(0, 0))
+    per_example.metadata["config"]["idle_time"] = 1
+    per_example.check_idle_time()
+    rows = db(per_example)
+    assert list(rows["status"][:3]) == [ExampleStatus.FINISHED, ExampleStatus.FREE, ExampleStatus.FREE]
+    assert len(stored(per_example)) == 1
+
+
+def test_per_example_another_annotator_gets_only_the_freed_rows_and_their_own_file(client, per_example):
+    write_db(
+        per_example.path,
+        [(0, 0, "anna", ExampleStatus.FINISHED), (1, 0, "", ExampleStatus.FREE), (2, 0, "", ExampleStatus.FREE)],
+    )
+    with per_example.store().transaction() as tx:
+        tx.db.loc[0, "end"] = 1700000100
+        tx.save(unit_of(tx.db.loc[0]), workflows_record(per_example, tx.db.loc[0]))
+    served = batch_of(per_example, "carol")
+    assert [i["example_idx"] for i in served] == [1, 2]
+    assert not any(i.get("saved") for i in served)
+    rows = db(per_example)
+    assert list(rows["annotator_id"]) == ["anna", "carol", "carol"]
+    assert list(rows["status"]) == [ExampleStatus.FINISHED, ExampleStatus.ASSIGNED, ExampleStatus.ASSIGNED]
+
+
+def test_per_example_show_saved_items_serves_the_latest_batch_with_saved_rows(client, per_example):
+    # nothing saved yet: the current batch
+    served = batch_of(per_example, "anna", show_saved_items=True)
+    assert [i["example_idx"] for i in served] == [0, 1, 2]
+    assert not any(i.get("saved") for i in served)
+
+    save_item(client, "anna", item(0, 0))
+    submit(client, "anna", [item(1, 0), item(2, 0)])
+    # the batch is finished: a normal page now gets a new batch, the review gets the saved one
+    assert [i["batch_idx"] for i in batch_of(per_example, "anna")] == [2, 2]
+    before = snapshot(per_example)
+    served = batch_of(per_example, "anna", show_saved_items=True)
+    assert snapshot(per_example) == before
+    assert [i["example_idx"] for i in served] == [0, 1, 2]
+    assert all(i["saved"] for i in served)
+    assert served[2]["textFields"][0]["value"] == "about 2"
+
+
+def test_per_example_is_off_for_the_preview(client, per_example):
+    save_item(client, "anna", item(0, 0))
+    before = snapshot(per_example)
+    served = crowdsourcing.get_annotator_batch(app, per_example, {"annotator_id": PREVIEW_ID}, batch_idx=0)
+    assert [i["example_idx"] for i in served] == [0, 1, 2]
+    assert not any("saved" in i for i in served)
+    assert snapshot(per_example) == before
+
+    answer = save_item(client, PREVIEW_ID, item(0, 0))
+    assert answer["success"] is False and "read-only" in answer["error"]
+    assert snapshot(per_example) == before
+
+
+def test_per_example_partly_finished_batch_shows_as_assigned_with_a_count(client, per_example):
+    save_item(client, "anna", item(0, 0))
+    overview = per_example.get_overview()
+    assert (overview[0]["status"], overview[0]["finished_cnt"], overview[0]["example_cnt"]) == ("assigned", 1, 3)
+    assert per_example.get_stats()["assigned"] == 2
+    html = client.get(f"/crowdsourcing/detail/{CAMPAIGN_ID}").get_data(as_text=True)
+    assert "assigned 1/3" in html

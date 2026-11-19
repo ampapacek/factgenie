@@ -345,25 +345,73 @@ def select_sequential_batch(free_batches, db):
     return selected["batch_idx"]
 
 
-def get_examples_for_batch(db, batch_idx):
+def is_per_example(campaign):
+    """Whether the campaign saves each example when it is marked complete (the preview never does)."""
+    return campaign.metadata.get("config", {}).get("save_mode", "batch") == "per_example"
+
+
+def item_of_row(row):
+    return {
+        "dataset": row["dataset"],
+        "split": row["split"],
+        "setup_id": row["setup_id"],
+        "example_idx": row["example_idx"],
+        "batch_idx": row["batch_idx"],
+        "annotator_group": row["annotator_group"],
+    }
+
+
+def saved_item_of_row(row, record):
+    """The page item of a saved example: the unit, `saved`, and what the annotator saved (for "Show saved items")."""
+    item = item_of_row(row)
+    item["saved"] = True
+    if record:
+        item["annotations"] = record.get("annotations", [])
+        item["flags"] = record.get("flags", [])
+        item["options"] = record.get("options", [])
+        item["sliders"] = record.get("sliders", [])
+        item["textFields"] = record.get("text_fields", [])
+        if record.get("skipped") is True:
+            item["skipped"] = True
+            if record.get("skip_reason"):
+                item["skipReason"] = record["skip_reason"]
+    return item
+
+
+def get_examples_for_batch(db, batch_idx, per_example_of=None):
+    """The page items of a batch. In per-example mode `per_example_of` is (annotator_id, {unit: record}): only the
+    annotator's own rows are sent, a finished one with its record."""
     annotator_batch = []
 
     # find all examples for this batch and annotator group
     batch_examples = db[db["batch_idx"] == batch_idx]
 
     for _, row in batch_examples.iterrows():
-        annotator_batch.append(
-            {
-                "dataset": row["dataset"],
-                "split": row["split"],
-                "setup_id": row["setup_id"],
-                "example_idx": row["example_idx"],
-                "batch_idx": row["batch_idx"],
-                "annotator_group": row["annotator_group"],
-            }
-        )
+        if per_example_of is None:
+            annotator_batch.append(item_of_row(row))
+            continue
+
+        annotator_id, records = per_example_of
+        if not annotators.same_id(row["annotator_id"], annotator_id):
+            continue
+        if row["status"] == ExampleStatus.FINISHED:
+            annotator_batch.append(saved_item_of_row(row, records.get(unit_of(row))))
+        else:
+            annotator_batch.append(item_of_row(row))
 
     return annotator_batch
+
+
+def select_batch_with_saved_items(db, annotator_id):
+    """The batch of the annotator's latest finished row, or None when nothing is saved yet."""
+    own_finished = annotators.id_series_equals(db["annotator_id"], annotator_id) & (
+        db["status"] == ExampleStatus.FINISHED
+    )
+    if not own_finished.any():
+        return None
+    finished = db.loc[own_finished]
+    latest = finished.sort_values(["end", "batch_idx"], na_position="first").iloc[-1]
+    return latest["batch_idx"]
 
 
 def make_seed(start, service_ids):
@@ -372,26 +420,36 @@ def make_seed(start, service_ids):
     return int.from_bytes(digest[:4], "big")
 
 
-def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
+def get_annotator_batch(app, campaign, service_ids, batch_idx=None, show_saved_items=False):
+    """The batch the annotator works on, assigned to them. In per-example mode (never for the preview) a reused
+    batch only assigns the rows that are not finished, and only the annotator's own rows are sent, the finished
+    ones with their records. `show_saved_items` serves the batch of the annotator's latest finished row, or the
+    current batch when nothing is saved yet."""
     # simple locking over the CSV file to prevent double writes
     with app.db["lock"]:
         # reload the table: another thread or process may have changed it
         campaign.load_db()
         db = campaign.db
         annotator_id = service_ids["annotator_id"]
+        per_example = is_per_example(campaign) and annotator_id != PREVIEW_STUDY_ID
 
         logger.info(f"Acquiring lock for {annotator_id}")
         start = int(time.time())
         seed = make_seed(start, service_ids)
+        reviewing = False
 
         if not batch_idx:
             # usual case: an annotator opened the annotation page, we need to select the batch
-            try:
-                batch_idx = select_batch(db, seed, annotator_id, campaign.metadata["config"]["batch_order"])
-            except ValueError as e:
-                logger.info(str(e))
-                # no available batches
-                return []
+            if per_example and show_saved_items:
+                batch_idx = select_batch_with_saved_items(db, annotator_id)
+                reviewing = batch_idx is not None
+            if batch_idx is None:
+                try:
+                    batch_idx = select_batch(db, seed, annotator_id, campaign.metadata["config"]["batch_order"])
+                except ValueError as e:
+                    logger.info(str(e))
+                    # no available batches
+                    return []
         else:
             # preview mode with the specific batch
             batch_idx = int(batch_idx)
@@ -400,13 +458,27 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
 
         # we do not block the example if we are in preview mode
         if annotator_id != PREVIEW_STUDY_ID:
-            db.loc[mask, "status"] = ExampleStatus.ASSIGNED
-            db.loc[mask, "start"] = start
-            db.loc[mask, "annotator_id"] = annotator_id
+            if per_example:
+                # finished rows stay as they are; rows of another annotator are never taken over
+                own = annotators.id_series_equals(db["annotator_id"], annotator_id)
+                free = db["status"] == ExampleStatus.FREE
+                assign_mask = mask & (free | (own & (db["status"] == ExampleStatus.ASSIGNED)))
+                if reviewing:
+                    # looking at saved items must not take the free rows of that batch
+                    assign_mask = assign_mask & own
+            else:
+                assign_mask = mask
+            db.loc[assign_mask, "status"] = ExampleStatus.ASSIGNED
+            db.loc[assign_mask, "start"] = start
+            db.loc[assign_mask, "annotator_id"] = annotator_id
 
             campaign.update_db(db)
 
-        annotator_batch = get_examples_for_batch(db, batch_idx)
+        per_example_of = None
+        if per_example:
+            records = {unit: record for unit, record in campaign.store(lock=app.db["lock"]).records()}
+            per_example_of = (annotator_id, records)
+        annotator_batch = get_examples_for_batch(db, batch_idx, per_example_of)
         logging.info(f"Releasing lock for {annotator_id}")
 
     return annotator_batch
@@ -547,3 +619,22 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
     final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
 
     return utils.success(message=final_message_html)
+
+
+def save_annotation_item(app, campaign_id, item, annotator_id):
+    """Per-example mode: save one example when the annotator marks it complete (a one-item `save_annotations`)."""
+    if annotator_id == PREVIEW_STUDY_ID:
+        return utils.error("Preview mode is read-only. Preview annotations are not saved.")
+    if not isinstance(item, dict):
+        return utils.error("No annotation was sent.")
+
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if not is_per_example(campaign):
+        return utils.error("This campaign does not save examples one by one.")
+
+    answer = save_annotations(app, campaign_id, [item], annotator_id)
+    payload = answer.get_json()
+    if payload.get("success") is not True:
+        return answer
+
+    return jsonify(success=True, item=item_of_row(item), message="Annotation saved.", final_message=payload["message"])
