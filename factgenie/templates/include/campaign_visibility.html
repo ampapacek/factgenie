@@ -12,7 +12,7 @@
 <dd class="col-sm-9">
   <div class="form-check form-switch">
     <input class="form-check-input" type="checkbox" id="campaign-real-ids-switch" {% if
-      metadata.config.pseudonymize_annotators===false %} checked {% endif %}
+      metadata.config.pseudonymize_annotators is sameas false %} checked {% endif %}
       onclick="setCampaignVisibility('real_ids', this.checked)">
     <label class="form-check-label small text-muted" for="campaign-real-ids-switch">Show real annotator IDs to
       everyone</label>
