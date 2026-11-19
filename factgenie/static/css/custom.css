@@ -1162,8 +1162,10 @@ a:hover {
     padding-left: 1.8em;
 }
 
+/* floats, so that the item's first paragraph starts beside the number also in
+   loose lists, where the paragraph is a block <p> */
 .md-rendered .md-list-number {
-    display: inline-block;
+    float: left;
     min-width: 1.8em;
     margin-left: -1.8em;
     padding-right: 0.3em;
