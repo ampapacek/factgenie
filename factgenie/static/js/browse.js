@@ -81,7 +81,18 @@ function toggleOutputView() {
     }
 }
 
+let initialLoadDone = false;
+
+function dismissNotice() {
+    // the notice belongs to the page that was asked for; it goes away when the viewer opens something else
+    // (not during the first load, which only shows the first dataset in place of the one that was refused)
+    if (initialLoadDone) {
+        $("#browse-notice").remove();
+    }
+}
+
 function changeDataset() {
+    dismissNotice();
     $("#dataset-spinner").show();
     const dataset = $('#dataset-select').val();
 
@@ -98,6 +109,7 @@ function changeDataset() {
 }
 
 function changeSplit() {
+    dismissNotice();
     $("#dataset-spinner").show();
     const dataset = $('#dataset-select').val();
     const split = $('#split-select').val();
@@ -107,6 +119,7 @@ function changeSplit() {
 }
 
 function changeExample(dataset, split, example_idx) {
+    dismissNotice();
     $("#dataset-spinner").show();
     $('#dataset-select').val(dataset);
     $('#split-select').empty();
@@ -524,6 +537,7 @@ function getExampleLevelFields(annotations) {
 }
 
 function goToPage(page) {
+    dismissNotice();
     current_example_idx = Math.min(page, total_examples - 1);
     current_example_idx = Math.max(0, current_example_idx);
 
@@ -748,6 +762,7 @@ $(document).ready(function () {
     }
 
     enableTooltips();
+    initialLoadDone = true;
 });
 
 // Restore collapsed states after page change/content load

@@ -2,8 +2,9 @@
 login:
   # require user login for all pages except the page for human annotators
   active: false
-  # if set to `false`, the Browse and Analyze pages will not require login even when login is active (useful for publishing results)
-  lock_view_pages: true
+  # pages that stay open without login even when login is active (useful for publishing results): a list of
+  # `browse` and `analyze`; `[]`: every page needs the login
+  public_pages: []
   # !!! change the default values !!!
   username: admin
   password: factgenie

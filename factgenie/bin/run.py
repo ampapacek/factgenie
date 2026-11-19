@@ -460,6 +460,7 @@ def create_app(**kwargs):
     import yaml
     from apscheduler.schedulers.background import BackgroundScheduler
 
+    import factgenie.access as access
     import factgenie.workflows as workflows
     from factgenie import (
         CAMPAIGN_DIR,
@@ -482,9 +483,9 @@ def create_app(**kwargs):
 
     config["host_prefix"] = os.getenv("FACTGENIE_HOST_PREFIX", config["host_prefix"])
     config["login"]["active"] = os.getenv("FACTGENIE_LOGIN_ACTIVE", config["login"]["active"])
-    config["login"]["lock_view_pages"] = os.getenv(
-        "FACTGENIE_LOCK_VIEW_PAGES", config["login"].get("lock_view_pages", True)
-    )
+    config["login"]["public_pages"] = os.getenv("FACTGENIE_PUBLIC_PAGES", config["login"].get("public_pages", []))
+    # normalized to a list; an unknown page name stops the start-up
+    config["login"]["public_pages"] = sorted(access.public_pages(config["login"]))
     config["login"]["username"] = os.getenv("FACTGENIE_LOGIN_USERNAME", config["login"]["username"])
     config["login"]["password"] = os.getenv("FACTGENIE_LOGIN_PASSWORD", config["login"]["password"])
 

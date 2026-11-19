@@ -13,7 +13,7 @@ from factgenie.prompting.model_apis import OpenRouterAPI
 
 @pytest.fixture
 def app_client():
-    flask_app.config.update(TESTING=True, login={"active": False, "lock_view_pages": True}, host_prefix="")
+    flask_app.config.update(TESTING=True, login={"active": False}, host_prefix="")
     with flask_app.test_client() as client:
         yield client
 

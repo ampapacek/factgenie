@@ -137,7 +137,10 @@ function fetchAnnotation(dataset, split, setup_id, example_idx, annotation_idx) 
             "dataset": dataset,
             "example_idx": example_idx,
             "split": split,
-            "setup_id": setup_id
+            "setup_id": setup_id,
+            // lets a logged-out annotator open the examples assigned to them in a hidden dataset
+            "campaign": metadata.id,
+            "annotator_id": annotator_id
         }, function (data) {
             $('<div>', {
                 id: `out-text-${annotation_idx}`,

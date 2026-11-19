@@ -492,6 +492,7 @@ def get_local_dataset_overview(app):
             "class": class_name,
             "params": params,
             "enabled": is_enabled,
+            "hidden_from_regular_users": bool(dataset_config.get("hidden_from_regular_users", False)),
             "splits": splits,
             "name": name,
             "description": description,
@@ -636,6 +637,33 @@ def set_dataset_enabled(app, dataset_id, enabled):
         app.db["datasets_obj"].pop(dataset_id, None)
 
     utils.save_dataset_config(config)
+
+
+def set_dataset_hidden_from_regular_users(app, dataset_id, hidden):
+    config = utils.load_dataset_config()
+    config[dataset_id]["hidden_from_regular_users"] = bool(hidden)
+    utils.save_dataset_config(config)
+
+
+def set_campaign_hidden_from_regular_users(app, campaign_id, hidden):
+    campaign = load_campaign(app, campaign_id)
+    if campaign is None:
+        raise ValueError(f"Unknown campaign {campaign_id}")
+    campaign.metadata["hidden_from_regular_users"] = bool(hidden)
+    campaign.update_metadata()
+
+
+def set_campaign_pseudonymize_annotators(app, campaign_id, pseudonymize):
+    campaign = load_campaign(app, campaign_id)
+    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        raise ValueError(f"Unknown human campaign {campaign_id}")
+    campaign.metadata["config"]["pseudonymize_annotators"] = bool(pseudonymize)
+    campaign.update_metadata()
+
+
+def campaign_dataset_ids(campaign):
+    """The IDs of the datasets a campaign works with."""
+    return sorted({str(row["dataset"]) for row in get_campaign_data(campaign)})
 
 
 def upload_dataset(app, dataset_id, dataset_name, dataset_description, dataset_format, dataset_data):
