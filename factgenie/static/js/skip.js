@@ -121,7 +121,9 @@ const exampleSkip = {
 
         $(`#page-link-${exampleIdx}`).removeClass("bg-complete").addClass("bg-incomplete");
         // this example is incomplete again, so not every example is complete
-        $("#submit-annotations-btn").hide();
+        if (!perExampleSaveMode) {
+            $("#submit-annotations-btn").hide();
+        }
         this.show(exampleIdx);
     },
 
