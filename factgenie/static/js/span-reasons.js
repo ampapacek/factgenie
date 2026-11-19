@@ -69,7 +69,9 @@ const spanReasons = {
     // one. onSave({ reason, reason_presets }) gets each key only when it is
     // not empty; onCancel() is called for Cancel, the X, Escape and a click
     // beside the dialog.
-    open({ annotation, category, text, isEdit = false, onSave, onCancel }) {
+    // `shown` (optional): the span as the annotator sees it, a list of
+    // {text, sup} pieces (Markdown markers hidden, citations as superscript).
+    open({ annotation, category, text, shown = null, isEdit = false, onSave, onCancel }) {
         if (this._state) {
             this._finish('cancel');
         }
@@ -86,7 +88,7 @@ const spanReasons = {
         $modal.find('.modal-title').text(isEdit ? 'Edit reason' : 'Annotation reason');
         $modal.find('.annotation-reason-prompt').empty().append(
             document.createTextNode(isEdit ? 'Reason for annotating "' : 'Please provide a reason for annotating "'),
-            $('<strong>').text(text ?? annotation.text ?? ''),
+            this._spanText(shown, text ?? annotation.text ?? ''),
             document.createTextNode('":'),
         );
         $modal.find('.annotation-reason-input').val(isEdit ? (annotation.reason ?? '') : '');
@@ -97,6 +99,17 @@ const spanReasons = {
         if (!this._hiding) {
             this._show();
         }
+    },
+
+    _spanText(shown, fallback) {
+        const $strong = $('<strong>');
+        if (!Array.isArray(shown) || shown.length === 0) {
+            return $strong.text(fallback);
+        }
+        shown.forEach(piece => {
+            $strong.append(piece.sup ? $('<sup>').text(piece.text) : document.createTextNode(piece.text));
+        });
+        return $strong;
     },
 
     _element() {

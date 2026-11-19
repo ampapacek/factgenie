@@ -690,6 +690,44 @@ class SpanAnnotator {
         }
     }
 
+    // The span as rendered: the visible units inside it, so Markdown markers
+    // do not show and citations are superscript numbers. Null for plain text
+    // or when the units are not known (the dialog then shows the raw text).
+    _shownPieces(doc, annotation) {
+        if (!doc?.units || doc.exactPlain) {
+            return null;
+        }
+        const start = annotation.start;
+        const end = start + this._stringLength(annotation.text ?? '');
+        const pieces = [];
+        doc.units.forEach(unit => {
+            if (unit.start < start || unit.end > end) {
+                return;
+            }
+            const sup = Boolean(unit.container?.closest?.('.citation-group'));
+            const text = /^\s+$/.test(unit.display) ? ' ' : unit.display;
+            const last = pieces[pieces.length - 1];
+            if (last && last.sup === sup) {
+                last.text += sup ? `,${text}` : text;
+            } else {
+                pieces.push({ text, sup });
+            }
+        });
+        pieces.forEach(piece => {
+            if (!piece.sup) {
+                piece.text = piece.text.replace(/ {2,}/g, ' ');
+            }
+        });
+        if (pieces.length && !pieces[0].sup) {
+            pieces[0].text = pieces[0].text.trimStart();
+        }
+        if (pieces.length && !pieces[pieces.length - 1].sup) {
+            pieces[pieces.length - 1].text = pieces[pieces.length - 1].text.trimEnd();
+        }
+        const shown = pieces.filter(piece => piece.text !== '');
+        return shown.length ? shown : null;
+    }
+
     // The reason dialog (span-reasons.js) for a new span or an existing one.
     _openReasonDialog(objectId, annotation, isEdit) {
         const doc = this.documents.get(objectId);
@@ -697,6 +735,7 @@ class SpanAnnotator {
             annotation,
             category: this.annotationTypes[annotation.type],
             text: annotation.text,
+            shown: this._shownPieces(doc, annotation),
             isEdit,
             onSave: (result) => {
                 if (isEdit) {

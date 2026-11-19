@@ -153,6 +153,21 @@ function openDialog(annotation, isEdit = false, category = CATEGORY) {
     return calls;
 }
 
+test('the dialog shows the rendered pieces of a span, escaped, with citations as superscript', () => {
+    R.open({
+        annotation: { text: '**a** <i>[^Z6]' },
+        category: CATEGORY,
+        text: '**a** <i>[^Z6]',
+        shown: [{ text: 'a <i>', sup: false }, { text: '6', sup: true }],
+        onSave: () => {},
+        onCancel: () => {},
+    });
+    assertEqual(modal().find('.annotation-reason-prompt strong').text(), 'a <i>6');
+    assertEqual(modal().find('.annotation-reason-prompt sup').text(), '6');
+    assertEqual(modal().find('.annotation-reason-prompt i').length, 0);
+    clickAction('cancel');
+});
+
 test('a new span: presets, text and Save', () => {
     const calls = openDialog({ text: 'x <b>y</b>' });
     assertEqual(isShown(), true);
