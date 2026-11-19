@@ -451,6 +451,6 @@ def test_the_annotation_page_has_the_per_example_controls(tmp_path, monkeypatch,
     monkeypatch.setattr(crowdsourcing, "CAMPAIGN_DIR", str(tmp_path))
     crowdsourcing.create_crowdsourcing_page(CAMPAIGN_ID, per_example.metadata["config"])
     page = (tmp_path / CAMPAIGN_ID / "pages" / "annotate.html").read_text()
-    for needle in ("per-example-finish-modal", "saved-items-link", "review-saved-link", "static/js/per-example.js"):
+    for needle in ("per-example-finish-modal", "per-example-hint", "review-saved-link", "static/js/per-example.js"):
         assert needle in page
     assert "window.show_saved_items" in page

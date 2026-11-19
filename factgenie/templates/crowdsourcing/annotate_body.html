@@ -13,10 +13,6 @@
 
         <ul class="pagination" style="margin-left: 10px;">
           <li class="page-item">
-            <a href="#" class="btn btn-sm btn-outline-secondary me-2" id="saved-items-link"
-              style="display: none;">Show saved items</a>
-          </li>
-          <li class="page-item">
             <button type="button" class="btn btn-sm btn-success" id="submit-annotations-btn"
               onclick="submitAnnotations();" style="display: none;">👉️ Submit annotations</button>
           </li>
@@ -64,10 +60,6 @@
                   </div>
                 </div>
               </div>
-            </div>
-            <div id="per-example-banner" class="alert alert-info py-2 small" style="display: none;">
-              Each example is saved when you mark it complete. Use "Show saved items" to review and edit saved
-              examples.
             </div>
             <div id='output-content'>
               <div class="annotation-categories-sticky">
@@ -119,6 +111,8 @@
                     complete</button>
                 </div>
               </div>
+              <div id="per-example-hint" class="small text-muted text-center mt-1" style="display: none;">
+                Saved when you mark it complete. You can come back and change it.</div>
               <div id="per-example-status" class="small text-center mt-2" style="display: none;"></div>
             </div>
           </div>

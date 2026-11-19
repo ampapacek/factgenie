@@ -4,8 +4,8 @@ const is_preview = window.is_preview === true;
 const metadata = window.metadata;
 // per-example saving: each example is saved when it is marked complete (never in the preview)
 const perExampleSaveMode = metadata?.config?.save_mode === "per_example" && !is_preview;
-const showSavedItems = window.show_saved_items === true;
-var hiddenSavedItems = new Set();
+// opened from "Review saved annotations": no instructions screen, and a fully saved batch opens on its first example
+const reviewSaved = window.show_saved_items === true;
 var perExampleFinalMessage = "";
 const sizes = metadata?.config?.data_view_width
     ? [metadata.config.data_view_width, 100 - metadata.config.data_view_width]
@@ -290,12 +290,15 @@ function loadAnnotations() {
                 }
             }
 
-            const first = perExampleSaveMode ? perExample.next(visibleExamples(), -1) : 0;
+            let first = perExampleSaveMode ? perExample.next(unsavedExamples(), -1) : 0;
             if (first === null) {
-                // everything is saved already and the saved items are not asked for
-                $("#overlay-start").hide();
-                showPerExampleEnd();
-                return;
+                if (!reviewSaved) {
+                    // everything is saved already: the end screen, with the link to review it
+                    $("#overlay-start").hide();
+                    showPerExampleEnd();
+                    return;
+                }
+                first = 0;
             }
             current_example_idx = first;
             goToAnnotation(first);
@@ -458,15 +461,12 @@ function submitButtonText() {
     return perExampleSaveMode ? "Save all and finish" : "👉️ Submit Annotations";
 }
 
-function visibleExamples() {
-    return perExample.visible(annotation_set, showSavedItems, hiddenSavedItems).filter((i) => examples_cached[i]);
+function unsavedExamples() {
+    return perExample.unsaved(annotation_set).filter((i) => examples_cached[i]);
 }
 
 function markPageLinkSaved(idx) {
     $(`#page-link-${idx}`).removeClass("bg-incomplete").addClass("bg-complete");
-    if (!showSavedItems) {
-        $(`#page-link-${idx}`).closest(".page-item").hide();
-    }
 }
 
 function setPerExampleStatus(message, level) {
@@ -489,18 +489,20 @@ function showPerExampleEnd() {
     $("#overlay-end").show();
 }
 
-function goToNextVisibleExample() {
-    const next = perExample.next(visibleExamples(), current_example_idx);
-    if (next === null) {
-        showPerExampleEnd();
-    } else {
+// after a save: the next unsaved example; the end screen once all are saved, except after changing a saved one
+function goToNextUnsavedExample(wasSaved) {
+    const next = perExample.next(unsavedExamples(), current_example_idx);
+    if (next !== null) {
         goToPage(next);
+    } else if (!wasSaved) {
+        showPerExampleEnd();
     }
 }
 
 // "Mark example as complete": the example is posted to the server alone; on an error it stays where it is
 function saveCurrentExample() {
     const idx = current_example_idx;
+    const wasSaved = annotation_set[idx]?.saved === true;
     saveCurrentAnnotations(idx);
     saveAnnotationsToLocalStorage();
 
@@ -521,7 +523,7 @@ function saveCurrentExample() {
             perExampleFinalMessage = response.final_message || perExampleFinalMessage;
             markPageLinkSaved(idx);
             setPerExampleStatus("Saved.", "success");
-            goToNextVisibleExample();
+            goToNextUnsavedExample(wasSaved);
         },
         error: function () {
             $("#submit-annotations-btn").prop("disabled", false);
@@ -538,55 +540,15 @@ function showPerExampleFinishConfirmation() {
     new bootstrap.Modal(document.getElementById("per-example-finish-modal")).show();
 }
 
-// "Hide saved items" on the review page: the saved examples leave the list
-function hideSavedItems() {
-    annotation_set.forEach((item, i) => {
-        if (item.saved === true) {
-            hiddenSavedItems.add(i);
-            $(`#page-link-${i}`).closest(".page-item").hide();
-        }
-    });
-    if (hiddenSavedItems.has(current_example_idx)) {
-        goToNextVisibleExample();
-    }
-    setSavedItemsLink(true);
-}
-
-function unhideSavedItems() {
-    hiddenSavedItems.forEach((i) => $(`#page-link-${i}`).closest(".page-item").show());
-    hiddenSavedItems = new Set();
-    setSavedItemsLink(false);
-}
-
-function setSavedItemsLink(hidden) {
-    $("#saved-items-link").text(hidden ? "Show saved items" : "Hide saved items").attr("href", "#")
-        .off("click").on("click", function (event) {
-            event.preventDefault();
-            hidden ? unhideSavedItems() : hideSavedItems();
-        });
-}
-
 function initPerExampleControls() {
     if (!perExampleSaveMode) {
         return;
     }
     $("#submit-annotations-btn").show().text(submitButtonText());
-    $("#per-example-banner").show();
-    $("#saved-items-link").show();
-    if (showSavedItems) {
-        setSavedItemsLink(false);
-        return;
+    $("#per-example-hint").show();
+    if (reviewSaved) {
+        $("#overlay-start").hide();
     }
-    // the review reloads the page (the server sends the saved examples with their content)
-    $("#saved-items-link").text("Show saved items").attr("href", reviewSavedUrl()).off("click").on("click", function (event) {
-        saveCurrentAnnotations(current_example_idx);
-        if (perExample.hasUnsavedWork(annotation_set) && !confirm(
-            "You have an example in progress that is not saved yet. Showing saved items reloads the page and discards it. Continue?")) {
-            event.preventDefault();
-            return;
-        }
-        window.onbeforeunload = null;
-    });
 }
 
 function saveAnnotationsToLocalStorage() {

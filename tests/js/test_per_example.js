@@ -12,12 +12,10 @@ assert.strictEqual(perExample.hasContent({ ...empty(), textFields: [{ value: "hi
 assert.strictEqual(perExample.hasContent({ ...empty(), sliders: [{ value: "3" }] }), true);
 assert.strictEqual(perExample.hasContent({}), false);
 
-// visible
+// unsaved
 const items = [{ saved: true }, {}, { saved: true }, {}];
-assert.deepStrictEqual(perExample.visible(items, false), [1, 3]);
-assert.deepStrictEqual(perExample.visible(items, true), [0, 1, 2, 3]);
-assert.deepStrictEqual(perExample.visible(items, true, new Set([0, 2])), [1, 3]);
-assert.deepStrictEqual(perExample.visible([{ saved: true }], false), []);
+assert.deepStrictEqual(perExample.unsaved(items), [1, 3]);
+assert.deepStrictEqual(perExample.unsaved([{ saved: true }]), []);
 
 // next
 assert.strictEqual(perExample.next([1, 3], 1), 3);

@@ -23,28 +23,24 @@ const perExample = {
         return Array.isArray(item.sliders) && item.sliders.length > 0;
     },
 
-    // Indexes of the items on the page list: all of them when saved items are shown, else the unsaved ones.
-    // `hidden` is a set of indexes the annotator hid with "Hide saved items".
-    visible(items, showSaved, hidden = new Set()) {
+    // Indexes of the items not saved yet (every item stays on the page list; saved ones are marked green).
+    unsaved(items) {
         const out = [];
         items.forEach((item, i) => {
-            if (hidden.has(i)) {
-                return;
-            }
-            if (showSaved || item.saved !== true) {
+            if (item.saved !== true) {
                 out.push(i);
             }
         });
         return out;
     },
 
-    // The next visible index after `current`, wrapping around; null when nothing is visible.
-    next(visible, current) {
-        if (visible.length === 0) {
+    // The next index of `indexes` after `current`, wrapping around; null when `indexes` is empty.
+    next(indexes, current) {
+        if (indexes.length === 0) {
             return null;
         }
-        const after = visible.find((i) => i > current);
-        return after !== undefined ? after : visible[0];
+        const after = indexes.find((i) => i > current);
+        return after !== undefined ? after : indexes[0];
     },
 
     // Items of "Save all and finish": the unsaved ones; an empty one is marked skipped when the campaign can skip.
