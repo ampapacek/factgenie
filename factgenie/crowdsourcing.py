@@ -414,10 +414,27 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None):
 
 def preview_message(app):
     return (
-        '<div class="alert alert-info" role="alert"><p>You are in a preview mode: nothing was saved. '
+        '<div class="alert alert-info" role="alert"><p>This is a preview. No annotations were saved. '
         f'Click <a href="{app.config["host_prefix"]}/crowdsourcing"><b>here</b></a> to go back to the campaign view.</p>'
         "<p><i>This message will not be displayed to the annotators.</i></p></div>"
     )
+
+
+def preview_submission(app, campaign, annotation_set):
+    """The read-only completion of the operator's preview: the items are checked as a real submit would check
+    them (one batch, known examples, outputs found), then the final message is shown. Nothing is written."""
+    try:
+        with campaign.store(lock=app.db["lock"]).transaction() as tx:
+            # the preview page always sends a whole batch
+            rows = submission_rows(tx, annotation_set, batch_mode=True)
+            for item, idx in zip(annotation_set, rows):
+                submission_content(app, campaign, tx.db.loc[idx], item)
+            # nothing is saved, so the transaction ends without writing
+    except StoreError as e:
+        return utils.error(str(e))
+
+    final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
+    return utils.success(message=final_message_html + preview_message(app))
 
 
 def submission_rows(tx, annotation_set, batch_mode):
@@ -485,11 +502,6 @@ def submission_content(app, campaign, row, item):
 def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_import=False):
     """Save a submission through the annotation store: all of it or nothing, each item on the row of its unit."""
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-
-    # the operator's preview: answer as if saved, but write nothing
-    if not is_backup_import and annotator_id == PREVIEW_STUDY_ID:
-        final_message_html = markdown.markdown(campaign.metadata["config"]["final_message"])
-        return utils.success(message=final_message_html + preview_message(app))
 
     try:
         annotation_store.check_annotator(annotator_id)

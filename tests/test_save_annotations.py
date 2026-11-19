@@ -14,8 +14,10 @@ import pytest
 from test_campaign_config import UPSTREAM_C
 
 import factgenie.campaign as campaign_module
+import factgenie.crowdsourcing as crowdsourcing
 import factgenie.workflows as workflows
 from factgenie.annotation_store import unit_of
+from factgenie.annotators import PREVIEW_ID
 from factgenie.app import app
 from factgenie.campaign import (
     CampaignMode,
@@ -279,3 +281,37 @@ def test_clearing_one_llm_example_removes_its_line_from_the_run_file(tmp_path, m
         assert [json.loads(line)["example_idx"] for line in f] == [0]
     assert list(pd.read_csv(campaign_dir / "db.csv")["status"]) == [ExampleStatus.FINISHED, ExampleStatus.FREE]
     assert json.loads((campaign_dir / "metadata.json").read_text())["status"] == "idle"
+
+
+# -- 7d: the read-only preview
+
+
+def test_a_preview_submit_answers_read_only_and_writes_nothing(client, campaign):
+    before = snapshot(campaign)
+    answer = submit(client, PREVIEW_ID, [item(i, 0) for i in range(3)])
+    assert answer["success"] is True
+    assert "Thanks!" in answer["message"]
+    assert "This is a preview. No annotations were saved." in answer["message"]
+    assert snapshot(campaign) == before
+
+
+def test_a_preview_submit_is_checked_like_a_real_one(client, campaign):
+    before = snapshot(campaign)
+    answer = submit(client, PREVIEW_ID, [item(0, 0), item(1, 0)])
+    assert answer["success"] is False and "do not cover batch 0" in answer["error"]
+    assert snapshot(campaign) == before
+
+
+def test_the_store_refuses_the_preview_id_if_a_route_forgets_it(client, campaign):
+    before = snapshot(campaign)
+    with app.test_request_context():
+        answer = crowdsourcing.save_annotations(app, CAMPAIGN_ID, [item(i, 0) for i in range(3)], PREVIEW_ID)
+    assert answer.json["success"] is False
+    assert snapshot(campaign) == before
+
+
+def test_the_preview_button_opens_the_lowest_batch(client, campaign, monkeypatch):
+    write_db(campaign.path, [(0, 3, "", ExampleStatus.FREE), (1, 4, "", ExampleStatus.FREE)])
+    html = client.get(f"/crowdsourcing/detail/{CAMPAIGN_ID}").get_data(as_text=True)
+    button = html.split("Preview page")[0].rsplit("<a ", 1)[1]
+    assert f"/annotate/{CAMPAIGN_ID}?batch_idx=3" in button

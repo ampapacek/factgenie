@@ -206,7 +206,7 @@ def test_submit_from_the_preview_writes_nothing_and_answers_the_preview_message(
     data = {"campaign_id": TMP_CAMPAIGN, "annotator_id": PREVIEW_ID, "annotation_set": [entry(0, 0)]}
     answer = client.post("/submit_annotations", json=data).get_json()
     assert answer["success"] is True
-    assert "Thanks!" in answer["message"] and "preview mode" in answer["message"]
+    assert "Thanks!" in answer["message"] and "This is a preview. No annotations were saved." in answer["message"]
     assert records() == []
     assert (db()["status"] == ExampleStatus.FREE).all()
 

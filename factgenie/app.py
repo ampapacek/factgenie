@@ -975,6 +975,10 @@ def submit_annotations():
         return utils.error(f"Unknown campaign {campaign_id}")
     annotator_id = annotator_registry(campaign).resolve(data["annotator_id"])
 
+    if annotator_id == annotators.PREVIEW_ID:
+        # the operator's preview: checked like a real submit, nothing saved (the store would refuse it anyway)
+        return crowdsourcing.preview_submission(app, campaign, annotation_set)
+
     logger.info(f"Received annotations for {campaign_id} by {annotator_id}")
 
     return crowdsourcing.save_annotations(app, campaign_id, annotation_set, annotator_id)
