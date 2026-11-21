@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import datetime
+import html as html_lib
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import traceback
@@ -25,11 +27,13 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import factgenie.access as access
 import factgenie.analysis as analysis
+import factgenie.annotation_tables as annotation_tables
 import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.crowdsourcing as crowdsourcing
 import factgenie.llm_campaign as llm_campaign
 import factgenie.llm_runs as llm_runs
+import factgenie.querying as querying
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, INPUT_DIR, PACKAGE_DIR, STATIC_DIR, TEMPLATES_DIR
@@ -639,6 +643,175 @@ def render_example():
         return utils.error(
             f"Error\n\t{e.__class__.__name__}: {e}\nwhile getting example data: {dataset_id=}, {split=}, {example_idx=}"
         )
+
+
+# -----------------
+# Browse condition filters
+# -----------------
+QUERY_MODES = (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL)
+
+
+def campaign_tables(campaign):
+    """The M6 tables of one campaign (the registry only for human campaigns)."""
+    registry = annotator_registry(campaign) if campaign.metadata["mode"] == CampaignMode.CROWDSOURCING else None
+    return annotation_tables.tables(campaign.dir, campaign.metadata, registry)
+
+
+def _example_inputs(dataset, split, example_idx):
+    """`{"text", "parts"}` of one dataset input.
+
+    TODO(feature 9): stand-in until feature 9 lands; replace by its plain-text input function and
+    `dataset.get_parts(example)`.
+    """
+    example = dataset.get_example(split, example_idx)
+    parts = {}
+    if hasattr(dataset, "get_parts"):
+        parts = dict((dataset.get_parts(example) or {}).get("texts") or {})
+    try:
+        html = dataset.render(example=example)
+    except Exception:
+        html = None
+    if html is None:
+        html = example if isinstance(example, str) else json.dumps(example, ensure_ascii=False)
+    text = re.sub(r"<[^>]+>", " ", str(html))
+    return {"text": re.sub(r"\s+", " ", html_lib.unescape(text)).strip(), "parts": parts}
+
+
+def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
+    """The `querying.Scope` of a dataset and splits for this viewer, or None for a dataset it may not see."""
+    dataset_config = utils.load_dataset_config().get(dataset_id)
+    if (
+        not dataset_config
+        or not dataset_config.get("enabled", True)
+        or not access.can_see_dataset(viewer, dataset_config)
+    ):
+        return None, {}
+    splits = [str(s) for s in splits if str(s)]
+
+    index = workflows.generate_campaign_index(app, force_reload=False)
+    campaigns = {}
+    table_sets = []
+    for campaign_id, campaign in index.items():
+        if campaign is None or campaign.metadata.get("mode") not in QUERY_MODES:
+            continue
+        if campaign_ids and campaign_id not in campaign_ids:
+            continue
+        if not campaign_visible_to(viewer, campaign):
+            continue
+        tables = campaign_tables(campaign)
+        tables = annotation_tables.Tables(
+            *(
+                t[(t["dataset"].astype(str) == dataset_id) & t["split"].astype(str).isin(splits)] if not t.empty else t
+                for t in (tables.submissions, tables.spans, tables.assignments)
+            )
+        )
+        if tables.submissions.empty and tables.assignments.empty:
+            continue
+        campaigns[campaign_id] = campaign
+        table_sets.append(tables)
+
+    outputs = workflows.get_output_index(app, force_reload=False)
+    if not outputs.empty:
+        outputs = outputs[(outputs["dataset"].astype(str) == dataset_id) & outputs["split"].astype(str).isin(splits)]
+
+    dataset = workflows.get_dataset(app, dataset_id)
+    inputs = {}
+    if dataset is not None:
+        for split, example_idx in {(str(s), int(i)) for s, i in zip(outputs["split"], outputs["example_idx"])}:
+            try:
+                inputs[(split, example_idx)] = _example_inputs(dataset, split, example_idx)
+            except Exception as e:
+                logger.warning(f"Cannot read the input {dataset_id}/{split}/{example_idx} for a query: {e}")
+
+    # what free text on the annotator field may search: the label and alias this viewer gets, never more
+    names = {}
+    entries = {}
+    for campaign_id, campaign in campaigns.items():
+        if campaign.metadata.get("mode") == CampaignMode.CROWDSOURCING:
+            for entry in annotator_registry(campaign).entries():
+                entries[(campaign_id, entry["key"])] = entry
+                annotator = access.annotator_for(viewer, campaign.metadata, entry)
+                value = querying.annotator_value(campaign_id, annotation_tables.HUMAN, entry["key"])
+                names[value] = sorted({annotator["label"], annotator.get("alias", annotator["label"])})
+        else:
+            names[campaign_id] = [campaign_id]
+
+    # TODO(feature 9): `example_label` and its plural come with feature 9's dataset config
+    scope = querying.Scope(
+        dataset=dataset_id,
+        splits=splits,
+        tables=annotation_tables.join(table_sets),
+        outputs=outputs,
+        inputs=inputs,
+        campaigns={campaign_id: campaign.metadata for campaign_id, campaign in campaigns.items()},
+        annotator_names=names,
+        example_label=dataset_config.get("example_label") or "example",
+        example_label_plural=dataset_config.get("example_label_plural")
+        or (f"{dataset_config['example_label']}s" if dataset_config.get("example_label") else "examples"),
+    )
+    return scope, {"campaigns": campaigns, "entries": entries}
+
+
+def _annotator_label(viewer, context, campaign_id, key):
+    """`{campaign_id, key, label}` (plus `alias` for a logged-in viewer) of one annotator, per M4."""
+    campaign = context["campaigns"].get(campaign_id)
+    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        return {"campaign_id": campaign_id, "key": "", "label": campaign_id}
+    entry = context["entries"].get((campaign_id, key))
+    if entry is None:
+        return {"campaign_id": campaign_id, "key": key, "label": "Unknown annotator"}
+    return {"campaign_id": campaign_id, **access.annotator_for(viewer, campaign.metadata, entry)}
+
+
+def _query_request():
+    data = request.get_json(silent=True) or {} if request.method == "POST" else {}
+    dataset_id = data.get("dataset") or request.args.get("dataset", "")
+    splits = data.get("splits") or request.args.getlist("split")
+    splits = [splits] if isinstance(splits, str) else list(splits or [])
+    campaign_ids = data.get("campaigns") or request.args.getlist("campaign")
+    campaign_ids = [campaign_ids] if isinstance(campaign_ids, str) else list(campaign_ids or [])
+    return data, str(dataset_id), splits, {slugify(c) for c in campaign_ids}
+
+
+@app.route("/browse/query/schema", methods=["GET"])
+@login_required
+def browse_query_schema():
+    viewer = access.viewer(app, request)
+    _, dataset_id, splits, campaign_ids = _query_request()
+    scope, context = _query_scope(viewer, dataset_id, splits, campaign_ids)
+    if scope is None:
+        return jsonify(success=False, error="This dataset is not available."), 404
+
+    schema = querying.schema(scope)
+    for field in schema["fields"]:
+        if field["name"] == "annotator":
+            field["options"] = [
+                {"value": o["value"], **_annotator_label(viewer, context, o["campaign_id"], o["key"])}
+                for o in field["options"]
+            ]
+    return jsonify(success=True, schema=schema)
+
+
+@app.route("/browse/query/filter", methods=["POST"])
+@login_required
+def browse_query_filter():
+    viewer = access.viewer(app, request)
+    data, dataset_id, splits, campaign_ids = _query_request()
+    scope, context = _query_scope(viewer, dataset_id, splits, campaign_ids)
+    if scope is None:
+        return jsonify(success=False, error="This dataset is not available."), 404
+
+    try:
+        result = querying.run(scope, data.get("conditions") or [], data.get("mode") or querying.ALL)
+    except querying.QueryError as e:
+        return jsonify(success=False, error=str(e)), 400
+
+    for row in result["rows"]:
+        for detail in row["matches"]:
+            if "annotator" in detail:
+                annotator = detail["annotator"]
+                detail["annotator"] = _annotator_label(viewer, context, annotator["campaign_id"], annotator["key"])
+    return jsonify(success=True, rows=sanitize_json(result["rows"]), count=result["count"])
 
 
 @app.route("/export_campaign_outputs/<campaign_id>", methods=["GET", "POST"])
