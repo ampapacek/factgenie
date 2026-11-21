@@ -4,23 +4,11 @@ var selected_columns = [];
 var current_columns = new Map();
 var collapsed_boxes = [];
 const DEFAULT_SPLIT_SIZES = [66, 33];
-const SPLIT_STORAGE_KEY = "factgenie:splitSizes";
+const SPLIT_STORAGE_KEY = "factgenie:panels:browse";
 
-function loadSplitSizes() {
-    try {
-        return JSON.parse(localStorage.getItem(SPLIT_STORAGE_KEY)) || DEFAULT_SPLIT_SIZES;
-    } catch {
-        return DEFAULT_SPLIT_SIZES;
-    }
-}
-
-function saveSplitSizes() {
-    localStorage.setItem(SPLIT_STORAGE_KEY, JSON.stringify(splitInstance.getSizes()));
-}
-
-var splitInstance = Split(['#centerpanel', '#rightpanel'], {
-    sizes: loadSplitSizes(),
-    gutterSize: 1,
+var splitInstance = PanelDivider.create('#centerpanel', '#rightpanel', {
+    sizes: DEFAULT_SPLIT_SIZES,
+    storageKey: SPLIT_STORAGE_KEY,
 });
 
 // Rendered/Raw view of the outputs, remembered per browser. "Rendered" uses
@@ -401,7 +389,6 @@ function fetchExample(dataset, split, example_idx) {
         browseInstructionsScope = scope;
         loadBrowseInstructions(dataset, split);
     }
-    saveSplitSizes();
     // change the URL so that it shows the permalink
     const newUrl = `${url_prefix}/browse?dataset=${dataset}&split=${split}&example_idx=${example_idx}`;
 
@@ -433,7 +420,7 @@ function fetchExample(dataset, split, example_idx) {
             $("#examplearea").html(data.html);
             $("#centerpanel").show();
             // enable Split.js
-            splitInstance.setSizes(loadSplitSizes());
+            splitInstance.setSizes(PanelDivider.load(SPLIT_STORAGE_KEY, DEFAULT_SPLIT_SIZES));
             // reset the right panel width
         }
 
