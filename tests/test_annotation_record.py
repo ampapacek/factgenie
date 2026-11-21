@@ -168,6 +168,11 @@ def test_state_of_text_field_counts_text_of_any_value():
     assert ar.state(record(text_fields=[{"label": "Count", "value": None}])) == ar.EMPTY
 
 
+def test_spans_with_text_keeps_spans_that_have_text():
+    assert ar.spans_with_text([SPAN, EMPTY_SPAN, "not a span", None]) == [SPAN]
+    assert ar.spans_with_text(None) == []
+
+
 def test_state_works_on_an_index_row():
     row = {
         "campaign_id": "c",
