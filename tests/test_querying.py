@@ -174,6 +174,19 @@ def test_any_text_includes_parts_outputs_spans_and_text_fields():
     assert matched([condition("any_text", "not_contains", "castle")]) == [1]
 
 
+def test_any_text_reports_a_hit_in_a_part_once_at_the_part():
+    targets = [d["target"] for d in details_of([condition("any_text", "contains", "archive")], 0)]
+    assert targets.count("part") == 1 and "input" not in targets
+
+
+def test_matched_text_keeps_its_place_when_casefold_changes_the_length():
+    # "\ufb01" (the fi ligature) folds to two characters; the hit after it must not shift
+    assert querying.find_folded("o\ufb01ce na revoluce, se", "se") == (18, 20)
+    assert querying.find_folded("\ufb01 rozta\u017een\u00edm", "\u017eEN") == (7, 10)
+    assert querying.find_folded("\ufb01le", "fi") == (0, 1)
+    assert querying.find_folded("abc", "x") is None and querying.find_folded("abc", "") is None
+
+
 def test_text_matching_ignores_case_and_is_missing():
     assert matched([condition("span_text", "contains", "ALPHA")]) == [0]
     assert matched([condition("part:Sources", "missing")]) == [1]

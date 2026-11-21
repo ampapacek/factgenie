@@ -1209,8 +1209,12 @@ function markDetail(detail, focus) {
         }
     } else if (detail.target === "output") {
         if (text) {
-            cardsOf(setup_id).each(function (i) {
-                markInCard($(this), { text: text, kind: "text", focus: focus && i === 0 }, outputText(setup_id));
+            // the focus goes to the first card that is shown (cards of hidden annotator columns are in the page too)
+            const cards = cardsOf(setup_id);
+            const shown = cards.filter(":visible");
+            const focusCard = (shown.length ? shown : cards)[0];
+            cards.each(function () {
+                markInCard($(this), { text: text, kind: "text", focus: focus && this === focusCard }, outputText(setup_id));
             });
         }
     } else if (detail.target === "span") {
@@ -1276,12 +1280,16 @@ function focusMatch(index) {
     if (!target) {
         return;
     }
+    const scroll = () => target.scrollIntoView({ behavior: "smooth", block: "center" });
     const body = $(target).closest(".output-box").find(".card-body")[0];
     if (body && !body.classList.contains("show")) {
+        // a collapsed card has no height yet: scroll once it is open
+        body.addEventListener("shown.bs.collapse", scroll, { once: true });
         new bootstrap.Collapse(body, { toggle: false }).show();
         collapsed_boxes = collapsed_boxes.filter((id) => id !== body.id);
+    } else {
+        scroll();
     }
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 // Page load with `filters` in the URL: the filter is applied first, then the example is opened (the one named by

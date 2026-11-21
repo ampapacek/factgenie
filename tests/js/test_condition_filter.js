@@ -76,6 +76,21 @@ test('add and remove rows', () => {
     container.remove();
 });
 
+test('"Add condition" waits until every row is complete', () => {
+    const { container } = make();
+    const add = container.querySelector('.condition-filter-add');
+    assertEqual(add.disabled, true, 'the first row is empty');
+    const row = rows(container)[0];
+    set(row.querySelector('.condition-filter-field'), 'output');
+    set(row.querySelector('.condition-filter-text'), 'tram', 'input');
+    assertEqual(add.disabled, false);
+    add.click();
+    assertEqual(add.disabled, true, 'the new row is empty');
+    rows(container)[1].querySelector('.condition-filter-remove').click();
+    assertEqual(add.disabled, false);
+    container.remove();
+});
+
 test('incomplete conditions are left out, valueless ops need no value', () => {
     const { filter } = make({
         conditions: [
