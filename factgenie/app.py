@@ -354,6 +354,21 @@ def browse():
     return page, (404 if notice else 200)
 
 
+@app.route("/browse/find_example")
+@login_required
+def browse_find_example():
+    """The index of the example with this ID in the split. `null` for no such example and for a dataset the viewer
+    may not see (hidden, disabled and unknown datasets give the same answer)."""
+    dataset_id = request.args.get("dataset")
+    configs = {k: v for k, v in utils.load_dataset_config().items() if v.get("enabled", True)}
+    example_idx = None
+    if dataset_id in access.visible_datasets(access.viewer(app, request), configs):
+        dataset = workflows.get_dataset(app, dataset_id)
+        if dataset is not None:
+            example_idx = dataset.find_example_by_id(request.args.get("split"), request.args.get("example_id"))
+    return jsonify(success=True, example_idx=example_idx)
+
+
 @app.route("/clear_campaign", methods=["POST"])
 @login_required
 def clear_campaign():

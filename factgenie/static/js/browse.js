@@ -1,4 +1,5 @@
 var current_example_idx = 0;
+var current_example_id = null;
 var selected_campaigns = [];
 var collapsed_boxes = [];
 const DEFAULT_SPLIT_SIZES = [66, 33];
@@ -113,9 +114,20 @@ function changeSplit() {
     $("#dataset-spinner").show();
     const dataset = $('#dataset-select').val();
     const split = $('#split-select').val();
-    current_example_idx = 0;
-    fetchExample(dataset, split, current_example_idx);
-    $("#page-input").val(current_example_idx);
+
+    const open = (example_idx) => {
+        current_example_idx = example_idx;
+        fetchExample(dataset, split, current_example_idx);
+        $("#page-input").val(current_example_idx);
+    };
+    // keep the same example when the other split has one with the same ID, else start at the first
+    if (current_example_id === null) {
+        open(0);
+        return;
+    }
+    $.get(`${url_prefix}/browse/find_example`, { dataset: dataset, split: split, example_id: current_example_id })
+        .done((data) => open(data.example_idx ?? 0))
+        .fail(() => open(0));
 }
 
 function changeExample(dataset, split, example_idx) {
@@ -374,7 +386,8 @@ function fetchExample(dataset, split, example_idx) {
         showRawData(data);
 
         total_examples = datasets[dataset].example_count[split];
-        $("#total-examples").html(total_examples - 1);
+        current_example_id = data.example_id ?? null;
+        showTotalExamples(dataset, total_examples, current_example_id);
         updateOutputViewToggle();
 
         window.generated_outputs = data.generated_outputs;
@@ -391,6 +404,14 @@ function fetchExample(dataset, split, example_idx) {
         console.log(response);
         alert("Failed to fetch example.");
     });
+}
+
+// "<last index> · <example ID>" next to the example number; the tooltip names the example with the dataset's word
+function showTotalExamples(dataset, total, example_id) {
+    const label = datasets[dataset].example_label;
+    const text = example_id === null ? `${total - 1}` : `${total - 1} \u00b7 ${example_id}`;
+    const title = example_id === null ? `Index of the last ${label}` : `Index of the last ${label} \u00b7 ${label} ID`;
+    $("#total-examples").text(text).attr("title", title);
 }
 
 function unverifiedRenderingNotice(problems) {
