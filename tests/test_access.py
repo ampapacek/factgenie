@@ -188,9 +188,9 @@ def example(real_ids=("Bob", "Eve")):
 
 
 METADATA = {
-    "c1": {"config": {}},
-    "c2": {"config": {"pseudonymize_annotators": False}},
-    "llm": {"config": {}},
+    "c1": {"mode": "crowdsourcing", "config": {}},
+    "c2": {"mode": "crowdsourcing", "config": {"pseudonymize_annotators": False}},
+    "llm": {"mode": "llm_eval", "config": {"model": "model-x"}},
 }
 ENTRIES = {
     ("c1", "Bob"): {"id": "Bob", "key": "a1", "alias": "Annotator 1"},
@@ -218,10 +218,27 @@ def test_payload_open_browse_logged_out_uses_aliases_and_allowed_real_ids():
     annotations = data["generated_outputs"][0]["annotations"]
     assert annotations[0]["annotator"] == {"key": "a1", "label": "Annotator 1"}
     assert annotations[1]["annotator"]["label"] == "Eve"  # pseudonymize_annotators: false
-    assert "annotator" not in annotations[2]
+    assert annotations[2]["annotator"] == {"key": "g0", "label": "model-x"}
     assert "Bob" not in json.dumps(data)
     assert "annotator_id" not in json.dumps(data)
     assert not data["can_show_names"]  # a logged-out viewer gets no toggle
+
+
+def test_payload_marks_the_kind_of_every_annotation():
+    annotations = payload(OUT, ["browse"])["generated_outputs"][0]["annotations"]
+    assert [a["kind"] for a in annotations] == ["human", "human", "llm"]
+
+
+def test_payload_unregistered_human_and_unnamed_model_get_labels_of_their_own():
+    data = example()
+    data["generated_outputs"][0]["annotations"][0]["annotator_group"] = 3
+    data["generated_outputs"][0]["annotations"][0]["annotator_id"] = "Zed"
+    metadata = {**METADATA, "llm": {"mode": "llm_eval", "config": {}}}
+    out = access.example_payload(IN, data, metadata, cfg([]), entry_for)
+    first, _, llm = out["generated_outputs"][0]["annotations"]
+    assert first["annotator"] == {"key": "g3", "label": "Annotator (group 3)"}
+    assert llm["annotator"] == {"key": "g0", "label": "llm"}
+    assert "Zed" not in json.dumps(out)
 
 
 def test_payload_logged_out_all_pseudonymized_has_no_names_toggle():

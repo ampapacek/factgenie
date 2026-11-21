@@ -183,7 +183,8 @@ def example_payload(v, example_data, campaign_metadata_by_id, login_config, entr
     """A copy of the example data that is safe for this viewer.
 
     Annotations are removed unless the viewer may open Browse. Kept annotations lose `annotator_id` and
-    `jsonl_file` and carry `annotator = {key, label}` (from `label_for`); a logged-in viewer also gets `alias`
+    `jsonl_file` and carry `kind` ("human" or "llm") and `annotator = {key, label}` (from `label_for`; a model or an
+    unregistered ID gets a label of its own); a logged-in viewer also gets `alias` for registered annotators
     (so the page can switch between names and aliases). `entry_for(campaign_id, annotator_id)` returns the
     registry entry or None. `can_show_names` is true only for a logged-in viewer with an annotator in the payload: only then are both
     the alias and the real ID sent, so only then is there anything to switch (a logged-out viewer gets no toggle).
@@ -199,11 +200,19 @@ def example_payload(v, example_data, campaign_metadata_by_id, login_config, entr
             annotation.pop("jsonl_file", None)
             metadata = campaign_metadata_by_id.get(annotation.get("campaign_id"))
             entry = entry_for(annotation.get("campaign_id"), raw_id) if raw_id and metadata else None
+            human = (metadata or {}).get("mode") == "crowdsourcing"
+            annotation["kind"] = "human" if human else "llm"
+            group = annotation.get("annotator_group")
             if entry is not None:
                 annotation["annotator"] = label_for(v, metadata, entry)
                 if v.logged_in:
                     annotation["annotator"]["alias"] = entry["alias"]
                 can_show_names = can_show_names or v.logged_in
+            elif human:  # a record whose ID is not in the registry
+                annotation["annotator"] = {"key": f"g{group}", "label": f"Annotator (group {group})"}
+            else:  # a model is not a person: its name is no secret and it has no alias
+                label = ((metadata or {}).get("config") or {}).get("model") or annotation.get("campaign_id")
+                annotation["annotator"] = {"key": f"g{group}", "label": label}
             kept.append(annotation)
         output["annotations"] = kept
 
