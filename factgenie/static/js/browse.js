@@ -1201,11 +1201,12 @@ function markInCard(card, match, rawText) {
 
 function markDetail(detail, focus) {
     const text = detail.matched_text || "";
+    const word = detail.op === "word";
     const columns = Array.from(current_columns.values());
     const setup_id = detail.setup_id;
     if (detail.target === "input" || detail.target === "part") {
         if (text) {
-            MatchHighlights.mark(document.getElementById("examplearea"), [{ text: text, kind: "text", focus: focus }]);
+            MatchHighlights.mark(document.getElementById("examplearea"), [{ text: text, kind: "text", word: word, focus: focus }]);
         }
     } else if (detail.target === "output") {
         if (text) {
@@ -1214,7 +1215,7 @@ function markDetail(detail, focus) {
             const shown = cards.filter(":visible");
             const focusCard = (shown.length ? shown : cards)[0];
             cards.each(function () {
-                markInCard($(this), { text: text, kind: "text", focus: focus && this === focusCard }, outputText(setup_id));
+                markInCard($(this), { text: text, kind: "text", word: word, focus: focus && this === focusCard }, outputText(setup_id));
             });
         }
     } else if (detail.target === "span") {
