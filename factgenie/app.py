@@ -11,6 +11,7 @@ import traceback
 import urllib.parse
 from math import isnan
 
+import markdown
 from flask import (
     Flask,
     Response,
@@ -356,6 +357,61 @@ def browse():
         host_prefix=app.config["host_prefix"],
     )
     return page, (404 if notice else 200)
+
+
+@app.route("/browse/find_example")
+@login_required
+def browse_find_example():
+    """The index of the example with this ID in the split. `null` for no such example and for a dataset the viewer
+    may not see (hidden, disabled and unknown datasets give the same answer)."""
+    dataset_id = request.args.get("dataset")
+    configs = {k: v for k, v in utils.load_dataset_config().items() if v.get("enabled", True)}
+    example_idx = None
+    if dataset_id in access.visible_datasets(access.viewer(app, request), configs):
+        dataset = workflows.get_dataset(app, dataset_id)
+        if dataset is not None:
+            example_idx = dataset.find_example_by_id(request.args.get("split"), request.args.get("example_id"))
+    return jsonify(success=True, example_idx=example_idx)
+
+
+@app.route("/browse/instructions")
+@login_required
+def browse_instructions():
+    """The annotator instructions and span categories of every campaign the viewer may see that has saved annotations
+    for this dataset and split. They are as public as Browse is. An empty list for a dataset the viewer may not see."""
+    dataset_id = request.args.get("dataset")
+    split = request.args.get("split")
+    viewer = access.viewer(app, request)
+    configs = {k: v for k, v in utils.load_dataset_config().items() if v.get("enabled", True)}
+    if dataset_id not in access.visible_datasets(viewer, configs):
+        return jsonify(success=True, instructions=[])
+
+    index = workflows.get_annotation_index(app, force_reload=False)
+    if index.empty:
+        return jsonify(success=True, instructions=[])
+    scoped = index[(index["dataset"] == slugify(dataset_id)) & (index["split"] == slugify(str(split)))]
+    campaigns = {
+        slugify(campaign_id): campaign
+        for campaign_id, campaign in workflows.generate_campaign_index(app, force_reload=False).items()
+    }
+
+    instructions = []
+    for campaign_id in sorted(scoped["campaign_id"].unique()):
+        campaign = campaigns.get(campaign_id)
+        if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+            continue
+        if not campaign_visible_to(viewer, campaign):
+            continue
+        config = campaign.metadata.get("config", {})
+        text = config.get("annotator_instructions") or ""
+        categories = config.get("annotation_span_categories") or []
+        if not text.strip() and not categories:
+            continue
+        html = crowdsourcing.link_static_files(markdown.markdown(text), app.config["host_prefix"])
+        instructions.append(
+            {"campaign_id": campaign.metadata.get("id", campaign_id), "html": html, "categories": categories}
+        )
+    return jsonify(success=True, instructions=instructions)
 
 
 @app.route("/clear_campaign", methods=["POST"])

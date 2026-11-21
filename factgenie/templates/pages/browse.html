@@ -85,6 +85,18 @@
               <i class="fa fa-file-text-o"></i> <small style="padding-left: 5px">Show raw outputs</small>
             </a>
           </li>
+          <li class="page-item" style="display: none;">
+            <a class="page-link" id="browse-instructions-button" data-bs-toggle="modal"
+              data-bs-target="#browse-instructions-modal" title="Instructions the annotators got">
+              <i class="fa fa-book"></i> <small style="padding-left: 5px">Instructions</small>
+            </a>
+          </li>
+          <li class="page-item" style="display: none;">
+            <a class="page-link" id="toggle-names-btn" onclick="toggleNames();"
+              title="Switch between annotator aliases and annotator IDs">
+              <i class="fa fa-user-o"></i> <small style="padding-left: 5px">Show annotator IDs</small>
+            </a>
+          </li>
           <li class="page-item">
             <a class="page-link" id="about-btn" title="About" data-bs-toggle="modal" data-bs-target="#aboutModal">
               <img src="{{ host_prefix }}/static/img/info.png"
@@ -140,7 +152,7 @@
                 <i class="fa fa-pencil"></i> Annotations
               </small>
             </div>
-            <div class="d-inline-flex gap-1" id="annotations-select">
+            <div class="d-flex flex-wrap gap-1" id="annotations-select">
             </div>
           </div>
 
@@ -172,6 +184,22 @@
     </div>
   </div>
 
+
+  <div class="modal fade" id="browse-instructions-modal" tabindex="-1" aria-labelledby="browse-instructions-title"
+    aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="browse-instructions-title">Annotation instructions</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body" id="browse-instructions-body"></div>
+        <div class="modal-footer justify-content-start">
+          <small class="text-muted">These instructions are visible to everyone who can open Browse.</small>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div class="modal fade" id="info-modal" tabindex="-1">
     <div class="modal-dialog">
@@ -210,4 +238,6 @@
 <script src="{{ host_prefix }}/static/js/citations.js"></script>
 <script src="{{ host_prefix }}/static/js/span-reasons.js"></script>
 <script src="{{ host_prefix }}/static/js/span-annotator.js"></script>
+<script src="{{ host_prefix }}/static/js/panel-divider.js"></script>
+<script src="{{ host_prefix }}/static/js/annotator-columns.js"></script>
 <script src="{{ host_prefix }}/static/js/browse.js"></script>
