@@ -275,7 +275,9 @@ const MatchHighlights = {
             text = [fieldLabel, opLabel, value].filter(Boolean).join(' ');
         }
         const parts = [text];
-        if (detail.target === 'span' && detail.reason !== undefined) {
+        // every span detail carries its reason; only a hit found in the reason says so
+        const inReason = detail.field === 'span_reason' || (detail.field === 'any_text' && detail.reason !== undefined);
+        if (detail.target === 'span' && inReason) {
             parts.push('in the span reason');
         }
         if (detail.field === 'any_text') {
