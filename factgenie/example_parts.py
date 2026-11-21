@@ -39,10 +39,14 @@ BLOCK_TAGS = {
 }
 
 
+# characters lxml refuses (XML 1.0 forbids them); real inputs do contain some
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
 def _document(html):
     if not isinstance(html, str) or not html.strip():
         return None
-    document = lxml.html.document_fromstring(html)
+    document = lxml.html.document_fromstring(CONTROL_CHARACTERS.sub(" ", html))
     # block elements end a word: `<li>a</li><li>b</li>` reads "a b", not "ab"
     for element in document.iter():
         if element.tag in BLOCK_TAGS:

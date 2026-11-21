@@ -174,3 +174,11 @@ def test_part_keys_on_an_html_dataset_are_ignored_with_a_warning(data_dir, caplo
         data = basic.HTMLDataset("d", splits=["train"], parts=["A"])
     assert data.part_config["parts"] == []
     assert "parts: ignored" in caplog.text
+
+
+def test_html_parts_tolerates_control_characters():
+    html = '<html><head><meta name="example-id" content="a1"></head><body><div data-part="p">x\x0by\x00z</div></body></html>'
+    parts = ep.html_parts(html)
+    assert parts["id"] == "a1"
+    assert parts["texts"] == {"p": "x y z"}
+    assert ep.text_of("a\x1fb") == "a b"
