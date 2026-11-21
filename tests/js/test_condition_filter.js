@@ -157,6 +157,18 @@ test('relabelled annotator options keep the condition by value', () => {
     container.remove();
 });
 
+test('the group selector shows only with two or more span conditions', () => {
+    const { container } = make({ conditions: [full('span_text', 'contains', 'a', { spanGroup: '2' }), full('output', 'contains', 'b')] });
+    const shown = () => rows(container).map(r => r.querySelector('.condition-filter-group')).filter(Boolean).map(g => g.style.display !== 'none');
+    assertEqual(shown(), [false], 'one span condition: hidden');
+    assertEqual(rows(container)[0].dataset.spanGroup, '1', 'a lone span condition is in group 1');
+    set(rows(container)[1].querySelector('.condition-filter-field'), 'span_category');
+    assertEqual(shown(), [true, true], 'two span conditions: shown');
+    rows(container)[1].querySelector('.condition-filter-remove').click();
+    assertEqual(shown(), [false]);
+    container.remove();
+});
+
 test('the group selector is on span fields only, and New group adds a group', () => {
     const { container, filter } = make({ conditions: [full('span_text', 'contains', 'a', { spanGroup: '1' }), full('output', 'contains', 'b')] });
     const [spanRow, outputRow] = rows(container);

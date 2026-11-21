@@ -244,7 +244,7 @@
               conditions are true; with <em>Match any</em> one true condition is enough.</li>
             <li>With <em>Match all</em>, conditions about annotations (span fields, annotator, annotation state,
               slider) must be true in the same annotation. <em>Match any</em> checks every condition on its own.</li>
-            <li>Span conditions in the same span group must match the same span. Example: <em>Span category is
+            <li>Span conditions in the same span group must match the same span (the group selector appears once there are two span conditions; Group 1 is the default). Example: <em>Span category is
               Incorrect</em> and <em>Span reason contains date</em> in Group 1 keep examples with one Incorrect span
               whose reason mentions a date.</li>
             <li>Text matching ignores case. <em>contains word</em> finds whole words only: "date" matches "a date" but
