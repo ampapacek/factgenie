@@ -19,6 +19,7 @@ from flask import make_response
 from slugify import slugify
 
 import factgenie.annotation_record as annotation_record
+import factgenie.annotation_tables as annotation_tables
 import factgenie.campaign_config as campaign_config
 import factgenie.utils as utils
 from factgenie import (
@@ -115,16 +116,22 @@ def get_example_data(app, dataset_id, split, example_idx, setup_id=None):
     }
 
 
+def records_changed(app, campaign_dir):
+    """The store hook: a save or removal changed the record files of this campaign."""
+    mark_annotation_index_stale(app)
+    annotation_tables.drop(campaign_dir)
+
+
 def instantiate_campaign(app, campaign_id, mode):
     campaign = None
 
     if mode == CampaignMode.CROWDSOURCING:
         scheduler = app.db["scheduler"]
         campaign = HumanCampaign(campaign_id=campaign_id, scheduler=scheduler, lock=app.db["lock"])
-        campaign.on_change = lambda campaign_dir: mark_annotation_index_stale(app)
+        campaign.on_change = lambda campaign_dir: records_changed(app, campaign_dir)
     elif mode == CampaignMode.LLM_EVAL:
         campaign = LLMCampaignEval(campaign_id=campaign_id)
-        campaign.on_change = lambda campaign_dir: mark_annotation_index_stale(app)
+        campaign.on_change = lambda campaign_dir: records_changed(app, campaign_dir)
     elif mode == CampaignMode.LLM_GEN:
         campaign = LLMCampaignGen(campaign_id=campaign_id)
     elif mode == CampaignMode.EXTERNAL:
