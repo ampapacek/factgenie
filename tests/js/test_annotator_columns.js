@@ -16,6 +16,11 @@ test('one column per annotator, sorted by label then campaign', () => {
     assertEqual(columns.map(c => c.id), ['c1/a1', 'c2/a1', 'c2/a2']);
 });
 
+test('columns are sorted by alias, not by the real ID', () => {
+    const columns = C.build(outputs(ann('c', 'a1', 'zed', { alias: 'Bravo' }), ann('c', 'a2', 'amy', { alias: 'Alpha' })));
+    assertEqual(columns.map(c => c.key), ['a2', 'a1']);
+});
+
 test('the same annotator over several setups is one column', () => {
     const columns = C.build([
         { setup_id: 'x', annotations: [ann('c', 'a1', 'A')] },
