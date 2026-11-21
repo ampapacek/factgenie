@@ -3,7 +3,7 @@ var current_example_id = null;
 var selected_columns = [];
 var current_columns = new Map();
 var collapsed_boxes = [];
-const DEFAULT_SPLIT_SIZES = [66, 33];
+const DEFAULT_SPLIT_SIZES = [50, 50];
 const SPLIT_STORAGE_KEY = "factgenie:panels:browse";
 
 var splitInstance = PanelDivider.create('#centerpanel', '#rightpanel', {
@@ -698,6 +698,7 @@ function updateDisplayedAnnotations() {
     AnnotatorColumns.applySelection($("#outputarea"), selected_columns);
 
     restoreCollapsedStates();
+    updateColumnsHint();
     enableTooltips();
 }
 
@@ -870,3 +871,13 @@ document.addEventListener('hidden.bs.collapse', function (e) {
         collapsed_boxes.push(targetId);
     }
 });
+
+// A hint above the outputs when some group of columns is wider than the panel (it then scrolls sideways).
+function updateColumnsHint() {
+    const overflowing = $("#outputarea .output-group").toArray().some((group) => group.scrollWidth > group.clientWidth + 1);
+    $("#columns-hint").toggle(overflowing);
+}
+
+if (typeof ResizeObserver !== "undefined" && document.getElementById("outputarea")) {
+    new ResizeObserver(updateColumnsHint).observe(document.getElementById("outputarea"));
+}

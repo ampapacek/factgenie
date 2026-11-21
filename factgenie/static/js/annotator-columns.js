@@ -20,7 +20,8 @@ const AnnotatorColumns = {
         return payload?.can_show_names === true;
     },
 
-    // The columns of one example: one per (campaign, annotator), sorted by label, then campaign.
+    // The columns of one example: one per (campaign, annotator), sorted by what a viewer sees by default (the alias, else
+    // the label), then campaign, so the order does not change with the names toggle.
     // `{id: "<campaign>/<key>", campaign_id, key, kind, label, alias}`; a column without a label says "?".
     build(generatedOutputs) {
         const columns = new Map();
@@ -42,7 +43,9 @@ const AnnotatorColumns = {
             }
         }
         return Array.from(columns.values()).sort(
-            (a, b) => a.label.localeCompare(b.label) || a.campaign_id.localeCompare(b.campaign_id)
+            (a, b) =>
+                (a.alias ?? a.label).localeCompare(b.alias ?? b.label, undefined, { numeric: true }) ||
+                a.campaign_id.localeCompare(b.campaign_id)
         );
     },
 
