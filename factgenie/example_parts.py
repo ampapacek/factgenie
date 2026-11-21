@@ -1,0 +1,146 @@
+"""Optional parts of an example: its ID and named texts (M7).
+
+Every part is optional and an example may have none. Nothing here knows what a part means: names come from the
+dataset (HTML markers, or field names in `datasets.yml`) and are used as they are.
+"""
+
+import math
+import re
+
+import lxml.html
+
+ID_MARKER = "example-id"
+PART_ATTRIBUTE = "data-part"
+DEFAULT_LABEL = "example"
+
+
+def _collapse(text):
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+BLOCK_TAGS = {
+    "address",
+    "br",
+    "dd",
+    "div",
+    "dt",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "p",
+    "pre",
+    "td",
+    "th",
+    "tr",
+}
+
+
+def _document(html):
+    if not isinstance(html, str) or not html.strip():
+        return None
+    document = lxml.html.document_fromstring(html)
+    # block elements end a word: `<li>a</li><li>b</li>` reads "a b", not "ab"
+    for element in document.iter():
+        if element.tag in BLOCK_TAGS:
+            element.text = " " + (element.text or "")
+            element.tail = " " + (element.tail or "")
+    return document
+
+
+def text_of(html):
+    """The text of an HTML fragment or page with the tags removed and the whitespace collapsed."""
+    document = _document(html)
+    return "" if document is None else _collapse(document.text_content())
+
+
+def html_parts(html):
+    """`{"id": str | None, "texts": {name: text}}` read from `<meta name="example-id" content=...>` and from every
+    element with `data-part="<name>"`. Elements with the same name are joined by a newline; the order of `texts` is
+    the order in the document."""
+    parts = {"id": None, "texts": {}}
+    document = _document(html)
+    if document is None:
+        return parts
+
+    for content in document.xpath(f'//meta[@name="{ID_MARKER}"]/@content'):
+        if content.strip():
+            parts["id"] = content.strip()
+            break
+
+    for element in document.xpath(f"//*[@{PART_ATTRIBUTE}]"):
+        name = element.get(PART_ATTRIBUTE).strip()
+        if not name:
+            continue
+        text = _collapse(element.text_content())
+        parts["texts"][name] = f"{parts['texts'][name]}\n{text}" if name in parts["texts"] else text
+    return parts
+
+
+def _as_text(value):
+    """The value as text, or None for a missing value (None, NaN). A whole float becomes an integer text."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def field_parts(example, part_fields, id_field):
+    """The same result for a dict example (JSON, JSONL, CSV): `texts[name]` is the text of each named field and `id`
+    the text of `id_field`. A missing, `None` or NaN field leaves that part out."""
+    parts = {"id": None, "texts": {}}
+    if not isinstance(example, dict):
+        return parts
+
+    if id_field:
+        parts["id"] = _as_text(example.get(id_field))
+    for name in part_fields or []:
+        text = _as_text(example.get(name))
+        if text is not None:
+            parts["texts"][name] = text
+    return parts
+
+
+def config(dataset_config, warnings=None, has_fields=True):
+    """The part keys of a dataset (its entry in `datasets.yml`), with defaults filled:
+    `{"parts": [str], "id_field": str | None, "example_label": "example"}`.
+
+    A value of the wrong type is reported in `warnings` and replaced by the default. `has_fields` is False for a
+    dataset whose parts come from markers or that has none: `parts` and `id_field` are then ignored with a warning.
+    """
+
+    def warn(message):
+        if warnings is not None:
+            warnings.append(message)
+
+    dataset_config = dataset_config if isinstance(dataset_config, dict) else {}
+    out = {"parts": [], "id_field": None, "example_label": DEFAULT_LABEL}
+
+    for key in ("parts", "id_field"):
+        if dataset_config.get(key) is not None and not has_fields:
+            warn(f"{key}: ignored, this dataset class does not read parts from fields")
+    if has_fields:
+        parts = dataset_config.get("parts")
+        if parts is not None:
+            if isinstance(parts, list) and all(isinstance(name, str) and name for name in parts):
+                out["parts"] = list(parts)
+            else:
+                warn(f"parts: must be a list of field names ({parts!r}), ignored")
+        id_field = dataset_config.get("id_field")
+        if id_field is not None:
+            if isinstance(id_field, str) and id_field:
+                out["id_field"] = id_field
+            else:
+                warn(f"id_field: must be a field name ({id_field!r}), ignored")
+
+    label = dataset_config.get("example_label")
+    if label is not None:
+        if isinstance(label, str) and label.strip():
+            out["example_label"] = label.strip()
+        else:
+            warn(f"example_label: must be a non-empty string ({label!r}), using {DEFAULT_LABEL!r}")
+    return out
