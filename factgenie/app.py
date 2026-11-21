@@ -801,7 +801,8 @@ def _annotator_label(viewer, context, campaign_id, key, group=None):
     """`{campaign_id, key, label}` (plus `alias` for a logged-in viewer) of one annotator, per M4."""
     campaign = context["campaigns"].get(campaign_id)
     if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
-        return {"campaign_id": campaign_id, "key": "", "label": campaign_id}
+        # an LLM column of Browse is named like access.example_for_viewer names it: `g<group>`
+        return {"campaign_id": campaign_id, "key": "" if group is None else f"g{group}", "label": campaign_id}
     entry = context["entries"].get((campaign_id, key))
     if entry is None:
         # the same label and key as access.example_for_viewer gives an ID that is not in the registry

@@ -48,3 +48,10 @@ def test_condition_filter_js():
 def test_annotator_columns_js():
     result = subprocess.run(["node", str(JS_TESTS / "test_annotator_columns.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
+def test_browse_filters_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_browse_filters.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

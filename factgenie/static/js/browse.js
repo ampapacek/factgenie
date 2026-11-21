@@ -68,6 +68,7 @@ function toggleOutputView() {
         createOutputBoxes(window.generated_outputs);
         showSelectedCampaigns();
         updateDisplayedAnnotations();
+        drawHighlights(-1);
     }
 }
 
@@ -260,6 +261,7 @@ function toggleNames() {
     AnnotatorColumns.setShowNames(!AnnotatorColumns.showNames());
     $("#toggle-names-btn small").text(AnnotatorColumns.showNames() ? "Show aliases" : "Show annotator IDs");
     relabelColumns();
+    relabelFilter();
 }
 
 function createOutputBoxes(generated_outputs) {
@@ -389,8 +391,9 @@ function fetchExample(dataset, split, example_idx) {
         browseInstructionsScope = scope;
         loadBrowseInstructions(dataset, split);
     }
-    // change the URL so that it shows the permalink
-    const newUrl = `${url_prefix}/browse?dataset=${dataset}&split=${split}&example_idx=${example_idx}`;
+    ensureFilterScope(dataset, split);
+    // change the URL so that it shows the permalink (and the applied filter)
+    const newUrl = browseUrl(dataset, split, example_idx);
 
     // the check prevents being stuck at the same URL
     if (!window.location.href.includes(newUrl)) {
@@ -438,6 +441,8 @@ function fetchExample(dataset, split, example_idx) {
         showSelectedCampaigns();
         updateDisplayedAnnotations();
         highlightSetup();
+        exampleLoaded = true;
+        refreshMatchView();
 
 
         window.highlight_ann_campaign = null;
@@ -543,6 +548,7 @@ function getAnnotatedOutput(output, annId, annotations) {
             const result = SpanRenderers.renderStatic(content, renderOptions.format, renderOptions);
             annotated_content = result.root;
             problems = result.problems;
+            placeholder.data("segments", result.segments);
             if (problems.length > 0) {
                 console.warn(`[FactGenie spans] Rendering checks failed for ${setup_id}/${annId} (${renderOptions.format}):`, problems);
             }
@@ -617,8 +623,8 @@ function getExampleLevelFields(annotations) {
             var labelDiv = $('<div>', { class: "small text-muted" }).text(`${slider.label}`);
             var valueDiv = $('<div>', { class: "small mb-1 fw-bold" }).text(`${slider.value}`);
 
-            slidersDiv.append(labelDiv);
-            slidersDiv.append(valueDiv);
+            // one row per slider, so that a filter match can mark it
+            slidersDiv.append($('<div>', { class: "browse-slider-row", "data-slider-label": slider.label }).append(labelDiv, valueDiv));
         }
         html.append(slidersDiv);
     }
@@ -811,7 +817,7 @@ window.addEventListener('popstate', function (event) {
             window.highlight_setup_id = setup_id;
             window.highlight_ann_campaign = ann_campaign;
 
-            changeExample(dataset, split, example_idx);
+            restoreFilterFromUrl(dataset, split).always(() => changeExample(dataset, split, example_idx));
         }
     }
 });
@@ -830,7 +836,17 @@ $(document).ready(function () {
         window.highlight_ann_campaign = ann_campaign;
     }
 
-    if (window.display_example != null) {
+    const urlFilter = BrowseFilters.parse(window.location.search);
+    if (urlFilter) {
+        // a shared filter: it is applied first, then the example opens (the first match when the named one is not)
+        const e = window.display_example || {
+            dataset: $("#dataset-select option:first").val(),
+            example_idx: 0,
+        };
+        e.split = e.split || datasets[e.dataset].splits[0];
+        startWithFilter(e, urlFilter);
+    }
+    else if (window.display_example != null) {
         const e = window.display_example;
         changeExample(e.dataset, e.split, e.example_idx);
     }
@@ -881,3 +897,463 @@ function updateColumnsHint() {
 if (typeof ResizeObserver !== "undefined" && document.getElementById("outputarea")) {
     new ResizeObserver(updateColumnsHint).observe(document.getElementById("outputarea"));
 }
+
+// -----------------
+// Filters: the condition builder, the matched examples and the highlights (feature 10)
+// -----------------
+var browseFilter = null; // ConditionFilter of the builder
+var filterSchemaRaw = null; // the schema as the server sent it
+var filterSchema = { fields: [] }; // the same with the labels of the names setting
+var filterScope = null; // JSON of [dataset, split] the schema and the matches belong to
+var filterSchemaRequest = 0;
+var appliedFilter = null; // {conditions, mode} of the last Apply, or null
+var matchRows = []; // [{split, example_idx, matches}] of the applied filter
+var filterPending = false; // the matches are being computed again after a dataset or split change
+var exampleLoaded = false;
+
+function currentDataset() {
+    return $("#dataset-select").val();
+}
+
+function currentSplit() {
+    return $("#split-select").val();
+}
+
+function exampleLabel() {
+    return datasets?.[currentDataset()]?.example_label || "example";
+}
+
+function filterMode() {
+    return BrowseFilters.normalizeMode($("#browse-filter-mode").val());
+}
+
+function editedFilter() {
+    return { conditions: browseFilter.getConditions(), mode: filterMode() };
+}
+
+function setFilterStatus(text, isError = false) {
+    $("#browse-filter-status").text(text).toggleClass("text-danger", isError).toggleClass("text-muted", !isError);
+}
+
+function updateStaleMarker() {
+    $("#browse-filter-stale").toggle(!BrowseFilters.same(editedFilter(), appliedFilter));
+}
+
+function browseUrl(dataset, split, example_idx) {
+    let url = `${url_prefix}/browse?dataset=${dataset}&split=${split}&example_idx=${example_idx}`;
+    const filters = appliedFilter && BrowseFilters.serialize(appliedFilter.conditions, appliedFilter.mode);
+    return filters ? `${url}&filters=${encodeURIComponent(filters)}` : url;
+}
+
+// The filter is part of the URL of the example that is open.
+function updateUrl() {
+    if (exampleLoaded) {
+        history.replaceState(null, "", browseUrl(currentDataset(), currentSplit(), current_example_idx));
+    }
+}
+
+// Sets the schema of the builder with the annotator labels of the names setting; returns the conditions it dropped.
+function applySchemaLabels() {
+    const before = filterSchema;
+    filterSchema = BrowseFilters.withAnnotatorLabels(filterSchemaRaw, (option) => AnnotatorColumns.text(option));
+    const dropped = browseFilter.setSchema(filterSchema);
+    return dropped.map((c) => before.fields.find((f) => f.name === c.field)?.label || c.field);
+}
+
+function loadFilterSchema(dataset, split) {
+    const request = ++filterSchemaRequest;
+    return $.get(`${url_prefix}/browse/query/schema`, { dataset: dataset, split: split })
+        .done((data) => {
+            if (request !== filterSchemaRequest || !data.success) {
+                return;
+            }
+            filterSchemaRaw = data.schema;
+            const dropped = applySchemaLabels();
+            setFilterStatus(dropped.length ? `Removed conditions with no data here: ${dropped.join(", ")}` : "");
+            updateStaleMarker();
+        })
+        .fail(() => setFilterStatus("The filter fields could not be loaded.", true));
+}
+
+function runFilter(dataset, split, filter) {
+    return $.ajax({
+        url: `${url_prefix}/browse/query/filter`,
+        method: "POST",
+        contentType: "application/json",
+        data: JSON.stringify({ dataset: dataset, splits: [split], conditions: filter.conditions, mode: filter.mode }),
+    });
+}
+
+function filterError(xhr) {
+    return xhr?.responseJSON?.error || "The filter could not be applied.";
+}
+
+function storeApplied(filter, rows) {
+    appliedFilter = filter;
+    matchRows = rows;
+    filterPending = false;
+}
+
+function matchedIndices() {
+    return BrowseFilters.indices(matchRows, currentSplit());
+}
+
+function currentMatches() {
+    const row = matchRows.find((r) => String(r.split) === String(currentSplit()) && Number(r.example_idx) === Number(current_example_idx));
+    return row ? row.matches : [];
+}
+
+// Count text, match list and highlights of the open example.
+function refreshMatchView() {
+    let text = "";
+    if (filterPending) {
+        text = "Filtering...";
+    } else if (appliedFilter) {
+        const indices = matchedIndices();
+        text = BrowseFilters.countText(BrowseFilters.position(indices, Number(current_example_idx)), indices.length, exampleLabel());
+    }
+    $("#browse-filter-count").text(text);
+    renderMatchList();
+    drawHighlights(-1);
+}
+
+function applyFilters() {
+    const filter = editedFilter();
+    if (!filter.conditions.length) {
+        resetFilters();
+        return;
+    }
+    const dataset = currentDataset();
+    const split = currentSplit();
+    const scope = JSON.stringify([dataset, split]);
+    runFilter(dataset, split, filter)
+        .done((data) => {
+            if (!data.success || scope !== filterScope) {
+                return;
+            }
+            storeApplied(filter, data.rows);
+            setFilterStatus("");
+            updateUrl();
+            updateStaleMarker();
+            const indices = matchedIndices();
+            if (indices.length && !indices.includes(Number(current_example_idx))) {
+                goToPage(indices[0]);
+            } else {
+                refreshMatchView();
+            }
+        })
+        .fail((xhr) => setFilterStatus(filterError(xhr), true));
+}
+
+function resetFilters() {
+    browseFilter.clear();
+    $("#browse-filter-mode").val("all");
+    appliedFilter = null;
+    matchRows = [];
+    filterPending = false;
+    setFilterStatus("");
+    updateUrl();
+    updateStaleMarker();
+    refreshMatchView();
+}
+
+// A dataset or split the filter was not built for: new fields, and the applied filter is run again on them.
+function onFilterScopeChange(dataset, split) {
+    const hadFilter = appliedFilter !== null;
+    const scope = filterScope;
+    matchRows = [];
+    filterPending = hadFilter;
+    loadFilterSchema(dataset, split).always(() => {
+        if (!hadFilter || scope !== filterScope) {
+            return;
+        }
+        const filter = editedFilter();
+        if (!filter.conditions.length) {
+            appliedFilter = null;
+            filterPending = false;
+            updateUrl();
+            updateStaleMarker();
+            refreshMatchView();
+            return;
+        }
+        runFilter(dataset, split, filter)
+            .done((data) => {
+                if (scope === filterScope && data.success) {
+                    storeApplied(filter, data.rows);
+                    updateUrl();
+                    updateStaleMarker();
+                    refreshMatchView();
+                }
+            })
+            .fail((xhr) => {
+                filterPending = false;
+                setFilterStatus(filterError(xhr), true);
+                refreshMatchView();
+            });
+    });
+}
+
+function ensureFilterScope(dataset, split) {
+    const scope = JSON.stringify([dataset, split]);
+    if (scope !== filterScope) {
+        filterScope = scope;
+        onFilterScopeChange(dataset, split);
+    }
+}
+
+// Navigation moves through the matched examples while a filter is applied.
+function stepMatched(direction) {
+    const target = BrowseFilters.neighbour(matchedIndices(), Number(current_example_idx), direction);
+    if (target !== null) {
+        goToPage(target);
+    }
+}
+
+function startBtn() {
+    const indices = matchedIndices();
+    if (!appliedFilter) {
+        goToPage(0);
+    } else if (indices.length) {
+        goToPage(indices[0]);
+    }
+}
+
+function endBtn() {
+    const indices = matchedIndices();
+    if (!appliedFilter) {
+        goToPage(total_examples - 1);
+    } else if (indices.length) {
+        goToPage(indices[indices.length - 1]);
+    }
+}
+
+function prevBtn() {
+    appliedFilter ? stepMatched(-1) : goToPage(current_example_idx - 1);
+}
+
+function nextBtn() {
+    appliedFilter ? stepMatched(1) : goToPage(current_example_idx + 1);
+}
+
+function randomBtn() {
+    const indices = matchedIndices();
+    if (!appliedFilter) {
+        goToPage(randInt(total_examples - 1));
+    } else if (indices.length) {
+        goToPage(indices[randInt(indices.length)]);
+    }
+}
+
+// The names toggle: the same condition keys with the other labels (nothing is dropped).
+function relabelFilter() {
+    if (filterSchemaRaw) {
+        applySchemaLabels();
+        updateStaleMarker();
+    }
+    renderMatchList();
+}
+
+// The match list: one row per match of the open example.
+function renderMatchList() {
+    const details = currentMatches();
+    const list = $("#browse-match-list").empty();
+    if (!appliedFilter || details.length === 0) {
+        list.hide();
+        return;
+    }
+    const group = $("<div>", { class: "list-group browse-match-rows" });
+    details.forEach((detail, i) => {
+        const text = MatchHighlights.label(detail, filterSchema, { annotatorLabel: (annotator) => AnnotatorColumns.text(annotator) });
+        const row = $("<button>", { type: "button", class: "list-group-item list-group-item-action py-1 small browse-match-row" })
+            .attr("data-match", i)
+            .text(`${i + 1}. ${text}`);
+        row.on("click", () => focusMatch(i));
+        group.append(row);
+    });
+    list.append(group).show();
+}
+
+function cardsOf(setup_id, column_id = null) {
+    return $(".output-box").filter(function () {
+        return $(this).attr("data-setup-id") === setup_id && (column_id === null || $(this).attr("data-ann-col") === column_id);
+    });
+}
+
+function outputText(setup_id) {
+    return (window.generated_outputs || []).find((o) => o.setup_id === setup_id)?.output ?? "";
+}
+
+// Marks one match in an output card: through the pieces of the card's text when it has them (rendered text or
+// span atoms), else by searching its text nodes.
+function markInCard(card, match, rawText) {
+    let source = null;
+    const segments = card.find(".out-placeholder").data("segments");
+    if (segments) {
+        source = { rawText: rawText, pieces: MatchHighlights.piecesFromSegments(segments) };
+    } else {
+        const pieces = MatchHighlights.piecesFromAtoms(card[0]);
+        if (pieces.length) {
+            source = { rawText: rawText, pieces: pieces };
+        }
+    }
+    MatchHighlights.mark(card[0], [match], source);
+}
+
+function markDetail(detail, focus) {
+    const text = detail.matched_text || "";
+    const columns = Array.from(current_columns.values());
+    const setup_id = detail.setup_id;
+    if (detail.target === "input" || detail.target === "part") {
+        if (text) {
+            MatchHighlights.mark(document.getElementById("examplearea"), [{ text: text, kind: "text", focus: focus }]);
+        }
+    } else if (detail.target === "output") {
+        if (text) {
+            cardsOf(setup_id).each(function (i) {
+                markInCard($(this), { text: text, kind: "text", focus: focus && i === 0 }, outputText(setup_id));
+            });
+        }
+    } else if (detail.target === "span") {
+        const column = BrowseFilters.columnForDetail(detail, columns);
+        const spanText = detail.span_text || text;
+        if (column && spanText) {
+            const match = { text: spanText, kind: "span", start: detail.start, focus: focus };
+            cardsOf(setup_id, column).each(function () {
+                markInCard($(this), match, outputText(setup_id));
+            });
+        }
+    } else if (detail.target === "slider") {
+        const column = BrowseFilters.columnForDetail(detail, columns);
+        cardsOf(setup_id, column).find(".browse-slider-row").filter(function () {
+            return $(this).attr("data-slider-label") === detail.slider_label;
+        }).each(function () {
+            MatchHighlights.mark(this, [{ kind: "slider", focus: focus }]);
+        });
+    } else if (detail.target === "annotation") {
+        const column = BrowseFilters.columnForDetail(detail, columns);
+        cardsOf(setup_id, column).each(function () {
+            MatchHighlights.mark(this, [{ kind: "box", focus: focus }]);
+        });
+    } else if (detail.target === "setup" && setup_id) {
+        cardsOf(setup_id, "original").each(function () {
+            MatchHighlights.mark(this, [{ kind: "box", focus: focus }]);
+        });
+    }
+}
+
+// Draws the matches of the open example (the one at `focusIndex`, if any, as the focus) and clears the old marks.
+function drawHighlights(focusIndex) {
+    MatchHighlights.clear(document.getElementById("examplearea"));
+    MatchHighlights.clear(document.getElementById("outputarea"));
+    if (!appliedFilter || !exampleLoaded) {
+        return;
+    }
+    currentMatches().forEach((detail, i) => markDetail(detail, i === focusIndex));
+}
+
+// A click on a match: shows the annotator's column, expands the card, marks the match as the focus and scrolls to it.
+function focusMatch(index) {
+    const detail = currentMatches()[index];
+    if (!detail) {
+        return;
+    }
+    const columnId = BrowseFilters.columnForDetail(detail, Array.from(current_columns.values()));
+    if (columnId !== null) {
+        const button = $(".btn-ann-select").filter(function () {
+            return $(this).attr("data-ann") === columnId;
+        });
+        if (button.length && !button.hasClass("active")) {
+            setColumnButton(button, true);
+            updateDisplayedAnnotations();
+        }
+    }
+    drawHighlights(index);
+    $(".browse-match-row").removeClass("active").filter(function () {
+        return Number($(this).attr("data-match")) === index;
+    }).addClass("active");
+
+    const target = document.querySelector("#examplearea .match-focus, #outputarea .match-focus");
+    if (!target) {
+        return;
+    }
+    const body = $(target).closest(".output-box").find(".card-body")[0];
+    if (body && !body.classList.contains("show")) {
+        new bootstrap.Collapse(body, { toggle: false }).show();
+        collapsed_boxes = collapsed_boxes.filter((id) => id !== body.id);
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// Page load with `filters` in the URL: the filter is applied first, then the example is opened (the one named by
+// `example_idx` when it is a match, else the first match).
+function startWithFilter(start, urlFilter) {
+    const { dataset, split } = start;
+    $("#dataset-select").val(dataset);
+    $("#split-select").empty();
+    for (const s of datasets[dataset].splits) {
+        $("#split-select").append(`<option value="${s}">${s}</option>`);
+    }
+    $("#split-select").val(split);
+    filterScope = JSON.stringify([dataset, split]);
+    const open = (example_idx) => changeExample(dataset, split, example_idx);
+
+    loadFilterSchema(dataset, split).always(() => {
+        browseFilter.setConditions(urlFilter.conditions);
+        $("#browse-filter-mode").val(urlFilter.mode);
+        const filter = editedFilter();
+        if (filter.conditions.length < urlFilter.conditions.length) {
+            setFilterStatus("Some conditions were ignored: this dataset has no such fields.");
+        }
+        if (!filter.conditions.length) {
+            open(start.example_idx);
+            updateStaleMarker();
+            return;
+        }
+        runFilter(dataset, split, filter)
+            .done((data) => {
+                if (!data.success) {
+                    open(start.example_idx);
+                    return;
+                }
+                storeApplied(filter, data.rows);
+                const picked = BrowseFilters.pickExample(data.rows.filter((r) => String(r.split) === String(split)), start.example_idx);
+                open(picked ?? start.example_idx);
+            })
+            .fail((xhr) => {
+                setFilterStatus(filterError(xhr), true);
+                open(start.example_idx);
+            });
+    });
+}
+
+// The back and forward buttons: the filter of the URL becomes the applied one before its example opens.
+function restoreFilterFromUrl(dataset, split) {
+    const urlFilter = BrowseFilters.parse(window.location.search);
+    if (BrowseFilters.same(urlFilter, appliedFilter)) {
+        return $.Deferred().resolve().promise();
+    }
+    if (!urlFilter) {
+        browseFilter.clear();
+        $("#browse-filter-mode").val("all");
+        appliedFilter = null;
+        matchRows = [];
+        updateStaleMarker();
+        return $.Deferred().resolve().promise();
+    }
+    browseFilter.setConditions(urlFilter.conditions);
+    $("#browse-filter-mode").val(urlFilter.mode);
+    return runFilter(dataset, split, urlFilter).done((data) => {
+        if (data.success) {
+            storeApplied(urlFilter, data.rows);
+            updateStaleMarker();
+        }
+    });
+}
+
+$("#browse-apply-filters").on("click", applyFilters);
+$("#browse-reset-filters").on("click", resetFilters);
+$("#browse-filter-mode").on("change", updateStaleMarker);
+browseFilter = ConditionFilter.create(document.getElementById("browse-filter-conditions"), {
+    schema: filterSchema,
+    onChange: updateStaleMarker,
+});

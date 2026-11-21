@@ -123,6 +123,32 @@
   {% endif %}
 
   <div class="large-container container">
+    <div class="border rounded p-2 mt-3 mb-2" id="browse-filter-panel">
+      <div class="d-flex align-items-end justify-content-between gap-2 flex-wrap">
+        <div>
+          <label class="form-label small mb-1" for="browse-filter-mode">Filters</label>
+          <select class="form-select form-select-sm" id="browse-filter-mode">
+            <option value="all">Match all</option>
+            <option value="any">Match any</option>
+          </select>
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          <span class="d-flex flex-column align-items-end">
+            <span class="small fw-bold" id="browse-filter-count"></span>
+            <span class="small text-warning-emphasis" id="browse-filter-stale" style="display: none;">Unsaved filter changes</span>
+          </span>
+          <span class="small text-danger" id="browse-filter-status"></span>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal"
+            data-bs-target="#browse-filter-help-modal" title="How Browse filters work">
+            <i class="fa fa-question-circle"></i> Help
+          </button>
+          <button type="button" class="btn btn-sm btn-primary" id="browse-apply-filters">Apply</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="browse-reset-filters">Reset</button>
+        </div>
+      </div>
+      <div class="mt-2" id="browse-filter-conditions"></div>
+      <div class="mt-2" id="browse-match-list" style="display: none;"></div>
+    </div>
     <div class="row">
 
       <div class="split col-12">
@@ -204,6 +230,38 @@
     </div>
   </div>
 
+  <div class="modal fade" id="browse-filter-help-modal" tabindex="-1" aria-labelledby="browse-filter-help-title"
+    aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="browse-filter-help-title">How filters work</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <ul>
+            <li>Filters apply to the selected dataset and split. With <em>Match all</em> an example is kept when all
+              conditions are true; with <em>Match any</em> one true condition is enough.</li>
+            <li>With <em>Match all</em>, conditions about annotations (span fields, annotator, annotation state,
+              slider) must be true in the same annotation. <em>Match any</em> checks every condition on its own.</li>
+            <li>Span conditions in the same span group must match the same span. Example: <em>Span category is
+              Incorrect</em> and <em>Span reason contains date</em> in Group 1 keep examples with one Incorrect span
+              whose reason mentions a date.</li>
+            <li>Text matching ignores case. <em>matches regex</em> takes a regular expression; <code>\bdate\b</code>
+              matches the word "date" but not "update".</li>
+            <li><em>Any text</em> searches the input, the outputs, span texts and reasons, and text fields.</li>
+            <li>The annotation state <em>nothing marked</em> is an annotation that was finished without marking
+              anything.</li>
+            <li>Navigation moves through the matched examples; the list under the filter shows the matches in the
+              current example; click one to jump to it.</li>
+            <li>The URL keeps the applied filter, so the view can be shared.</li>
+            <li>Annotators appear under their alias unless you may see names and switch them on.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="modal fade" id="info-modal" tabindex="-1">
     <div class="modal-dialog">
       <div class="modal-content">
@@ -238,6 +296,9 @@
 <script src="{{ host_prefix }}/static/js/utils.js"></script>
 <script src="{{ host_prefix }}/static/js/lib/mdast-gfm.bundle.js"></script>
 <script src="{{ host_prefix }}/static/js/output-renderers.js"></script>
+<script src="{{ host_prefix }}/static/js/match-highlights.js"></script>
+<script src="{{ host_prefix }}/static/js/condition-filter.js"></script>
+<script src="{{ host_prefix }}/static/js/browse-filters.js"></script>
 <script src="{{ host_prefix }}/static/js/citations.js"></script>
 <script src="{{ host_prefix }}/static/js/span-reasons.js"></script>
 <script src="{{ host_prefix }}/static/js/span-annotator.js"></script>
