@@ -179,6 +179,33 @@ def test_any_text_reports_a_hit_in_a_part_once_at_the_part():
     assert targets.count("part") == 1 and "input" not in targets
 
 
+def test_contains_word_finds_whole_words_only():
+    m = querying._Matcher()
+    assert m.text("Roztažením se", "word", "žen") is False
+    assert m.text("Práva žen.", "word", "ŽEN") is True
+    assert m.matched_text("roztažením a žen", "word", "žen") == "žen"
+    assert m.hits("žena, žen, roztažením žen", "word", "žen") == [(6, 9), (22, 25)]
+    assert m.text("anything", "word", "  ") is False
+
+
+def test_any_text_lists_an_output_hit_under_a_span_once():
+    m = querying._Matcher()
+    sub = {"campaign_id": "c", "annotator_key": "a1", "annotator_group": 0, "setup_id": "s"}
+    row = {"outputs": [{"setup_id": "s", "text": "the castle stands"}], "parts": {}}
+    span = {"span_text": "castle", "category": "X", "start": 4}
+    blocks = [
+        ("output", "the castle stands", {"setup_id": "s"}, None),
+        ("span", "castle", dict(span), sub),
+        ("span", "castle by the river", {**span, "reason": "castle by the river"}, sub),
+    ]
+    details = querying._any_text_details(m, row, blocks, condition("any_text", "contains", "castle"))
+    assert [d["target"] for d in details] == ["span"]
+    row["outputs"][0]["text"] = "the castle stands by a castle"
+    blocks[0] = ("output", row["outputs"][0]["text"], {"setup_id": "s"}, None)
+    details = querying._any_text_details(m, row, blocks, condition("any_text", "contains", "castle"))
+    assert [d["target"] for d in details] == ["output", "span"], "the second castle is not under a span"
+
+
 def test_matched_text_keeps_its_place_when_casefold_changes_the_length():
     # "\ufb01" (the fi ligature) folds to two characters; the hit after it must not shift
     assert querying.find_folded("o\ufb01ce na revoluce, se", "se") == (18, 20)
@@ -382,6 +409,7 @@ def test_schema_options_are_values_with_keys_and_states():
     assert [o["value"] for o in fields["span_category"]["options"]] == ["Incorrect", "Unclear"]
     assert [op["name"] for op in fields["span_text"]["ops"]] == [
         "contains",
+        "word",
         "not_contains",
         "regex",
         "missing",

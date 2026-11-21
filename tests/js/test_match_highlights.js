@@ -60,6 +60,18 @@ test('a match across Markdown formatting is marked through the source', () => {
     div.remove();
 });
 
+test('a word match skips hits inside longer words', () => {
+    const plain = box('<p>Roztažením žen a ženy</p>');
+    assertEqual(MH.mark(plain, [{ text: 'žen', kind: 'text', word: true }]), 1, 'text nodes');
+    MH.clear(plain);
+    assertEqual(MH.mark(plain, [{ text: 'žen', kind: 'text' }]), 3, 'without word: every hit');
+    plain.remove();
+    const { div, source } = staticOutput('Roztažením **žen** a ženy');
+    assertEqual(MH.mark(div, [{ text: 'žen', kind: 'text', word: true }], source), 1, 'through the source');
+    assertEqual(marks(div).join(''), 'žen');
+    div.remove();
+});
+
 test('a span with start marks one of two equal texts', () => {
     const { div, source } = staticOutput('red and red', 'plain');
     assertEqual(MH.mark(div, [{ text: 'red', kind: 'span', start: 8 }], source), 1);

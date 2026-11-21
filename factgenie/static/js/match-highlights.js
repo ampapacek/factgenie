@@ -99,7 +99,17 @@ const MatchHighlights = {
         if (match.kind === 'span' && Number.isInteger(match.start)) {
             return [{ start: match.start, end: match.start + this._length(match.text) }];
         }
-        return SpanRenderers.findText(rawText, match.text);
+        const ranges = SpanRenderers.findText(rawText, match.text);
+        if (!match.word) {
+            return ranges;
+        }
+        const chars = Array.from(String(rawText ?? ''));
+        return ranges.filter(r => !this._isWordChar(chars[r.start - 1]) && !this._isWordChar(chars[r.end]));
+    },
+
+    // A letter, digit, mark or underscore: what "contains word" must not find right before or after a hit.
+    _isWordChar(char) {
+        return char !== undefined && /[\p{L}\p{N}\p{M}_]/u.test(char);
     },
 
     _markInSource(match, source, className) {
@@ -151,7 +161,10 @@ const MatchHighlights = {
             const lowered = node.data.toLowerCase();
             let index = lowered.indexOf(needle);
             while (index >= 0) {
-                found.push({ node, index });
+                const whole = !match.word || (!this._isWordChar(node.data[index - 1]) && !this._isWordChar(node.data[index + needle.length]));
+                if (whole) {
+                    found.push({ node, index });
+                }
                 index = lowered.indexOf(needle, index + needle.length);
             }
         }
@@ -262,6 +275,9 @@ const MatchHighlights = {
             text = [fieldLabel, opLabel, value].filter(Boolean).join(' ');
         }
         const parts = [text];
+        if (detail.target === 'span' && detail.reason !== undefined) {
+            parts.push('in the span reason');
+        }
         if (detail.field === 'any_text') {
             const where = { input: 'in the input', part: `in input part ${detail.part || ''}`.trim(), output: 'in the output', annotation: 'in a text field' }[detail.target];
             if (where) {

@@ -30,6 +30,7 @@ STATE_LABELS = {"empty": "nothing marked"}  # the UI label of a state; the value
 
 OP_LABELS = {
     "contains": "contains",
+    "word": "contains word",
     "not_contains": "does not contain",
     "regex": "matches regex",
     "missing": "is missing",
@@ -39,8 +40,8 @@ OP_LABELS = {
 }
 SLIDER_OP_LABELS = {"eq": "=", "lt": "<", "gt": ">", "lte": "≤", "gte": "≥", "missing": "is missing"}
 
-TEXT_OPS = ("contains", "not_contains", "regex", "missing", "not_missing")
-ANY_TEXT_OPS = ("contains", "not_contains")
+TEXT_OPS = ("contains", "word", "not_contains", "regex", "missing", "not_missing")
+ANY_TEXT_OPS = ("contains", "word", "not_contains")
 # choice fields: a known value (is, is not) or a typed value (is, is not, contains, does not contain, regex)
 CHOICE_OPS = ("eq", "neq", "contains", "not_contains", "regex")
 SLIDER_OPS = tuple(SLIDER_OP_LABELS)
@@ -410,6 +411,31 @@ class _Matcher:
                 raise QueryError(f"Invalid regex {pattern!r}: {exc}") from exc
         return self.regexes[pattern]
 
+    def word(self, query):
+        """The pattern of a whole word or phrase (no letter or digit right before or after), or None when empty."""
+        query = _text(query).strip()
+        if not query:
+            return None
+        return self.regex(r"(?<!\w)" + re.escape(query) + r"(?!\w)")
+
+    def hits(self, value, op, query):
+        """`(start, end)` of every hit in one text (contains, word, regex)."""
+        text = _text(value)
+        if op == "regex":
+            return [m.span() for m in self.regex(_text(query)).finditer(text) if m.end() > m.start()]
+        if op == "word":
+            regex = self.word(query)
+            return [m.span() for m in regex.finditer(text)] if regex else []
+        if op == "contains":
+            found, rest, offset = [], text, 0
+            while True:
+                hit = find_folded(rest, _text(query))
+                if not hit:
+                    return found
+                found.append((offset + hit[0], offset + hit[1]))
+                rest, offset = rest[hit[1] :], offset + hit[1]
+        return []
+
     def text(self, values, op, query):
         """Whether the texts match (a list: any for positive ops, all for negative ops)."""
         texts = [_text(v) for v in (values if isinstance(values, list) else [values])]
@@ -421,6 +447,9 @@ class _Matcher:
         if op == "regex":
             regex = self.regex(_text(query))
             return any(regex.search(t) for t in present)
+        if op == "word":
+            regex = self.word(query)
+            return regex is not None and any(regex.search(t) for t in present)
         needle = _text(query).casefold()
         folded = [t.casefold() for t in texts]
         if op == "contains":
@@ -442,8 +471,8 @@ class _Matcher:
             return text[found[0] : found[1]] if found else ""
         if op == "eq":
             return text if text.casefold() == _text(query).casefold() else ""
-        if op == "regex":
-            match = self.regex(_text(query)).search(text)
+        if op in ("regex", "word"):
+            match = (self.regex(_text(query)) if op == "regex" else self.word(query)).search(text)
             return match.group(0) if match else ""
         return ""
 
@@ -581,6 +610,39 @@ def _blocks(row):
     return blocks
 
 
+def _any_text_details(m, row, blocks, condition):
+    """The "Any text" details of one row, each hit listed once.
+
+    A hit inside a part is not listed again for the whole input; a span whose text and reason both match is listed
+    once; an output is listed only when it has a hit that no matching span of that output covers.
+    """
+    op, value = condition["op"], condition["value"]
+    in_part = any(target == "part" and m.text(text, op, value) for target, text, _, _ in blocks)
+    details, seen_spans, covered = [], set(), {}
+    for target, text, extra, sub in blocks:
+        if target == "input" and in_part or not m.text(text, op, value):
+            continue
+        if target == "span":
+            key = (sub["campaign_id"], sub["annotator_key"], sub["annotator_group"], sub["setup_id"], extra["start"])
+            if key in seen_spans:
+                continue
+            seen_spans.add(key)
+            start = _int_or_none(extra["start"])
+            if "reason" not in extra and start is not None:
+                covered.setdefault(sub["setup_id"], []).append((start, start + len(text)))
+        detail = _detail(condition, target, sub, m.matched_text(text, op, value))
+        detail.update(extra)
+        details.append(detail)
+
+    def uncovered(detail):
+        out = next((o for o in row["outputs"] if o["setup_id"] == detail["setup_id"]), None)
+        spans = covered.get(detail["setup_id"], [])
+        hits = m.hits(out["text"], op, value) if out else []
+        return not hits or any(not any(s <= a and b <= e for s, e in spans) for a, b in hits)
+
+    return [d for d in details if d["target"] != "output" or uncovered(d)]
+
+
 def _row_condition_details(m, row, condition):
     """Details of one example-level condition, or None. Annotation fields look at any submission."""
     name, op, value = condition["field"], condition["op"], condition["value"]
@@ -630,16 +692,7 @@ def _row_condition_details(m, row, condition):
             return None
         if op in NEGATIVE_OPS:
             return [_detail(condition, "example")]
-        details = []
-        in_part = any(target == "part" and m.text(text, op, value) for target, text, _, _ in blocks)
-        for target, text, extra, sub in blocks:
-            if target == "input" and in_part:
-                continue
-            if m.text(text, op, value):
-                detail = _detail(condition, target, sub, m.matched_text(text, op, value))
-                detail.update(extra)
-                details.append(detail)
-        return details
+        return _any_text_details(m, row, blocks, condition)
 
     return None
 

@@ -247,8 +247,8 @@
             <li>Span conditions in the same span group must match the same span. Example: <em>Span category is
               Incorrect</em> and <em>Span reason contains date</em> in Group 1 keep examples with one Incorrect span
               whose reason mentions a date.</li>
-            <li>Text matching ignores case. <em>matches regex</em> takes a regular expression; <code>\bdate\b</code>
-              matches the word "date" but not "update".</li>
+            <li>Text matching ignores case. <em>contains word</em> finds whole words only: "date" matches "a date" but
+              not "update". <em>matches regex</em> takes a regular expression.</li>
             <li><em>Any text</em> searches the input, the outputs, span texts and reasons, and text fields.</li>
             <li>The annotation state <em>nothing marked</em> is an annotation that was finished without marking
               anything.</li>
