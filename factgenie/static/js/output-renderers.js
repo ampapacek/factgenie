@@ -475,25 +475,42 @@ const SpanRenderers = {
     },
 
     // Renders text without atoms (the Browse box without annotations).
-    // Returns { root, problems }, where problems lists failed unit checks.
+    // Returns { root, problems, segments }: problems lists failed unit checks;
+    // segments maps the shown text back to raw offsets,
+    // [{ element, units: [{ start, end, from, to }] }], where each element is
+    // a span with one text node and from/to are offsets into its text.
     renderStatic(rawText, format = 'plain', options = {}) {
         const rendered = this.render(rawText, format, options);
+        const segments = [];
         let lastContainer = null;
-        let textNode = null;
+        let segment = null;
+        let text = '';
+        const flush = () => {
+            if (segment) {
+                segment.element.textContent = text;
+            }
+        };
         rendered.units.forEach(unit => {
             if (unit.display === '\n') {
+                flush();
                 unit.container.append(document.createElement('br'));
-                textNode = null;
+                segment = null;
                 return;
             }
-            if (unit.container !== lastContainer || !textNode) {
-                textNode = document.createTextNode('');
-                unit.container.append(textNode);
+            if (unit.container !== lastContainer || !segment) {
+                flush();
+                segment = { element: document.createElement('span'), units: [] };
+                text = '';
+                unit.container.append(segment.element);
+                segments.push(segment);
             }
-            textNode.data += unit.display;
+            const from = text.length;
+            text += unit.display;
+            segment.units.push({ start: unit.start, end: unit.end, from, to: text.length });
             lastContainer = unit.container;
         });
-        return { root: rendered.root, problems: this.checkUnits(rendered) };
+        flush();
+        return { root: rendered.root, problems: this.checkUnits(rendered), segments };
     },
 
     // Checks of the units of a rendering: they lie inside the text, are in
