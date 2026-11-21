@@ -14,11 +14,17 @@ import pandas as pd
 import requests
 from natsort import natsorted
 
+from factgenie import example_parts
 from factgenie.datasets.dataset import Dataset
 from factgenie.utils import resumable_download
 
 
 class BasicDataset(Dataset):
+    def get_parts(self, example):
+        if self.has_part_fields:
+            return example_parts.field_parts(example, self.part_config["parts"], self.part_config["id_field"])
+        return super().get_parts(example)
+
     @classmethod
     def download(
         cls,
@@ -97,6 +103,8 @@ class PlainTextDataset(BasicDataset):
 
 
 class JSONDataset(BasicDataset):
+    has_part_fields = True
+
     def load_examples(self, split, data_path):
         examples_path = data_path / f"{split}.json"
 
@@ -121,6 +129,8 @@ class JSONDataset(BasicDataset):
 
 
 class JSONLDataset(BasicDataset):
+    has_part_fields = True
+
     def load_examples(self, split, data_path):
         examples = []
 
@@ -143,6 +153,8 @@ class JSONLDataset(BasicDataset):
 
 
 class CSVDataset(BasicDataset):
+    has_part_fields = True
+
     def load_examples(self, split, data_path):
         # load the corresponding CSV file
         # each example will be a key-value pair where the key is the column name and the value is the value in the row
@@ -196,3 +208,6 @@ class HTMLDataset(BasicDataset):
 
     def render(self, example):
         return example
+
+    def get_parts(self, example):
+        return example_parts.html_parts(example)

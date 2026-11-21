@@ -92,3 +92,85 @@ def test_old_marker_name_is_not_in_the_code():
     root = Path(ep.__file__).parent
     offenders = [str(p) for p in root.rglob("*") if p.suffix in (".py", ".js", ".html") and old in p.read_text()]
     assert offenders == []
+
+
+# -- the Dataset methods
+
+import json
+import logging
+
+from factgenie.datasets import basic
+from factgenie.datasets import dataset as dataset_module
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(dataset_module, "INPUT_DIR", tmp_path)
+    return tmp_path
+
+
+def write_html(data_dir, name, split, ids):
+    folder = data_dir / name / split
+    folder.mkdir(parents=True)
+    for i, example_id in enumerate(ids):
+        marker = f'<meta name="example-id" content="{example_id}">' if example_id else ""
+        (folder / f"{i}.html").write_text(
+            f"<html><head>{marker}</head><body><div data-part='A'>t{i}</div></body></html>"
+        )
+
+
+def test_find_example_by_id_in_html_splits(data_dir):
+    write_html(data_dir, "d", "train", ["a", "b", None])
+    write_html(data_dir, "d", "dev", ["c", "b"])
+    data = basic.HTMLDataset("d", splits=["train", "dev"])
+    assert data.find_example_by_id("train", "b") == 1
+    assert data.find_example_by_id("dev", "b") == 1
+    assert data.find_example_by_id("dev", "c") == 0
+    assert data.find_example_by_id("dev", "a") is None
+    assert data.find_example_by_id("test", "a") is None
+    assert data.find_example_by_id("dev", None) is None
+
+
+def test_find_example_by_id_first_of_a_repeated_id_wins(data_dir):
+    write_html(data_dir, "d", "train", ["x", "x"])
+    assert basic.HTMLDataset("d", splits=["train"]).find_example_by_id("train", "x") == 0
+
+
+def test_find_example_by_id_in_a_json_dataset(data_dir):
+    (data_dir / "j").mkdir()
+    (data_dir / "j" / "train.json").write_text(json.dumps([{"key": 10, "a": "x"}, {"key": 11, "a": "y"}]))
+    data = basic.JSONDataset("j", splits=["train"], id_field="key", parts=["a"])
+    assert data.find_example_by_id("train", "11") == 1
+    assert data.find_example_by_id("train", 11) == 1
+    assert data.get_parts(data.get_example("train", 0)) == {"id": "10", "texts": {"a": "x"}}
+
+
+def test_csv_dataset_numeric_id(data_dir):
+    (data_dir / "c").mkdir()
+    (data_dir / "c" / "train.csv").write_text("key,a\n5,x\n6,\n")
+    data = basic.CSVDataset("c", splits=["train"], id_field="key", parts=["a"])
+    assert data.find_example_by_id("train", "6") == 1
+    assert data.get_parts(data.get_example("train", 1)) == {"id": "6", "texts": {}}
+
+
+def test_jsonl_dataset_parts(data_dir):
+    (data_dir / "l").mkdir()
+    (data_dir / "l" / "train.jsonl").write_text('{"k": "u1", "a": "x"}\n')
+    data = basic.JSONLDataset("l", splits=["train"], id_field="k", parts=["a"])
+    assert data.get_parts(data.get_example("train", 0)) == {"id": "u1", "texts": {"a": "x"}}
+
+
+def test_plain_text_dataset_has_no_parts(data_dir):
+    (data_dir / "p").mkdir()
+    (data_dir / "p" / "train.txt").write_text("one\ntwo\n")
+    data = basic.PlainTextDataset("p", splits=["train"], parts=["a"], id_field="k")
+    assert data.get_parts("one") == {"id": None, "texts": {}}
+    assert data.find_example_by_id("train", "one") is None
+
+
+def test_part_keys_on_an_html_dataset_are_ignored_with_a_warning(data_dir, caplog):
+    write_html(data_dir, "d", "train", ["a"])
+    with caplog.at_level(logging.WARNING, logger="factgenie"):
+        data = basic.HTMLDataset("d", splits=["train"], parts=["A"])
+    assert data.part_config["parts"] == []
+    assert "parts: ignored" in caplog.text
