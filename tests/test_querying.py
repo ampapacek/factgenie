@@ -26,7 +26,7 @@ INPUTS = {
 }
 
 # the real IDs live only in the tables (as M6 has them); the matcher must never return them
-REAL_IDS = {"a1": "alice.real", "a2": "bob.real", "a3": "Žofie.real"}
+REAL_IDS = {"a1": "alice.real", "a2": "bob.real", "a3": "Zoë.real"}
 
 
 def submission(example_idx, key, setup_id="rag", split="test", state="done", spans=(), sliders=(), **extra):

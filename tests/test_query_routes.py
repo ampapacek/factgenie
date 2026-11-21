@@ -12,7 +12,7 @@ from factgenie.annotators import Registry
 from factgenie.app import app
 
 DATASETS = {"demo": {"enabled": True}, "secret": {"enabled": True, "hidden_from_regular_users": True}}
-REAL_IDS = ("real.person.one", "Žofie.real")
+REAL_IDS = ("real.person.one", "Zoë.real")
 
 
 class FakeDataset:
@@ -165,7 +165,7 @@ def test_logged_in_viewer_gets_alias_as_well(setup):
     options = annotator_options(setup)
     assert options["human/a1"]["label"] == "real.person.one" and options["human/a1"]["alias"] == "Annotator 1"
     detail = run(setup, [{"field": "annotator", "op": "eq", "value": "human/a2"}]).get_json()["rows"][0]["matches"][0]
-    assert detail["annotator"] == {"campaign_id": "human", "key": "a2", "label": "Žofie.real", "alias": "Annotator 2"}
+    assert detail["annotator"] == {"campaign_id": "human", "key": "a2", "label": "Zoë.real", "alias": "Annotator 2"}
 
 
 def test_no_response_carries_a_real_id_where_m4_says_no(setup):
@@ -181,9 +181,9 @@ def test_no_response_carries_a_real_id_where_m4_says_no(setup):
 
 
 def test_free_text_on_annotator_does_not_search_hidden_ids(setup):
-    hidden = [{"field": "annotator", "op": "contains", "value": "zofie"}]
+    hidden = [{"field": "annotator", "op": "contains", "value": "zoe"}]
     assert run(setup, hidden, campaigns=["human"]).get_json()["count"] == 0
-    by_id = [{"field": "annotator", "op": "contains", "value": "Žofie"}]
+    by_id = [{"field": "annotator", "op": "contains", "value": "Zoë"}]
     assert run(setup, by_id, campaigns=["human"]).get_json()["count"] == 0
     by_alias = [{"field": "annotator", "op": "contains", "value": "annotator 2"}]
     assert run(setup, by_alias, campaigns=["human"]).get_json()["count"] == 1

@@ -16,7 +16,7 @@ ROWS = [
     # example_idx, batch_idx, annotator_id, status
     (0, 0, "ann.one", "finished"),
     (1, 0, "ann.one", "finished"),
-    (2, 1, "Žofie", "assigned"),
+    (2, 1, "Zoë", "assigned"),
     (3, 1, "", "free"),
 ]
 
@@ -80,7 +80,7 @@ def campaign(tmp_path):
     metadata = make_campaign(tmp_path)
     registry = Registry(str(tmp_path))
     registry.register("ann.one")
-    registry.register("Žofie")
+    registry.register("Zoë")
     write_records(
         tmp_path,
         "batch-0.jsonl",
@@ -89,7 +89,7 @@ def campaign(tmp_path):
             record(1, "ann.one", skipped=True, skip_reason="unreadable"),
         ],
     )
-    write_records(tmp_path, "batch-1.jsonl", [record(2, "Žofie", sliders=[{"label": "Fluency", "value": 3}])])
+    write_records(tmp_path, "batch-1.jsonl", [record(2, "Zoë", sliders=[{"label": "Fluency", "value": 3}])])
     at.drop(tmp_path)
     yield SimpleNamespace(dir=tmp_path, metadata=metadata, registry=registry)
     at.drop(tmp_path)
@@ -180,7 +180,7 @@ def test_cache_miss_after_a_write_of_another_size_in_the_same_second(campaign):
     first = build(campaign)
     path = campaign.dir / "files" / "batch-1.jsonl"
     st = os.stat(path)
-    write_records(campaign.dir, "batch-1.jsonl", [record(2, "Žofie", text_fields=[{"label": "c", "value": "ok"}])])
+    write_records(campaign.dir, "batch-1.jsonl", [record(2, "Zoë", text_fields=[{"label": "c", "value": "ok"}])])
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
     second = build(campaign)
     assert second is not first
