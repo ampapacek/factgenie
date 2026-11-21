@@ -529,6 +529,39 @@ const SpanRenderers = {
         return problems;
     },
 
+    // Case-insensitive matches of `needle` in `rawText` as code-point ranges
+    // [{ start, end }], i.e. in the offsets of atoms and annotations. An
+    // empty needle finds nothing.
+    findText(rawText, needle) {
+        const loweredNeedle = String(needle ?? '').toLowerCase();
+        if (!loweredNeedle) {
+            return [];
+        }
+        // UTF-16 offset in the lowered text -> code-point offset in the raw text
+        const starts = new Map();
+        let haystack = '';
+        Array.from(String(rawText ?? '')).forEach((char, index) => {
+            starts.set(haystack.length, index);
+            haystack += char.toLowerCase();
+        });
+        starts.set(haystack.length, starts.size);
+        const ranges = [];
+        let searchFrom = 0;
+        while (searchFrom <= haystack.length) {
+            const index = haystack.indexOf(loweredNeedle, searchFrom);
+            if (index < 0) {
+                break;
+            }
+            const start = starts.get(index);
+            const end = starts.get(index + loweredNeedle.length);
+            if (start !== undefined && end !== undefined) {
+                ranges.push({ start, end });
+            }
+            searchFrom = index + loweredNeedle.length;
+        }
+        return ranges;
+    },
+
     // Values of `citation_display`; citations.js draws them.
     CITATION_DISPLAYS: ['superscript', 'none'],
 

@@ -355,6 +355,22 @@ test('a static rendering shows the units without atoms', () => {
     assertEqual(div.querySelectorAll('br').length, 1, 'line break');
 });
 
+test('findText finds every case-insensitive hit in code points', () => {
+    const find = (text, needle) => window.SpanRenderers.findText(text, needle);
+    assertEqual(find('Date and DATE and date', 'date'), [{ start: 0, end: 4 }, { start: 9, end: 13 }, { start: 18, end: 22 }]);
+    assertEqual(find('aaaa', 'aa'), [{ start: 0, end: 2 }, { start: 2, end: 4 }], 'no overlapping hits');
+    assertEqual(find('nothing here', 'missing'), []);
+    assertEqual(find('some text', ''), [], 'empty needle');
+    assertEqual(find(null, 'x'), [], 'no text');
+});
+
+test('findText counts non-ASCII and astral characters as one', () => {
+    const find = (text, needle) => window.SpanRenderers.findText(text, needle);
+    assertEqual(find('Crème brûlée', 'BRÛLÉE'), [{ start: 6, end: 12 }]);
+    assertEqual(find('a 😀 b 😀 c', 'b'), [{ start: 4, end: 5 }]);
+    assertEqual(find('a 😀 b', '😀 b'), [{ start: 2, end: 5 }]);
+});
+
 function loadPageFunction(file, name) {
     const source = readStatic(file);
     const match = source.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
