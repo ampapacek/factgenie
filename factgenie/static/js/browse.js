@@ -1,6 +1,7 @@
 var current_example_idx = 0;
 var current_example_id = null;
-var selected_campaigns = [];
+var selected_columns = [];
+var current_columns = new Map();
 var collapsed_boxes = [];
 const DEFAULT_SPLIT_SIZES = [66, 33];
 const SPLIT_STORAGE_KEY = "factgenie:splitSizes";
@@ -145,25 +146,53 @@ function changeExample(dataset, split, example_idx) {
 }
 
 
-function createOutputBox(content, exampleLevelFields, annId, setup_id) {
-    var card = $('<div>', { class: `card output-box generated-output-box box-${setup_id} box-${annId} box-${setup_id}-${annId}` });
+// A column ID ("<campaign>/<key>") is data: it is never put into a selector. Where an element ID is needed it is
+// made of word characters only.
+function columnDomId(columnId) {
+    return columnId.replace(/[^A-Za-z0-9_-]/g, (c) => `_${c.charCodeAt(0).toString(16)}`);
+}
 
-    var annotationBadge = (annId !== "original") ? `<span class="small"><i class="fa fa-pencil"></i> ${annId}</span>` : ""
-    var permalinkButton = `<button class="btn btn-link p-0 text-muted permalink-btn" data-setup-id="${setup_id}" data-ann-id="${annId}" title="Copy permalink to clipboard"><i class="fa fa-link"></i></button>`;
-    var headerHTML = `<div class="d-flex justify-content-between">
-    <span class="small">${setup_id}</span>
-    <div class="d-flex align-items-center gap-2">
-        ${annotationBadge}
-        ${permalinkButton}
-    </div>
-    </div>
-    `
-    var cardHeader = $('<div>', { class: "card-header card-header-collapse small", "data-bs-toggle": "collapse", "data-bs-target": `#out-${setup_id}-${annId}` }).html(headerHTML);
-    var cardBody = $('<div>', { class: "card-body show", id: `out-${setup_id}-${annId}`, "aria-expanded": "true" });
-    // var cardTitle = $('<h5>', { class: "card-title" }).text(setup_id);
-    var cardText = $('<div>', { class: "card-text mt-2" }).html(content);
+function boxesOf(setup_id, column_id) {
+    return $(".output-box").filter(function () {
+        return $(this).attr("data-setup-id") === setup_id && $(this).attr("data-ann-col") === column_id;
+    });
+}
 
-    // cardBody.append(cardTitle);
+// What the badge of an annotator column says: the pencil for a person, "LLM" for a model.
+function columnBadge(column) {
+    const badge = $("<span>", { class: "small ann-badge" });
+    if (column.kind === "llm") {
+        badge.append($("<span>", { class: "badge text-bg-secondary me-1" }).text("LLM"));
+    } else {
+        badge.append($("<i>", { class: "fa fa-pencil me-1" }));
+    }
+    badge.append($("<span>", { class: "ann-label", "data-ann-col-id": column.id }).text(AnnotatorColumns.text(column)));
+    return badge;
+}
+
+function createOutputBox(content, exampleLevelFields, column, setup_id) {
+    const columnId = column === null ? "original" : column.id;
+    const domId = column === null ? "original" : columnDomId(column.id);
+    const card = $("<div>", { class: `card output-box generated-output-box box-${setup_id}` })
+        .attr("data-setup-id", setup_id)
+        .attr("data-ann-col", columnId);
+
+    const permalinkButton = $("<button>", { class: "btn btn-link p-0 text-muted permalink-btn", title: "Copy permalink to clipboard" })
+        .attr("data-setup-id", setup_id)
+        .attr("data-ann-col", columnId)
+        .append($("<i>", { class: "fa fa-link" }));
+    const right = $("<div>", { class: "d-flex align-items-center gap-2 flex-shrink-0" });
+    if (column !== null) {
+        right.append(columnBadge(column));
+    }
+    right.append(permalinkButton);
+    const setupLabel = $("<span>", { class: "small output-setup-id", title: setup_id }).text(setup_id);
+    const header = $("<div>", { class: "d-flex justify-content-between flex-wrap gap-1" }).append(setupLabel, right);
+
+    const cardHeader = $("<div>", { class: "card-header card-header-collapse small", "data-bs-toggle": "collapse", "data-bs-target": `#out-${setup_id}-${domId}` }).append(header);
+    const cardBody = $("<div>", { class: "card-body show", id: `out-${setup_id}-${domId}`, "aria-expanded": "true" });
+    const cardText = $("<div>", { class: "card-text mt-2" }).html(content);
+
     cardBody.append(cardText);
     card.append(cardHeader);
     card.append(cardBody);
@@ -175,15 +204,15 @@ function createOutputBox(content, exampleLevelFields, annId, setup_id) {
     return card;
 }
 
-function generatePermalink(setup_id, ann_id) {
+function generatePermalink(setup_id, column_id) {
     const dataset = $('#dataset-select').val();
     const split = $('#split-select').val();
     const example_idx = current_example_idx;
 
     let permalink = `${window.location.origin}${url_prefix}/browse?dataset=${dataset}&split=${split}&example_idx=${example_idx}&setup_id=${setup_id}`;
 
-    if (ann_id !== "original") {
-        permalink += `&ann_campaign=${ann_id}`;
+    if (column_id !== "original") {
+        permalink += `&ann_campaign=${encodeURIComponent(column_id)}`;
     }
 
     return permalink;
@@ -219,9 +248,30 @@ function fallbackCopyTextToClipboard(text) {
     }
 }
 
-function generateAnnotatorShortId(campaign_id, annotator_group) {
-    const ann_id = `${campaign_id}-ann${annotator_group}`;
-    return ann_id;
+function setColumnButton(button, on) {
+    button.toggleClass("active", on).toggleClass("btn-primary", on).toggleClass("btn-outline-primary", !on);
+}
+
+// Re-writes every annotator label on the page (buttons and box headers) for the current names setting.
+function relabelColumns() {
+    $(".btn-ann-select").each(function () {
+        const column = current_columns.get($(this).attr("data-ann"));
+        if (column) {
+            $(this).text(AnnotatorColumns.text(column));
+        }
+    });
+    $(".ann-label").each(function () {
+        const column = current_columns.get($(this).attr("data-ann-col-id"));
+        if (column) {
+            $(this).text(AnnotatorColumns.text(column));
+        }
+    });
+}
+
+function toggleNames() {
+    AnnotatorColumns.setShowNames(!AnnotatorColumns.showNames());
+    $("#toggle-names-btn small").text(AnnotatorColumns.showNames() ? "Show aliases" : "Show annotator IDs");
+    relabelColumns();
 }
 
 function createOutputBoxes(generated_outputs) {
@@ -233,37 +283,32 @@ function createOutputBoxes(generated_outputs) {
         return a.setup_id.localeCompare(b.setup_id);
     });
 
-    // find all campaign ids in output annotations
-    const annIds = new Map();
-    generated_outputs.forEach(output => {
-        output.annotations.forEach(annotation => {
-            const campaign_id = annotation.campaign_id;
-            const annotator_group = annotation.annotator_group;
-            const ann_id = generateAnnotatorShortId(campaign_id, annotator_group);
-
-            annIds.set(ann_id, { "campaign_id": campaign_id, "annotator_group": annotator_group });
-        });
-    });
+    // one column (and one button) per annotator
+    const columns = AnnotatorColumns.build(generated_outputs);
+    current_columns = new Map(columns.map((column) => [column.id, column]));
 
     const selectBox = $("#annotations-select");
-    // clear the selectbox
     selectBox.empty();
 
-    const sortedAnnIds = Array.from(annIds.keys()).sort();
-
-    // add an option for each campaign id
-    for (const ann_id of sortedAnnIds) {
-        const button = $(`<button type="button" class="btn btn-sm btn-primary btn-ann-select" data-ann="${ann_id}">${ann_id}</button>`);
-        button.on('click', function () {
-            $(this).toggleClass('active');
+    for (const column of columns) {
+        const button = $("<button>", { type: "button", class: "btn btn-sm btn-outline-primary btn-ann-select" })
+            .attr("data-ann", column.id)
+            .text(AnnotatorColumns.text(column));
+        button.on("click", function () {
+            setColumnButton($(this), !$(this).hasClass("active"));
             updateDisplayedAnnotations();
         });
         selectBox.append(button);
     }
-    if (annIds.size > 0) {
+    if (columns.length > 0) {
         $("#setuparea").show();
     } else {
         $("#setuparea").hide();
+    }
+
+    // a permalink naming a column this example does not have (also an old one) selects the default
+    if (window.highlight_ann_campaign && !current_columns.has(window.highlight_ann_campaign)) {
+        window.highlight_ann_campaign = null;
     }
 
     // add the annotated outputs
@@ -272,17 +317,16 @@ function createOutputBoxes(generated_outputs) {
         groupDiv.appendTo("#outputarea");
 
         const plain_output = getAnnotatedOutput(output, "original", null);
-        card = createOutputBox(plain_output, null, "original", output.setup_id);
+        card = createOutputBox(plain_output, null, null, output.setup_id);
         card.appendTo(groupDiv);
 
-        for (const annId of sortedAnnIds) {
-            const { campaign_id, annotator_group } = annIds.get(annId);
-            annotations = output.annotations.filter(a => a.campaign_id == campaign_id && a.annotator_group == annotator_group)[0];
+        for (const column of columns) {
+            const annotations = AnnotatorColumns.annotationOf(output, column);
 
-            const annotated_output = getAnnotatedOutput(output, annId, annotations);
+            const annotated_output = getAnnotatedOutput(output, columnDomId(column.id), annotations);
             const exampleLevelFields = getExampleLevelFields(annotations);
 
-            card = createOutputBox(annotated_output, exampleLevelFields, annId, output.setup_id);
+            card = createOutputBox(annotated_output, exampleLevelFields, column, output.setup_id);
             card.appendTo(groupDiv);
             card.hide();
         }
@@ -307,15 +351,19 @@ function highlightSetup() {
 
     if (window.highlight_ann_campaign) {
         // If both setup_id and campaign are highlighted, highlight that specific box
-        const specificBox = $(`.output-box.box-${window.highlight_setup_id}-${window.highlight_ann_campaign}`);
+        const specificBox = boxesOf(window.highlight_setup_id, window.highlight_ann_campaign);
         specificBox.addClass('border border-primary border-2');
 
         // Make sure the highlighted campaign is visible if not already
         if (!specificBox.is(":visible")) {
             // Add this campaign to selected campaigns if not already there
-            if (!selected_campaigns.includes(window.highlight_ann_campaign)) {
-                $(`.btn-ann-select[data-ann="${window.highlight_ann_campaign}"]`).addClass("active");
-                selected_campaigns.push(window.highlight_ann_campaign);
+            if (!selected_columns.includes(window.highlight_ann_campaign)) {
+                $(".btn-ann-select").filter(function () {
+                    return $(this).attr("data-ann") === window.highlight_ann_campaign;
+                }).each(function () {
+                    setColumnButton($(this), true);
+                });
+                selected_columns.push(window.highlight_ann_campaign);
                 updateDisplayedAnnotations();
             }
         }
@@ -389,6 +437,7 @@ function fetchExample(dataset, split, example_idx) {
         current_example_id = data.example_id ?? null;
         showTotalExamples(dataset, total_examples, current_example_id);
         updateOutputViewToggle();
+        $("#toggle-names-btn").closest(".page-item").toggle(AnnotatorColumns.canShowNames(data));
 
         window.generated_outputs = data.generated_outputs;
 
@@ -583,23 +632,23 @@ function showRawData(data) {
 
 
 function showSelectedCampaigns() {
-    // if the annotator is still among the values, restore it
-    // prevent resetting to the first annotation when switching examples
-    $(".btn-ann-select").each(function () {
-        if (selected_campaigns.includes($(this).data('ann'))) {
-            $(this).addClass("active").trigger("change");
-        } else {
-            $(this).removeClass("active");
-        }
+    // keep the columns that were selected on the previous example, so that switching examples does not reset them
+    const buttons = $(".btn-ann-select");
+    buttons.each(function () {
+        setColumnButton($(this), selected_columns.includes($(this).attr("data-ann")));
     });
 
-    // if window.highlight_ann_campaign is set, select the corresponding campaign
+    // a column named by a permalink is selected too
     if (window.highlight_ann_campaign) {
-        $(`.btn-ann-select[data-ann="${window.highlight_ann_campaign}"]`).addClass("active").trigger("change");
+        buttons.filter(function () {
+            return $(this).attr("data-ann") === window.highlight_ann_campaign;
+        }).each(function () {
+            setColumnButton($(this), true);
+        });
     }
-    // if no campaigns were selected (no $(".btn-ann-select") has class `active), select the first one
-    if (!window.highlight_ann_campaign && $(".btn-ann-select").length > 0 && $(".btn-ann-select.active").length == 0) {
-        $(".btn-ann-select").first().addClass("active").trigger("change");
+    // if no column is selected, select the first one
+    if (!window.highlight_ann_campaign && buttons.length > 0 && $(".btn-ann-select.active").length == 0) {
+        setColumnButton(buttons.first(), true);
     }
 }
 
@@ -611,32 +660,10 @@ function toggleRaw() {
 
 
 function updateDisplayedAnnotations() {
-    const activeButtons = $('.btn-ann-select.active');
-    selected_campaigns = activeButtons.map(function () {
-        return $(this).data('ann');
+    selected_columns = $(".btn-ann-select.active").map(function () {
+        return $(this).attr("data-ann");
     }).get();
-    // hide all placeholders
-    $(".output-box").hide();
-
-    // if no campaign ids, show the original output
-    if (selected_campaigns.length == 0) {
-        $(".box-original").show();
-    }
-    for (const campaign_id of selected_campaigns) {
-        // show the selected annotator
-        $(`.box-${campaign_id}`).show();
-    }
-
-    // If a setup has no matching selected annotation, keep its original output visible.
-    if (selected_campaigns.length > 0) {
-        $(".output-group").each(function () {
-            const group = $(this);
-            const hasVisibleSelected = group.find(".output-box:visible").not(".box-original").length > 0;
-            if (!hasVisibleSelected) {
-                group.find(".box-original").show();
-            }
-        });
-    }
+    AnnotatorColumns.applySelection($("#outputarea"), selected_columns);
 
     restoreCollapsedStates();
     enableTooltips();
@@ -657,8 +684,8 @@ $(document).on('click', '.permalink-btn', function (e) {
     e.stopPropagation(); // Prevent collapsing the card
     e.preventDefault(); // Prevent any default button behavior
 
-    const setup_id = $(this).data('setup-id');
-    const ann_id = $(this).data('ann-id');
+    const setup_id = $(this).attr('data-setup-id');
+    const ann_id = $(this).attr('data-ann-col');
     const permalink = generatePermalink(setup_id, ann_id);
 
     // Copy to clipboard
@@ -694,7 +721,7 @@ $(document).on('click', '.permalink-btn', function (e) {
     window.highlight_ann_campaign = ann_id !== "original" ? ann_id : null;
 
     // Ensure the output box is expanded (not collapsed)
-    const targetId = `out-${setup_id}-${ann_id}`;
+    const targetId = `out-${setup_id}-${ann_id === "original" ? ann_id : columnDomId(ann_id)}`;
     const targetElement = document.getElementById(targetId);
     if (targetElement && !targetElement.classList.contains('show')) {
         const bsCollapse = new bootstrap.Collapse(targetElement, {
@@ -709,7 +736,7 @@ $(document).on('click', '.permalink-btn', function (e) {
     highlightSetup();
 
     // Scroll to the target output box
-    const targetBox = $(`.output-box.box-${setup_id}-${ann_id}`);
+    const targetBox = boxesOf(setup_id, ann_id);
     if (targetBox.length > 0) {
         targetBox[0].scrollIntoView({
             behavior: 'smooth',
