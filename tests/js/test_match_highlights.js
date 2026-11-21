@@ -178,8 +178,8 @@ const annotator = { campaign_id: 'camp', key: 'a3', label: 'real.person', alias:
 
 test('label with and without annotatorLabel never prints a key', () => {
     const span = { field: 'span_reason', op: 'contains', value: 'date', target: 'span', setup_id: 'gpt', annotator, matched_text: 'date', span_text: 'in 2024', category: 'Incorrect', start: 3 };
-    assertEqual(MH.label(span, schema), 'Span Incorrect: in 2024 · gpt · real.person');
-    assertEqual(MH.label(span, schema, { annotatorLabel: a => a.alias }), 'Span Incorrect: in 2024 · gpt · Annotator 3');
+    assertEqual(MH.label(span, schema), 'Span Incorrect: in 2024 · in the span reason · gpt · real.person');
+    assertEqual(MH.label(span, schema, { annotatorLabel: a => a.alias }), 'Span Incorrect: in 2024 · in the span reason · gpt · Annotator 3');
     const who = { field: 'annotator', op: 'eq', value: 'camp/a3', target: 'annotation', setup_id: 'gpt', annotator };
     const text = MH.label(who, schema);
     assertEqual(text, 'Annotator is · gpt · real.person');
