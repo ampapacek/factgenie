@@ -340,6 +340,25 @@ pre {
     width: 100%;
 }
 
+/* Browse: columns keep a readable width; more of them than fit scroll sideways inside the group */
+#outputarea .output-group {
+    overflow-x: auto;
+}
+
+#outputarea .output-box {
+    flex: 1 0 18rem;
+    min-width: 18rem;
+}
+
+/* the header may wrap; a long setup ID is cut and shows in full in its tooltip */
+.output-setup-id {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .card-text>pre {
     font-size: 14px !important;
     margin-left: 10px !important;
@@ -1136,7 +1155,8 @@ a:hover {
 .md-rendered {
     white-space: normal;
     line-height: 1.8;
-    overflow-wrap: anywhere;
+    /* `anywhere` lets a flex item shrink to nothing; `break-word` breaks only a word that does not fit */
+    overflow-wrap: break-word;
 }
 
 .md-rendered p,

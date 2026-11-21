@@ -28,6 +28,7 @@ from factgenie import (
     LLM_EVAL_CONFIG_DIR,
     LLM_GEN_CONFIG_DIR,
     OUTPUT_DIR,
+    example_parts,
 )
 from factgenie.campaign import (
     CampaignMode,
@@ -111,6 +112,7 @@ def get_example_data(app, dataset_id, split, example_idx, setup_id=None):
     return {
         "html": html,
         "raw_data": example,
+        "example_id": dataset.get_parts(example)["id"],
         "generated_outputs": generated_outputs,
     }
 
@@ -488,6 +490,7 @@ def get_local_dataset_overview(app):
         for warning in rendering_warnings:
             logger.warning(f"Dataset {dataset_id} in datasets.yml: {warning}")
 
+        dataset_parts = example_parts.config(dataset_config, has_fields=False)
         overview[dataset_id] = {
             "class": class_name,
             "params": params,
@@ -497,6 +500,7 @@ def get_local_dataset_overview(app):
             "name": name,
             "description": description,
             "example_count": example_count,
+            "example_label": dataset_parts["example_label"],
             **rendering,
         }
 

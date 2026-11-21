@@ -12,7 +12,7 @@ from pathlib import Path
 import requests
 from slugify import slugify
 
-from factgenie import INPUT_DIR, OUTPUT_DIR
+from factgenie import INPUT_DIR, OUTPUT_DIR, example_parts
 
 logger = logging.getLogger("factgenie")
 
@@ -40,12 +40,20 @@ class Dataset(ABC):
     Abstract class for datasets.
     """
 
+    # whether `parts` and `id_field` of `datasets.yml` name fields of a dict example (see `get_parts`)
+    has_part_fields = False
+
     def __init__(self, dataset_id, **kwargs):
         self.id = dataset_id
         self.data_path = INPUT_DIR / self.id
 
         self.splits = kwargs.get("splits", ["train", "dev", "test"])
         self.description = kwargs.get("description", "")
+
+        warnings = []
+        self.part_config = example_parts.config(kwargs, warnings, has_fields=self.has_part_fields)
+        for warning in warnings:
+            logger.warning(f"Dataset {self.id} in datasets.yml: {warning}")
 
         # Initialize placeholder for examples, to be loaded lazily
         # self.examples will store the actual loaded data for each split,
@@ -196,3 +204,21 @@ class Dataset(ABC):
         Get the string with description of the dataset.
         """
         return self.description
+
+    def get_parts(self, example):
+        """
+        The optional parts of an example: `{"id": str | None, "texts": {name: text}}`. No parts by default.
+        """
+        return {"id": None, "texts": {}}
+
+    def find_example_by_id(self, split, example_id):
+        """
+        The index of the first example of the split with this ID, or None (no ID, unknown ID or unknown split).
+        """
+        if example_id is None or split not in self.splits:
+            return None
+        self._ensure_split_loaded(split)
+        for example_idx, example in enumerate(self.examples[split] or []):
+            if self.get_parts(example)["id"] == str(example_id):
+                return example_idx
+        return None
