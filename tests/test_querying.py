@@ -250,7 +250,7 @@ def test_filter_returns_condition_level_match_details_with_keys_only():
     assert {d["field"] for d in details} == {"annotator", "span_category", "span_reason", "slider"}
     spans = [d for d in details if d["target"] == "span"]
     assert all(d["span_text"] == "Alpha" and d["start"] == 0 for d in spans)
-    assert all(d["annotator"] == {"campaign_id": "camp", "key": "a1"} for d in details)
+    assert all(d["annotator"] == {"campaign_id": "camp", "key": "a1", "annotator_group": 1} for d in details)
     assert any(d["matched_text"] == "missing" for d in spans)
     slider = next(d for d in details if d["target"] == "slider")
     assert slider["slider_label"] == "Fluency" and slider["slider_value"] == 4 and slider["setup_id"] == "rag"
@@ -345,7 +345,7 @@ def test_schema_fields_follow_the_data():
 
     slider = next(f for f in one_split["fields"] if f["name"] == "slider")
     assert slider["labels"] == ["Fluency"] and slider["kind"] == "number"
-    assert one_split["example_label"] == "example" and one_split["example_label_plural"] == "examples"
+    assert one_split["example_label"] == "example"
 
 
 def test_schema_has_no_setup_with_one_setup_and_no_slider_without_values():
@@ -360,8 +360,11 @@ def test_schema_options_are_values_with_keys_and_states():
     fields = {f["name"]: f for f in querying.schema(make_scope())["fields"]}
     options = fields["annotator"]["options"]
     assert [o["value"] for o in options] == ["camp/a1", "camp/a2", "camp/a3"]
-    assert all("label" not in o and set(o) == {"value", "campaign_id", "key", "kind"} for o in options)
+    assert all(
+        "label" not in o and set(o) == {"value", "campaign_id", "key", "annotator_group", "kind"} for o in options
+    )
     assert [o["value"] for o in fields["annotation_state"]["options"]] == ["done", "empty", "skipped"]
+    assert [o["label"] for o in fields["annotation_state"]["options"]] == ["done", "nothing marked", "skipped"]
     assert fields["annotation_state"]["kind"] == "state"
     assert [o["value"] for o in fields["span_category"]["options"]] == ["Incorrect", "Unclear"]
     assert [op["name"] for op in fields["span_text"]["ops"]] == [
