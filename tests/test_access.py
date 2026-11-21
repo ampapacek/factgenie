@@ -137,6 +137,18 @@ def test_label_for():
     assert access.label_for(OUT, {"config": {"pseudonymize_annotators": False}}, entry)["label"] == "real.name"
 
 
+def test_annotator_for_adds_the_alias_only_for_a_logged_in_viewer():
+    entry = {"id": "real.name", "key": "a1", "alias": "Annotator 1"}
+    assert access.annotator_for(OUT, {"config": {}}, entry) == {"key": "a1", "label": "Annotator 1"}
+    assert access.annotator_for(IN, {"config": {}}, entry) == {
+        "key": "a1",
+        "label": "real.name",
+        "alias": "Annotator 1",
+    }
+    public = access.annotator_for(OUT, {"config": {"pseudonymize_annotators": False}}, entry)
+    assert public == {"key": "a1", "label": "real.name"}
+
+
 # -- /example
 
 

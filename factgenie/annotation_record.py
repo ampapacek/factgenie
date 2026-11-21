@@ -6,6 +6,7 @@ Plain functions on plain dicts; no Flask.
 
 - `from_submission(submission, output, config, problems=None)`: the saved content of one example.
 - `state(record)`: SKIPPED, EMPTY or DONE for a saved record (a JSONL line or an annotation index row).
+- `spans_with_text(annotations)`: the spans that have text.
 """
 
 from factgenie import campaign_config
@@ -20,7 +21,8 @@ def _as_text(value):
     return "" if value is None else str(value)
 
 
-def _spans_with_text(annotations):
+def spans_with_text(annotations):
+    """The spans of a record that have text (the ones that count as content)."""
     return [a for a in annotations or [] if isinstance(a, dict) and a.get("text")]
 
 
@@ -32,7 +34,7 @@ def _checked_spans(annotations, config, problems):
     spans = []
     categories = config.get("annotation_span_categories")
     categories = categories if isinstance(categories, list) else []
-    for i, span in enumerate(_spans_with_text(annotations)):
+    for i, span in enumerate(spans_with_text(annotations)):
         if span.get("reason_presets") == []:
             span = {k: v for k, v in span.items() if k != "reason_presets"}
         spans.append(span)
@@ -81,7 +83,7 @@ def from_submission(submission, output, config, problems=None):
         problems.append("skipped: the campaign has no skip element")
 
     dropped = []
-    n_spans = len(_spans_with_text(submission.get("annotations")))
+    n_spans = len(spans_with_text(submission.get("annotations")))
     n_flags = len(_checked_flags(submission.get("flags")))
     n_fields = len(_filled_text_fields(submission.get("textFields")))
     for n, what in ((n_spans, "span"), (n_flags, "checked flag"), (n_fields, "filled text field")):
@@ -110,7 +112,7 @@ def state(record):
     if record.get("skipped") is True:
         return SKIPPED
     if (
-        _spans_with_text(record.get("annotations"))
+        spans_with_text(record.get("annotations"))
         or _filled_text_fields(record.get("text_fields"))
         or _checked_flags(record.get("flags"))
     ):

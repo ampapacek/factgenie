@@ -355,6 +355,54 @@ test('a static rendering shows the units without atoms', () => {
     assertEqual(div.querySelectorAll('br').length, 1, 'line break');
 });
 
+test('static segments map the shown text back to raw offsets', () => {
+    const raw = 'Hello **world** 😀 &amp; end';
+    const { root, segments } = window.SpanRenderers.renderStatic(raw, 'markdown');
+    const div = window.document.createElement('div');
+    div.append(root);
+    const chars = Array.from(raw);
+    assertEqual(segments.every(s => s.element.tagName === 'SPAN' && s.element.childNodes.length === 1), true, 'one text node per span');
+    segments.forEach(segment => {
+        const shown = segment.element.textContent;
+        segment.units.forEach(unit => {
+            const display = shown.slice(unit.from, unit.to);
+            const rawText = chars.slice(unit.start, unit.end).join('');
+            if (display !== rawText && !(rawText === '&amp;' && display === '&')) {
+                throw new Error(`unit ${unit.start}-${unit.end} shows "${display}" for "${rawText}"`);
+            }
+        });
+    });
+    const world = segments.find(s => s.element.textContent === 'world');
+    assertEqual(Boolean(world.element.closest('strong')), true, 'inside the strong element');
+    assertEqual(world.units[0].start, 8, 'raw offset of "world"');
+    assertEqual(div.textContent, 'Hello world 😀 & end');
+});
+
+test('static segments of plain text break at new lines', () => {
+    const { root, segments } = window.SpanRenderers.renderStatic('one\ntwo', 'plain');
+    const div = window.document.createElement('div');
+    div.append(root);
+    assertEqual(segments.map(s => s.element.textContent), ['one', 'two']);
+    assertEqual(segments[1].units[0].start, 4);
+    assertEqual(div.querySelectorAll('br').length, 1);
+});
+
+test('findText finds every case-insensitive hit in code points', () => {
+    const find = (text, needle) => window.SpanRenderers.findText(text, needle);
+    assertEqual(find('Date and DATE and date', 'date'), [{ start: 0, end: 4 }, { start: 9, end: 13 }, { start: 18, end: 22 }]);
+    assertEqual(find('aaaa', 'aa'), [{ start: 0, end: 2 }, { start: 2, end: 4 }], 'no overlapping hits');
+    assertEqual(find('nothing here', 'missing'), []);
+    assertEqual(find('some text', ''), [], 'empty needle');
+    assertEqual(find(null, 'x'), [], 'no text');
+});
+
+test('findText counts non-ASCII and astral characters as one', () => {
+    const find = (text, needle) => window.SpanRenderers.findText(text, needle);
+    assertEqual(find('Crème brûlée', 'BRÛLÉE'), [{ start: 6, end: 12 }]);
+    assertEqual(find('a 😀 b 😀 c', 'b'), [{ start: 4, end: 5 }]);
+    assertEqual(find('a 😀 b', '😀 b'), [{ start: 2, end: 5 }]);
+});
+
 function loadPageFunction(file, name) {
     const source = readStatic(file);
     const match = source.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));

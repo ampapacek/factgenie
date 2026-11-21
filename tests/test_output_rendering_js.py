@@ -31,6 +31,20 @@ def test_per_example_js():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 @pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
+def test_match_highlights_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_match_highlights.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
+def test_condition_filter_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_condition_filter.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
 def test_annotator_columns_js():
     result = subprocess.run(["node", str(JS_TESTS / "test_annotator_columns.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

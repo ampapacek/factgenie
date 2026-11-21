@@ -1,0 +1,673 @@
+#!/usr/bin/env python3
+"""
+Browse condition filters: per-example rows, the field schema, condition matching and the result.
+
+- `example_rows(scope)`: one row per `(split, example_idx)` with outputs, built from the scope's M6 tables,
+  outputs and input parts. Built per request, not cached.
+- `schema(scope)`: the fields that follow from the data in scope, with their operators and options.
+- `normalize_conditions(conditions, schema=None)`: complete, known conditions only.
+- `match_row(row, conditions, mode)`: the match details of one row, or None when it does not match.
+- `run(scope, conditions, mode)`: `{"rows": [{split, example_idx, matches}], "count": n}`.
+
+Annotators are named by value (`<campaign_id>/<key>` for human campaigns, `<campaign_id>` for LLM campaigns) and
+by key; this module never returns a label or a real ID. The route adds labels per viewer. Free text on the
+annotator field searches only `scope.annotator_names`, the names the route says the viewer may see. No Flask.
+"""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+from factgenie.annotation_tables import LLM, Tables
+
+ALL, ANY = "all", "any"
+MODES = (ALL, ANY)
+
+STATES = ("done", "empty", "skipped")
+
+OP_LABELS = {
+    "contains": "contains",
+    "not_contains": "does not contain",
+    "regex": "matches regex",
+    "missing": "is missing",
+    "not_missing": "is not missing",
+    "eq": "is",
+    "neq": "is not",
+}
+SLIDER_OP_LABELS = {"eq": "=", "lt": "<", "gt": ">", "lte": "≤", "gte": "≥", "missing": "is missing"}
+
+TEXT_OPS = ("contains", "not_contains", "regex", "missing", "not_missing")
+ANY_TEXT_OPS = ("contains", "not_contains")
+# choice fields: a known value (is, is not) or a typed value (is, is not, contains, does not contain, regex)
+CHOICE_OPS = ("eq", "neq", "contains", "not_contains", "regex")
+SLIDER_OPS = tuple(SLIDER_OP_LABELS)
+VALUELESS_OPS = ("missing", "not_missing")
+NEGATIVE_OPS = ("not_contains", "neq", "missing")
+
+SPAN_FIELDS = ("span_text", "span_reason", "span_category")
+ANNOTATION_FIELDS = SPAN_FIELDS + ("annotator", "annotation_state", "slider")
+PART_PREFIX = "part:"
+
+FIELD_LABELS = {
+    "span_text": "Span text",
+    "span_reason": "Span reason",
+    "span_category": "Span category",
+    "input_text": "Input text",
+    "output": "Output",
+    "any_text": "Any text",
+    "setup": "Setup",
+    "annotator": "Annotator",
+    "annotation_state": "Annotation state",
+    "slider": "Slider",
+    "split": "Split",
+}
+FIELD_OPS = {
+    "span_text": TEXT_OPS,
+    "span_reason": TEXT_OPS,
+    "span_category": CHOICE_OPS,
+    "input_text": TEXT_OPS,
+    "output": TEXT_OPS,
+    "any_text": ANY_TEXT_OPS,
+    "setup": CHOICE_OPS,
+    "annotator": CHOICE_OPS,
+    "annotation_state": CHOICE_OPS,
+    "slider": SLIDER_OPS,
+    "split": CHOICE_OPS,
+}
+
+
+class QueryError(ValueError):
+    """A condition that cannot be run (an invalid regex). The message is shown to the user."""
+
+
+@dataclass
+class Scope:
+    dataset: str
+    splits: list
+    tables: Tables  # M6, joined over the campaigns in scope
+    outputs: pd.DataFrame  # output index rows (dataset, split, setup_id, example_idx, output)
+    inputs: dict  # (split, example_idx) -> {"text": str, "parts": {name: str}}
+    campaigns: dict  # campaign_id -> metadata (mode, config: categories)
+    annotator_names: dict = field(default_factory=dict)  # annotator value -> names the viewer may see
+    example_label: str = "example"
+    example_label_plural: str = "examples"
+
+
+# -----------------
+# Helpers
+# -----------------
+
+
+def _text(value):
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    return str(value)
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if pd.isna(number) else number
+
+
+def _int_or_none(value):
+    number = _number(value)
+    return int(number) if number is not None and number == int(number) else None
+
+
+def annotator_value(campaign_id, kind, key):
+    """The annotator's value in options and conditions: `<campaign_id>/<key>`, or `<campaign_id>` for LLM."""
+    return str(campaign_id) if kind == LLM else f"{campaign_id}/{key}"
+
+
+def _category_names(campaigns):
+    names = {}
+    for campaign_id, metadata in (campaigns or {}).items():
+        categories = ((metadata or {}).get("config") or {}).get("annotation_span_categories") or []
+        names[campaign_id] = [
+            c.get("name", str(i)) if isinstance(c, dict) else str(c) for i, c in enumerate(categories)
+        ]
+    return names
+
+
+def _category_name(names, campaign_id, idx):
+    idx = _int_or_none(idx)
+    if idx is None:
+        return ""
+    known = names.get(campaign_id, [])
+    return known[idx] if 0 <= idx < len(known) else str(idx)
+
+
+def _field_texts(items):
+    """The filled values of text fields or options (label and value)."""
+    texts = []
+    for item in _list(items):
+        if isinstance(item, dict) and _text(item.get("value")).strip():
+            texts.append(f"{_text(item.get('label'))} {_text(item.get('value'))}".strip())
+    return texts
+
+
+# -----------------
+# Rows
+# -----------------
+
+
+def example_rows(scope):
+    """One row per `(split, example_idx)` that has outputs in scope, in split order and then by index."""
+    outputs = scope.outputs
+    if outputs is None or outputs.empty:
+        return []
+    splits = [str(s) for s in scope.splits]
+    outputs = outputs[
+        (outputs["dataset"].astype(str) == str(scope.dataset)) & outputs["split"].astype(str).isin(splits)
+    ]
+
+    names = _category_names(scope.campaigns)
+    spans_by_unit = defaultdict(list)
+    for span in scope.tables.spans.to_dict(orient="records"):
+        unit = (span["campaign_id"], span["split"], span["setup_id"], span["example_idx"], span["annotator_group"])
+        spans_by_unit[unit].append(
+            {
+                "category": _category_name(names, span["campaign_id"], span["category_idx"]),
+                "text": _text(span["annotation_text"]),
+                "reason": _text(span["annotation_reason"]),
+                "start": _int_or_none(span["annotation_start"]),
+            }
+        )
+
+    subs_by_example = defaultdict(list)
+    submissions = scope.tables.submissions
+    if not submissions.empty:
+        submissions = submissions[submissions["dataset"].astype(str) == str(scope.dataset)]
+    for sub in submissions.to_dict(orient="records"):
+        unit = (sub["campaign_id"], sub["split"], sub["setup_id"], sub["example_idx"], sub["annotator_group"])
+        subs_by_example[(str(sub["split"]), int(sub["example_idx"]))].append(
+            {
+                "campaign_id": sub["campaign_id"],
+                "kind": sub["kind"],
+                "setup_id": _text(sub["setup_id"]),
+                "annotator_group": sub["annotator_group"],
+                "annotator_key": _text(sub["annotator_key"]),
+                "annotator": annotator_value(sub["campaign_id"], sub["kind"], _text(sub["annotator_key"])),
+                "state": sub["state"],
+                "sliders": _list(sub["sliders"]),
+                "texts": _field_texts(sub["text_fields"]) + _field_texts(sub["options"]),
+                "spans": spans_by_unit.get(unit, []),
+            }
+        )
+
+    by_example = defaultdict(list)
+    for out in outputs.to_dict(orient="records"):
+        by_example[(str(out["split"]), int(out["example_idx"]))].append(
+            {"setup_id": _text(out["setup_id"]), "text": _text(out.get("output"))}
+        )
+
+    order = {split: i for i, split in enumerate(splits)}
+    rows = []
+    for split, example_idx in sorted(by_example, key=lambda k: (order.get(k[0], len(order)), k[1])):
+        inputs = scope.inputs.get((split, example_idx)) or {}
+        outs = sorted(by_example[(split, example_idx)], key=lambda o: o["setup_id"])
+        rows.append(
+            {
+                "dataset": str(scope.dataset),
+                "split": split,
+                "example_idx": example_idx,
+                "input_text": _text(inputs.get("text")),
+                "parts": {str(k): _text(v) for k, v in (inputs.get("parts") or {}).items()},
+                "outputs": outs,
+                "setups": sorted({o["setup_id"] for o in outs if o["setup_id"]}),
+                "submissions": subs_by_example.get((split, example_idx), []),
+                "annotator_names": scope.annotator_names,
+            }
+        )
+    return rows
+
+
+# -----------------
+# Schema
+# -----------------
+
+
+def _ops(names, labels=OP_LABELS):
+    return [{"name": name, "label": labels[name]} for name in names]
+
+
+def _field(name, kind, label=None, **extra):
+    ops = SLIDER_OP_LABELS if kind == "number" else OP_LABELS
+    base_name = PART_PREFIX if name.startswith(PART_PREFIX) else name
+    spec = {"name": name, "label": label or FIELD_LABELS[name], "kind": kind}
+    spec["ops"] = _ops(FIELD_OPS.get(base_name, TEXT_OPS), ops)
+    if name in SPAN_FIELDS:
+        spec["span"] = True
+    spec.update(extra)
+    return spec
+
+
+def schema(scope, rows=None):
+    """The fields of this scope. Annotator options carry `value`, `campaign_id`, `key` and `kind`, no label."""
+    rows = example_rows(scope) if rows is None else rows
+    submissions = [sub for row in rows for sub in row["submissions"]]
+    spans = [span for sub in submissions for span in sub["spans"]]
+
+    part_names = []
+    for row in rows:
+        for name in row["parts"]:
+            if name not in part_names:
+                part_names.append(name)
+    setups = sorted({setup for row in rows for setup in row["setups"]})
+    categories = sorted({span["category"] for span in spans if span["category"]})
+    slider_labels = sorted(
+        {
+            _text(slider.get("label"))
+            for sub in submissions
+            if sub["state"] != "skipped"
+            for slider in sub["sliders"]
+            if isinstance(slider, dict) and _text(slider.get("label")) and _number(slider.get("value")) is not None
+        }
+    )
+    annotators = {}
+    for sub in submissions:
+        annotators.setdefault(
+            sub["annotator"],
+            {
+                "value": sub["annotator"],
+                "campaign_id": sub["campaign_id"],
+                "key": sub["annotator_key"],
+                "kind": sub["kind"],
+            },
+        )
+    splits = [str(s) for s in scope.splits]
+
+    def options(values):
+        return [{"value": v, "label": v} for v in values]
+
+    fields = []
+    if spans:
+        fields.append(_field("span_text", "text"))
+    if any(span["reason"].strip() for span in spans):
+        fields.append(_field("span_reason", "text"))
+    if spans:
+        fields.append(_field("span_category", "choice", options=options(categories)))
+    fields.append(_field("input_text", "text"))
+    fields += [_field(PART_PREFIX + name, "text", label=name) for name in part_names]
+    fields.append(_field("output", "text"))
+    fields.append(_field("any_text", "text"))
+    if len(setups) >= 2:
+        fields.append(_field("setup", "choice", options=options(setups)))
+    if submissions:
+        fields.append(_field("annotator", "choice", options=sorted(annotators.values(), key=lambda a: a["value"])))
+        fields.append(_field("annotation_state", "state", options=options(STATES)))
+    if slider_labels:
+        fields.append(_field("slider", "number", labels=slider_labels))
+    if len(splits) >= 2:
+        fields.append(_field("split", "choice", options=options(splits)))
+
+    return {
+        "fields": fields,
+        "example_label": scope.example_label,
+        "example_label_plural": scope.example_label_plural,
+    }
+
+
+# -----------------
+# Conditions
+# -----------------
+
+
+def _known_field(name):
+    return name in FIELD_OPS or (name.startswith(PART_PREFIX) and len(name) > len(PART_PREFIX))
+
+
+def normalize_span_group(value):
+    try:
+        return str(max(1, int(_text(value).strip())))
+    except ValueError:
+        return "1"
+
+
+def normalize_conditions(conditions, schema=None):
+    """The complete conditions with known fields and ops; with `schema`, only its fields and their ops."""
+    allowed = None
+    if schema is not None:
+        allowed = {f["name"]: {op["name"] for op in f["ops"]} for f in schema.get("fields", [])}
+    out = []
+    for condition in conditions if isinstance(conditions, list) else []:
+        if not isinstance(condition, dict):
+            continue
+        name = _text(condition.get("field")).strip()
+        op = _text(condition.get("op")).strip()
+        slider_label = _text(condition.get("sliderLabel") or condition.get("slider_label")).strip()
+        if name.startswith("slider:"):
+            name, slider_label = "slider", name.partition(":")[2].strip()
+        if not _known_field(name):
+            continue
+        base = PART_PREFIX if name.startswith(PART_PREFIX) else name
+        ops = allowed.get(name) if allowed is not None else set(FIELD_OPS.get(base, TEXT_OPS))
+        if not ops or op not in ops:
+            continue
+        value = condition.get("value")
+        value = "" if value is None else value
+        if op not in VALUELESS_OPS and _text(value).strip() == "":
+            continue
+        normalized = {"field": name, "op": op, "value": _text(value)}
+        if name == "slider":
+            if not slider_label:
+                continue
+            normalized["sliderLabel"] = slider_label
+        if name in SPAN_FIELDS:
+            normalized["spanGroup"] = normalize_span_group(condition.get("spanGroup") or condition.get("span_group"))
+        out.append(normalized)
+    return out
+
+
+# -----------------
+# Matching
+# -----------------
+
+
+class _Matcher:
+    def __init__(self):
+        self.regexes = {}
+
+    def regex(self, pattern):
+        if pattern not in self.regexes:
+            try:
+                self.regexes[pattern] = re.compile(pattern, re.IGNORECASE)
+            except re.error as exc:
+                raise QueryError(f"Invalid regex {pattern!r}: {exc}") from exc
+        return self.regexes[pattern]
+
+    def text(self, values, op, query):
+        """Whether the texts match (a list: any for positive ops, all for negative ops)."""
+        texts = [_text(v) for v in (values if isinstance(values, list) else [values])]
+        present = [t for t in texts if t.strip()]
+        if op == "missing":
+            return not present
+        if op == "not_missing":
+            return bool(present)
+        if op == "regex":
+            regex = self.regex(_text(query))
+            return any(regex.search(t) for t in present)
+        needle = _text(query).casefold()
+        folded = [t.casefold() for t in texts]
+        if op == "contains":
+            return any(needle in t for t in folded)
+        if op == "not_contains":
+            return all(needle not in t for t in folded)
+        if op == "eq":
+            return any(t == needle for t in folded)
+        if op == "neq":
+            return all(t != needle for t in folded)
+        return False
+
+    def matched_text(self, value, op, query):
+        text = _text(value)
+        if not text.strip() or op in NEGATIVE_OPS or op == "not_missing":
+            return ""
+        if op == "contains":
+            index = text.casefold().find(_text(query).casefold())
+            return text[index : index + len(_text(query))] if index >= 0 else ""
+        if op == "eq":
+            return text if text.casefold() == _text(query).casefold() else ""
+        if op == "regex":
+            match = self.regex(_text(query)).search(text)
+            return match.group(0) if match else ""
+        return ""
+
+    def annotator(self, sub, names, op, query):
+        """Value equality on is / is not; typed text over the names the viewer may see."""
+        visible = list(names.get(sub["annotator"], []))
+        if op in ("eq", "neq"):
+            same = _text(query).casefold() == sub["annotator"].casefold() or self.text(visible, "eq", query)
+            return same if op == "eq" else not same
+        if not visible:
+            return op == "not_contains"
+        return self.text(visible, op, query)
+
+    def slider(self, sub, condition):
+        """The matching slider of one submission ({label, value}), or None."""
+        label = condition["sliderLabel"]
+        if sub["state"] == "skipped":
+            return {"label": label, "value": ""} if condition["op"] == "missing" else None
+        sliders = [s for s in sub["sliders"] if isinstance(s, dict) and _text(s.get("label")) == label]
+        values = [(s, _number(s.get("value"))) for s in sliders]
+        if condition["op"] == "missing":
+            if not values or any(v is None for _, v in values):
+                return {"label": label, "value": ""}
+            return None
+        target = _number(condition["value"])
+        if target is None:
+            return None
+        compare = {
+            "eq": lambda v: v == target,
+            "lt": lambda v: v < target,
+            "gt": lambda v: v > target,
+            "lte": lambda v: v <= target,
+            "gte": lambda v: v >= target,
+        }[condition["op"]]
+        for slider, v in values:
+            if v is not None and compare(v):
+                return {"label": label, "value": slider.get("value")}
+        return None
+
+
+def _detail(condition, target, sub=None, matched_text="", **extra):
+    detail = {
+        "field": condition["field"],
+        "op": condition["op"],
+        "value": condition.get("value", ""),
+        "target": target,
+        "matched_text": matched_text or "",
+    }
+    for key in ("spanGroup", "sliderLabel"):
+        if condition.get(key):
+            detail[key] = condition[key]
+    if sub is not None:
+        detail["setup_id"] = sub["setup_id"]
+        detail["annotator"] = {"campaign_id": sub["campaign_id"], "key": sub["annotator_key"]}
+    detail.update(extra)
+    return detail
+
+
+def _span_value(span, name):
+    return {"span_text": span["text"], "span_reason": span["reason"], "span_category": span["category"]}[name]
+
+
+def _span_detail(m, condition, sub, span):
+    matched = m.matched_text(_span_value(span, condition["field"]), condition["op"], condition["value"])
+    return _detail(
+        condition,
+        "span",
+        sub,
+        matched,
+        span_text=span["text"],
+        category=span["category"],
+        reason=span["reason"],
+        start=span["start"],
+    )
+
+
+def _submission_details(m, row, sub, conditions):
+    """Details of one submission matching all conditions (span groups each on one span), or None."""
+    details = []
+    groups = defaultdict(list)
+    for condition in conditions:
+        if condition["field"] in SPAN_FIELDS:
+            groups[condition["spanGroup"]].append(condition)
+    for group in groups.values():
+        hits = [
+            span
+            for span in sub["spans"]
+            if all(m.text(_span_value(span, c["field"]), c["op"], c["value"]) for c in group)
+        ]
+        if not hits:
+            return None
+        details += [_span_detail(m, c, sub, span) for span in hits for c in group]
+
+    for condition in conditions:
+        name, op, value = condition["field"], condition["op"], condition["value"]
+        if name in SPAN_FIELDS:
+            continue
+        if name == "setup":
+            if not m.text(sub["setup_id"], op, value):
+                return None
+            details.append(_detail(condition, "setup", sub, m.matched_text(sub["setup_id"], op, value)))
+        elif name == "annotation_state":
+            if not m.text(sub["state"], op, value):
+                return None
+            details.append(_detail(condition, "annotation", sub, m.matched_text(sub["state"], op, value)))
+        elif name == "annotator":
+            if not m.annotator(sub, row["annotator_names"], op, value):
+                return None
+            details.append(_detail(condition, "annotation", sub))
+        elif name == "slider":
+            slider = m.slider(sub, condition)
+            if slider is None:
+                return None
+            details.append(
+                _detail(condition, "slider", sub, slider_label=slider["label"], slider_value=slider["value"])
+            )
+    return details
+
+
+def _blocks(row):
+    """The text blocks of one row for "Any text": (target, text, extra, submission)."""
+    blocks = [("input", row["input_text"], {}, None)]
+    blocks += [("part", text, {"part": name}, None) for name, text in row["parts"].items()]
+    blocks += [("output", out["text"], {"setup_id": out["setup_id"]}, None) for out in row["outputs"]]
+    for sub in row["submissions"]:
+        for span in sub["spans"]:
+            extra = {"span_text": span["text"], "category": span["category"], "start": span["start"]}
+            blocks.append(("span", span["text"], extra, sub))
+            blocks.append(("span", span["reason"], {**extra, "reason": span["reason"]}, sub))
+        blocks += [("annotation", text, {}, sub) for text in sub["texts"]]
+    return blocks
+
+
+def _row_condition_details(m, row, condition):
+    """Details of one example-level condition, or None. Annotation fields look at any submission."""
+    name, op, value = condition["field"], condition["op"], condition["value"]
+
+    if name in ANNOTATION_FIELDS:
+        details = []
+        for sub in row["submissions"]:
+            found = _submission_details(m, row, sub, [condition])
+            if found is not None:
+                details += found or [_detail(condition, "annotation", sub)]
+        return details or None
+
+    if name == "setup":
+        if not m.text(row["setups"], op, value):
+            return None
+        if op in NEGATIVE_OPS:
+            return [_detail(condition, "setup")]
+        hits = [s for s in row["setups"] if m.text(s, op, value)]
+        return [_detail(condition, "setup", None, m.matched_text(s, op, value), setup_id=s) for s in hits]
+
+    if name == "split":
+        if not m.text(row["split"], op, value):
+            return None
+        return [_detail(condition, "example", None, m.matched_text(row["split"], op, value))]
+
+    if name == "input_text" or name.startswith(PART_PREFIX):
+        if name == "input_text":
+            text, target, extra = row["input_text"], "input", {}
+        else:
+            part = name[len(PART_PREFIX) :]
+            text, target, extra = row["parts"].get(part, ""), "part", {"part": part}
+        if not m.text(text, op, value):
+            return None
+        return [_detail(condition, target, None, m.matched_text(text, op, value), **extra)]
+
+    if name == "output":
+        details = [
+            _detail(condition, "output", None, m.matched_text(out["text"], op, value), setup_id=out["setup_id"])
+            for out in row["outputs"]
+            if m.text(out["text"], op, value)
+        ]
+        return details or None
+
+    if name == "any_text":
+        blocks = _blocks(row)
+        if not m.text([text for _, text, _, _ in blocks], op, value):
+            return None
+        if op in NEGATIVE_OPS:
+            return [_detail(condition, "example")]
+        details = []
+        for target, text, extra, sub in blocks:
+            if m.text(text, op, value):
+                detail = _detail(condition, target, sub, m.matched_text(text, op, value))
+                detail.update(extra)
+                details.append(detail)
+        return details
+
+    return None
+
+
+def match_row(row, conditions, mode=ALL, matcher=None):
+    """The match details of one row, or None when it does not match. `conditions` are normalized.
+
+    Match all: the annotation conditions (span fields, annotator, state, slider, and setup when one of these
+    is present) must hold in one submission, the others on the example. Match any: one condition is enough.
+    """
+    m = matcher or _Matcher()
+    if not conditions:
+        return []
+
+    if mode == ANY:
+        details = []
+        for condition in conditions:
+            details += _row_condition_details(m, row, condition) or []
+        return details or None
+
+    scoped = any(c["field"] in ANNOTATION_FIELDS for c in conditions)
+    annotation_conditions = [
+        c for c in conditions if c["field"] in ANNOTATION_FIELDS or (scoped and c["field"] == "setup")
+    ]
+    example_conditions = [c for c in conditions if c not in annotation_conditions]
+
+    details = []
+    if annotation_conditions:
+        for sub in row["submissions"]:
+            found = _submission_details(m, row, sub, annotation_conditions)
+            if found is not None:
+                details += found or [_detail({"field": "annotation", "op": "match", "value": ""}, "annotation", sub)]
+        if not details:
+            return None
+
+    for condition in example_conditions:
+        found = _row_condition_details(m, row, condition)
+        if found is None:
+            return None
+        details += found
+    return details
+
+
+def run(scope, conditions, mode=ALL):
+    """The matching rows of the scope and their count. No conditions: every row, with no matches."""
+    if mode not in MODES:
+        mode = ALL
+    rows = example_rows(scope)
+    # not against the schema: a condition on a field without data in scope matches nothing instead of vanishing
+    conditions = normalize_conditions(conditions)
+    m = _Matcher()
+    for condition in conditions:
+        if condition["op"] == "regex":
+            m.regex(condition["value"])
+
+    result = []
+    for row in rows:
+        matches = match_row(row, conditions, mode, m)
+        if matches is not None:
+            result.append({"split": row["split"], "example_idx": row["example_idx"], "matches": matches})
+    return {"rows": result, "count": len(result)}

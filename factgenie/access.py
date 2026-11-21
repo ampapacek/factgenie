@@ -151,6 +151,14 @@ def label_for(v, campaign_metadata, entry):
     return annotators.public(entry, can_see_real_ids(v, campaign_metadata))
 
 
+def annotator_for(v, campaign_metadata, entry):
+    """What this viewer gets of one annotator: `label_for`, plus `alias` for a logged-in viewer (who can switch)."""
+    annotator = label_for(v, campaign_metadata, entry)
+    if v.logged_in:
+        annotator["alias"] = entry["alias"]
+    return annotator
+
+
 # -----------------
 # /example
 # -----------------
@@ -183,7 +191,7 @@ def example_payload(v, example_data, campaign_metadata_by_id, login_config, entr
     """A copy of the example data that is safe for this viewer.
 
     Annotations are removed unless the viewer may open Browse. Kept annotations lose `annotator_id` and
-    `jsonl_file` and carry `kind` ("human" or "llm") and `annotator = {key, label}` (from `label_for`; a model or an
+    `jsonl_file` and carry `kind` ("human" or "llm") and `annotator = {key, label}` (from `annotator_for`; a model or an
     unregistered ID gets a label of its own); a logged-in viewer also gets `alias` for registered annotators
     (so the page can switch between names and aliases). `entry_for(campaign_id, annotator_id)` returns the
     registry entry or None. `can_show_names` is true only for a logged-in viewer with an annotator in the payload: only then are both
@@ -204,9 +212,7 @@ def example_payload(v, example_data, campaign_metadata_by_id, login_config, entr
             annotation["kind"] = "human" if human else "llm"
             group = annotation.get("annotator_group")
             if entry is not None:
-                annotation["annotator"] = label_for(v, metadata, entry)
-                if v.logged_in:
-                    annotation["annotator"]["alias"] = entry["alias"]
+                annotation["annotator"] = annotator_for(v, metadata, entry)
                 can_show_names = can_show_names or v.logged_in
             elif human:  # a record whose ID is not in the registry
                 annotation["annotator"] = {"key": f"g{group}", "label": f"Annotator (group {group})"}

@@ -475,25 +475,42 @@ const SpanRenderers = {
     },
 
     // Renders text without atoms (the Browse box without annotations).
-    // Returns { root, problems }, where problems lists failed unit checks.
+    // Returns { root, problems, segments }: problems lists failed unit checks;
+    // segments maps the shown text back to raw offsets,
+    // [{ element, units: [{ start, end, from, to }] }], where each element is
+    // a span with one text node and from/to are offsets into its text.
     renderStatic(rawText, format = 'plain', options = {}) {
         const rendered = this.render(rawText, format, options);
+        const segments = [];
         let lastContainer = null;
-        let textNode = null;
+        let segment = null;
+        let text = '';
+        const flush = () => {
+            if (segment) {
+                segment.element.textContent = text;
+            }
+        };
         rendered.units.forEach(unit => {
             if (unit.display === '\n') {
+                flush();
                 unit.container.append(document.createElement('br'));
-                textNode = null;
+                segment = null;
                 return;
             }
-            if (unit.container !== lastContainer || !textNode) {
-                textNode = document.createTextNode('');
-                unit.container.append(textNode);
+            if (unit.container !== lastContainer || !segment) {
+                flush();
+                segment = { element: document.createElement('span'), units: [] };
+                text = '';
+                unit.container.append(segment.element);
+                segments.push(segment);
             }
-            textNode.data += unit.display;
+            const from = text.length;
+            text += unit.display;
+            segment.units.push({ start: unit.start, end: unit.end, from, to: text.length });
             lastContainer = unit.container;
         });
-        return { root: rendered.root, problems: this.checkUnits(rendered) };
+        flush();
+        return { root: rendered.root, problems: this.checkUnits(rendered), segments };
     },
 
     // Checks of the units of a rendering: they lie inside the text, are in
@@ -527,6 +544,39 @@ const SpanRenderers = {
             previousEnd = Math.max(previousEnd, unit.end);
         });
         return problems;
+    },
+
+    // Case-insensitive matches of `needle` in `rawText` as code-point ranges
+    // [{ start, end }], i.e. in the offsets of atoms and annotations. An
+    // empty needle finds nothing.
+    findText(rawText, needle) {
+        const loweredNeedle = String(needle ?? '').toLowerCase();
+        if (!loweredNeedle) {
+            return [];
+        }
+        // UTF-16 offset in the lowered text -> code-point offset in the raw text
+        const starts = new Map();
+        let haystack = '';
+        Array.from(String(rawText ?? '')).forEach((char, index) => {
+            starts.set(haystack.length, index);
+            haystack += char.toLowerCase();
+        });
+        starts.set(haystack.length, starts.size);
+        const ranges = [];
+        let searchFrom = 0;
+        while (searchFrom <= haystack.length) {
+            const index = haystack.indexOf(loweredNeedle, searchFrom);
+            if (index < 0) {
+                break;
+            }
+            const start = starts.get(index);
+            const end = starts.get(index + loweredNeedle.length);
+            if (start !== undefined && end !== undefined) {
+                ranges.push({ start, end });
+            }
+            searchFrom = index + loweredNeedle.length;
+        }
+        return ranges;
     },
 
     // Values of `citation_display`; citations.js draws them.
