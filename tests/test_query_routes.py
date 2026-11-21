@@ -16,6 +16,11 @@ REAL_IDS = ("real.person.one", "Zoë.real")
 
 
 class FakeDataset:
+    part_config = {"example_label": "story"}
+
+    def get_parts(self, example):
+        return {"id": None, "texts": {}}
+
     def get_example(self, split, example_idx):
         return {"text": f"Input <b>number</b> {example_idx} about bridges"}
 
@@ -123,6 +128,17 @@ def run(client, conditions, dataset="demo", **extra):
 def annotator_options(client):
     fields = schema(client).get_json()["schema"]["fields"]
     return {o["value"]: o for o in next(f for f in fields if f["name"] == "annotator")["options"]}
+
+
+def test_the_state_option_says_nothing_marked_and_the_schema_carries_the_dataset_label(setup):
+    body = schema(setup).get_json()["schema"]
+    state = next(f for f in body["fields"] if f["name"] == "annotation_state")
+    assert {o["value"]: o["label"] for o in state["options"]} == {
+        "done": "done",
+        "empty": "nothing marked",
+        "skipped": "skipped",
+    }
+    assert body["example_label"] == "story" and "example_label_plural" not in body
 
 
 def test_routes_follow_public_pages(setup):

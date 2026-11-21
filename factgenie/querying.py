@@ -26,6 +26,7 @@ ALL, ANY = "all", "any"
 MODES = (ALL, ANY)
 
 STATES = ("done", "empty", "skipped")
+STATE_LABELS = {"empty": "nothing marked"}  # the UI label of a state; the value stays
 
 OP_LABELS = {
     "contains": "contains",
@@ -92,7 +93,6 @@ class Scope:
     campaigns: dict  # campaign_id -> metadata (mode, config: categories)
     annotator_names: dict = field(default_factory=dict)  # annotator value -> names the viewer may see
     example_label: str = "example"
-    example_label_plural: str = "examples"
 
 
 # -----------------
@@ -283,6 +283,7 @@ def schema(scope, rows=None):
                 "value": sub["annotator"],
                 "campaign_id": sub["campaign_id"],
                 "key": sub["annotator_key"],
+                "annotator_group": _int_or_none(sub["annotator_group"]),
                 "kind": sub["kind"],
             },
         )
@@ -290,6 +291,8 @@ def schema(scope, rows=None):
 
     def options(values):
         return [{"value": v, "label": v} for v in values]
+
+    states = [{"value": v, "label": STATE_LABELS.get(v, v)} for v in STATES]
 
     fields = []
     if spans:
@@ -306,7 +309,7 @@ def schema(scope, rows=None):
         fields.append(_field("setup", "choice", options=options(setups)))
     if submissions:
         fields.append(_field("annotator", "choice", options=sorted(annotators.values(), key=lambda a: a["value"])))
-        fields.append(_field("annotation_state", "state", options=options(STATES)))
+        fields.append(_field("annotation_state", "state", options=states))
     if slider_labels:
         fields.append(_field("slider", "number", labels=slider_labels))
     if len(splits) >= 2:
@@ -315,7 +318,6 @@ def schema(scope, rows=None):
     return {
         "fields": fields,
         "example_label": scope.example_label,
-        "example_label_plural": scope.example_label_plural,
     }
 
 
@@ -474,7 +476,11 @@ def _detail(condition, target, sub=None, matched_text="", **extra):
             detail[key] = condition[key]
     if sub is not None:
         detail["setup_id"] = sub["setup_id"]
-        detail["annotator"] = {"campaign_id": sub["campaign_id"], "key": sub["annotator_key"]}
+        detail["annotator"] = {
+            "campaign_id": sub["campaign_id"],
+            "key": sub["annotator_key"],
+            "annotator_group": _int_or_none(sub["annotator_group"]),
+        }
     detail.update(extra)
     return detail
 

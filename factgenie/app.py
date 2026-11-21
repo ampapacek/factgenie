@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 import datetime
-import html as html_lib
 import json
 import logging
 import os
-import re
 import shutil
 import threading
 import traceback
@@ -32,6 +30,7 @@ import factgenie.annotation_tables as annotation_tables
 import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.crowdsourcing as crowdsourcing
+import factgenie.example_parts as example_parts
 import factgenie.llm_campaign as llm_campaign
 import factgenie.llm_runs as llm_runs
 import factgenie.querying as querying
@@ -714,23 +713,16 @@ def campaign_tables(campaign):
 
 
 def _example_inputs(dataset, split, example_idx):
-    """`{"text", "parts"}` of one dataset input.
-
-    TODO(feature 9): stand-in until feature 9 lands; replace by its plain-text input function and
-    `dataset.get_parts(example)`.
-    """
+    """`{"text", "parts"}` of one dataset input: the plain text of its rendered view and its named parts."""
     example = dataset.get_example(split, example_idx)
-    parts = {}
-    if hasattr(dataset, "get_parts"):
-        parts = dict((dataset.get_parts(example) or {}).get("texts") or {})
+    parts = dict((dataset.get_parts(example) or {}).get("texts") or {})
     try:
         html = dataset.render(example=example)
     except Exception:
         html = None
     if html is None:
         html = example if isinstance(example, str) else json.dumps(example, ensure_ascii=False)
-    text = re.sub(r"<[^>]+>", " ", str(html))
-    return {"text": re.sub(r"\s+", " ", html_lib.unescape(text)).strip(), "parts": parts}
+    return {"text": example_parts.text_of(str(html)), "parts": parts}
 
 
 def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
@@ -792,7 +784,6 @@ def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
         else:
             names[campaign_id] = [campaign_id]
 
-    # TODO(feature 9): `example_label` and its plural come with feature 9's dataset config
     scope = querying.Scope(
         dataset=dataset_id,
         splits=splits,
@@ -801,21 +792,21 @@ def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
         inputs=inputs,
         campaigns={campaign_id: campaign.metadata for campaign_id, campaign in campaigns.items()},
         annotator_names=names,
-        example_label=dataset_config.get("example_label") or "example",
-        example_label_plural=dataset_config.get("example_label_plural")
-        or (f"{dataset_config['example_label']}s" if dataset_config.get("example_label") else "examples"),
+        example_label=dataset.part_config["example_label"] if dataset is not None else "example",
     )
     return scope, {"campaigns": campaigns, "entries": entries}
 
 
-def _annotator_label(viewer, context, campaign_id, key):
+def _annotator_label(viewer, context, campaign_id, key, group=None):
     """`{campaign_id, key, label}` (plus `alias` for a logged-in viewer) of one annotator, per M4."""
     campaign = context["campaigns"].get(campaign_id)
     if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
-        return {"campaign_id": campaign_id, "key": "", "label": campaign_id}
+        # an LLM column of Browse is named like access.example_for_viewer names it: `g<group>`
+        return {"campaign_id": campaign_id, "key": "" if group is None else f"g{group}", "label": campaign_id}
     entry = context["entries"].get((campaign_id, key))
     if entry is None:
-        return {"campaign_id": campaign_id, "key": key, "label": "Unknown annotator"}
+        # the same label and key as access.example_for_viewer gives an ID that is not in the registry
+        return {"campaign_id": campaign_id, "key": f"g{group}", "label": f"Annotator (group {group})"}
     return {"campaign_id": campaign_id, **access.annotator_for(viewer, campaign.metadata, entry)}
 
 
@@ -842,7 +833,10 @@ def browse_query_schema():
     for field in schema["fields"]:
         if field["name"] == "annotator":
             field["options"] = [
-                {"value": o["value"], **_annotator_label(viewer, context, o["campaign_id"], o["key"])}
+                {
+                    "value": o["value"],
+                    **_annotator_label(viewer, context, o["campaign_id"], o["key"], o.get("annotator_group")),
+                }
                 for o in field["options"]
             ]
     return jsonify(success=True, schema=schema)
@@ -866,7 +860,9 @@ def browse_query_filter():
         for detail in row["matches"]:
             if "annotator" in detail:
                 annotator = detail["annotator"]
-                detail["annotator"] = _annotator_label(viewer, context, annotator["campaign_id"], annotator["key"])
+                detail["annotator"] = _annotator_label(
+                    viewer, context, annotator["campaign_id"], annotator["key"], annotator.get("annotator_group")
+                )
     return jsonify(success=True, rows=sanitize_json(result["rows"]), count=result["count"])
 
 

@@ -11,8 +11,6 @@
 //
 // Needs SpanRenderers (output-renderers.js) for findText when a source is given.
 const MatchHighlights = {
-    PREVIEW_STORAGE_PREFIX: 'factgenie:match-preview:',
-
     KIND_CLASSES: { span: 'match-span', text: 'match-highlight', slider: 'match-slider', box: 'match-box' },
     FOCUS_CLASS: 'match-focus',
     MARK_CLASS: 'match-mark',
@@ -257,7 +255,10 @@ const MatchHighlights = {
         } else if (detail.field === 'annotation') {
             text = fieldLabel;
         } else {
-            const value = detail.field === 'annotator' ? '' : this.shorten(detail.matched_text || detail.value || '');
+            let value = detail.field === 'annotator' ? '' : this.shorten(detail.matched_text || detail.value || '');
+            if (field?.kind === 'state') {
+                value = (field.options || []).find(o => o.value === detail.value)?.label || value;
+            }
             text = [fieldLabel, opLabel, value].filter(Boolean).join(' ');
         }
         const parts = [text];

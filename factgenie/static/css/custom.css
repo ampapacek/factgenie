@@ -1356,3 +1356,13 @@ textarea.textbox-crowdsourcing {
             0 0 0 3px rgba(1, 117, 172, 0);
     }
 }
+
+/* Browse filter panel: the matches of the open example */
+.browse-match-rows {
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.browse-match-row {
+    text-align: left;
+}
