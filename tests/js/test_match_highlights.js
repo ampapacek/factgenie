@@ -72,6 +72,16 @@ test('a word match skips hits inside longer words', () => {
     div.remove();
 });
 
+test('only a hit in the reason is labelled as one', () => {
+    const span = { target: 'span', category: 'X', span_text: 'žen', reason: 'why', matched_text: 'žen' };
+    const has = detail => MH.label(detail, { fields: [] }).includes('in the span reason');
+    assertEqual(has({ ...span, field: 'span_text' }), false, 'span text field');
+    assertEqual(has({ ...span, field: 'span_reason' }), true, 'span reason field');
+    const { reason, ...textHit } = span;
+    assertEqual(has({ ...textHit, field: 'any_text' }), false, 'any text, hit in the span text');
+    assertEqual(has({ ...span, field: 'any_text' }), true, 'any text, hit in the reason');
+});
+
 test('a span with start marks one of two equal texts', () => {
     const { div, source } = staticOutput('red and red', 'plain');
     assertEqual(MH.mark(div, [{ text: 'red', kind: 'span', start: 8 }], source), 1);
