@@ -1,5 +1,6 @@
 import json
 
+import pandas as pd
 import pytest
 
 import factgenie.utils as utils
@@ -132,3 +133,71 @@ def test_logged_in_viewer_gets_name_and_alias_of_a_registered_annotator(annotate
     data, annotations = annotations_of(annotated)
     assert annotations[0]["annotator"]["label"] == "RealName" and annotations[0]["annotator"]["alias"]
     assert data["can_show_names"]
+
+
+# -- /browse/instructions
+
+
+class InstructionCampaign:
+    def __init__(self, campaign_id, mode="crowdsourcing", hidden=False, text="", categories=(), datasets=("open",)):
+        config = {"annotator_instructions": text, "annotation_span_categories": list(categories)}
+        self.metadata = {"id": campaign_id, "mode": mode, "hidden_from_regular_users": hidden, "config": config}
+        self.db = pd.DataFrame({"dataset": list(datasets)})
+
+
+@pytest.fixture
+def instructions(client, datasets, monkeypatch):
+    category = {"name": "Cat", "color": "#ff0000", "description": "desc"}
+    campaigns = {
+        "c-a": InstructionCampaign("c-a", text="Text A", categories=[category]),
+        "c-b": InstructionCampaign("c-b", text="Text B"),
+        "c-hidden": InstructionCampaign("c-hidden", hidden=True, text="Secret text"),
+        "c-llm": InstructionCampaign("c-llm", mode="llm_eval", text="Model text"),
+        "c-empty": InstructionCampaign("c-empty"),
+        "c-other": InstructionCampaign("c-other", text="Other split"),
+        "c-img": InstructionCampaign("c-img", text="![x](/static/img/a.png)"),
+    }
+    rows = [{"campaign_id": c, "dataset": "open", "split": "dev"} for c in campaigns if c != "c-other"]
+    rows.append({"campaign_id": "c-other", "dataset": "open", "split": "train"})
+    rows.append({"campaign_id": "c-a", "dataset": "secret", "split": "dev"})
+    monkeypatch.setattr(workflows, "get_annotation_index", lambda app, force_reload=False: pd.DataFrame(rows))
+    monkeypatch.setattr(workflows, "generate_campaign_index", lambda app, force_reload=False: campaigns)
+    return client
+
+
+def instructions_of(client, dataset="open", split="dev"):
+    return client.get(f"/browse/instructions?dataset={dataset}&split={split}").get_json()["instructions"]
+
+
+def test_instructions_list_every_visible_human_campaign_under_its_id(instructions):
+    items = instructions_of(instructions)
+    assert [item["campaign_id"] for item in items] == ["c-a", "c-b", "c-img"]
+    assert "Text A" in items[0]["html"] and items[0]["categories"][0]["name"] == "Cat"
+
+
+def test_instructions_leave_out_hidden_llm_empty_and_other_split_campaigns(instructions):
+    ids = [item["campaign_id"] for item in instructions_of(instructions)]
+    assert not {"c-hidden", "c-llm", "c-empty", "c-other"} & set(ids)
+
+
+def test_instructions_include_the_hidden_campaign_for_a_logged_in_viewer(instructions):
+    login(instructions)
+    ids = [item["campaign_id"] for item in instructions_of(instructions)]
+    assert "c-hidden" in ids
+
+
+def test_instructions_for_hidden_disabled_and_unknown_dataset_are_empty(instructions):
+    assert [instructions_of(instructions, name) for name in ("secret", "off", "nonexistent")] == [[], [], []]
+
+
+def test_instructions_static_links_get_the_host_prefix(instructions):
+    app.config["host_prefix"] = "/prefix"
+    try:
+        html = [i for i in instructions_of(instructions) if i["campaign_id"] == "c-img"][0]["html"]
+    finally:
+        app.config["host_prefix"] = ""
+    assert 'src="/prefix/static/img/a.png"' in html
+
+
+def test_instructions_without_saved_annotations_are_empty(instructions):
+    assert instructions_of(instructions, split="test") == []

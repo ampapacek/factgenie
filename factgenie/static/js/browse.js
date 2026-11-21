@@ -395,6 +395,12 @@ function highlightSetup() {
 }
 
 function fetchExample(dataset, split, example_idx) {
+    // the instructions belong to the dataset and split, not to the example
+    const scope = JSON.stringify([dataset, split]);
+    if (scope !== browseInstructionsScope) {
+        browseInstructionsScope = scope;
+        loadBrowseInstructions(dataset, split);
+    }
     saveSplitSizes();
     // change the URL so that it shows the permalink
     const newUrl = `${url_prefix}/browse?dataset=${dataset}&split=${split}&example_idx=${example_idx}`;
@@ -452,6 +458,45 @@ function fetchExample(dataset, split, example_idx) {
     }).fail(function (response) {
         console.log(response);
         alert("Failed to fetch example.");
+    });
+}
+
+// The Instructions button: one section per campaign the viewer may see that annotated this dataset and split.
+// `browseInstructionsRequest` drops the answer for a dataset or split the viewer has already left.
+var browseInstructionsRequest = 0;
+var browseInstructionsScope = null;
+
+function instructionsSection(item) {
+    const section = $("<section>", { class: "mb-4" });
+    section.append($("<h6>", { class: "text-muted" }).text(`Campaign: ${item.campaign_id}`));
+    section.append($("<div>").html(item.html));
+    if (item.categories.length) {
+        section.append($("<h6>", { class: "mt-3" }).text("Annotation categories"));
+        const list = $("<ul>", { class: "list-unstyled" });
+        for (const category of item.categories) {
+            const entry = $("<li>", { class: "mb-2" });
+            entry.append($("<span>", { class: "d-inline-block border rounded me-2", "aria-hidden": "true" })
+                .css({ backgroundColor: category.color, width: "1em", height: "1em" }));
+            entry.append($("<strong>").text(category.name || ""));
+            entry.append(document.createTextNode(` \u2014 ${category.description || ""}`));
+            list.append(entry);
+        }
+        section.append(list);
+    }
+    return section;
+}
+
+function loadBrowseInstructions(dataset, split) {
+    const request = ++browseInstructionsRequest;
+    $("#browse-instructions-button").closest(".page-item").hide();
+    bootstrap.Modal.getInstance(document.getElementById("browse-instructions-modal"))?.hide();
+    $("#browse-instructions-body").empty();
+    $.get(`${url_prefix}/browse/instructions`, { dataset: dataset, split: split }, function (data) {
+        if (request !== browseInstructionsRequest || !data.success || data.instructions.length === 0) {
+            return;
+        }
+        $("#browse-instructions-body").append(data.instructions.map(instructionsSection));
+        $("#browse-instructions-button").closest(".page-item").show();
     });
 }
 
