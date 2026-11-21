@@ -129,13 +129,24 @@ const ConditionFilter = (() => {
             return Array.from(groups).sort((a, b) => a - b);
         }
 
+        // The group selector shows only with two or more span conditions: with one there is nothing to group.
         function refreshGroups() {
+            const selects = rows().map(row => row.querySelector('.condition-filter-group')).filter(Boolean);
+            const shown = selects.length >= 2;
+            if (!shown) {
+                rows().forEach(row => {
+                    if (row.dataset.spanGroup) {
+                        row.dataset.spanGroup = '1';
+                    }
+                });
+            }
             const groups = usedGroups();
             rows().forEach(row => {
                 const select = row.querySelector('.condition-filter-group');
                 if (!select) {
                     return;
                 }
+                select.style.display = shown ? '' : 'none';
                 select.replaceChildren(...groups.map(g => option(doc, g, `Group ${g}`)), option(doc, NEW_GROUP, 'New group'));
                 select.value = row.dataset.spanGroup || '1';
             });
