@@ -1366,3 +1366,32 @@ textarea.textbox-crowdsourcing {
 .browse-match-row {
     text-align: left;
 }
+
+/* Browse filter panel: a condition on one line where it fits */
+.condition-filter-row > .condition-filter-field,
+.condition-filter-row > .condition-filter-op {
+  width: auto;
+  flex: 0 0 auto;
+  max-width: 16rem;
+}
+
+.condition-filter-row > .condition-filter-value {
+  flex: 1 1 18rem;
+  flex-wrap: nowrap !important;
+}
+
+.condition-filter-value .condition-filter-text,
+.condition-filter-value .condition-filter-number {
+  flex: 1 1 auto;
+  min-width: 8rem;
+}
+
+.condition-filter-value .condition-filter-choice,
+.condition-filter-value .condition-filter-group {
+  flex: 0 1 auto;
+  width: auto;
+}
+
+.condition-filter-add {
+  margin-top: 0.5rem;
+}

@@ -262,6 +262,12 @@ const MatchHighlights = {
             text = [fieldLabel, opLabel, value].filter(Boolean).join(' ');
         }
         const parts = [text];
+        if (detail.field === 'any_text') {
+            const where = { input: 'in the input', part: `in input part ${detail.part || ''}`.trim(), output: 'in the output', annotation: 'in a text field' }[detail.target];
+            if (where) {
+                parts.push(where);
+            }
+        }
         if (detail.setup_id) {
             parts.push(String(detail.setup_id));
         }

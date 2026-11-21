@@ -100,6 +100,27 @@ class Scope:
 # -----------------
 
 
+def find_folded(text, needle):
+    """`(start, end)` in `text` of the first case-insensitive hit of `needle`, or None.
+
+    The search runs on the casefolded text, which can be longer than the original ("ﬁ" folds to "fi"), so the
+    offsets are mapped back character by character.
+    """
+    needle = needle.casefold()
+    if not needle:
+        return None
+    folded = []
+    origin = []  # origin[i]: index in `text` of the character that folded position i comes from
+    for index, char in enumerate(text):
+        piece = char.casefold()
+        folded.append(piece)
+        origin.extend([index] * len(piece))
+    hit = "".join(folded).find(needle)
+    if hit < 0:
+        return None
+    return origin[hit], origin[hit + len(needle) - 1] + 1
+
+
 def _text(value):
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return ""
@@ -302,7 +323,7 @@ def schema(scope, rows=None):
     if spans:
         fields.append(_field("span_category", "choice", options=options(categories)))
     fields.append(_field("input_text", "text"))
-    fields += [_field(PART_PREFIX + name, "text", label=name) for name in part_names]
+    fields += [_field(PART_PREFIX + name, "text", label=f"Input part: {name}") for name in part_names]
     fields.append(_field("output", "text"))
     fields.append(_field("any_text", "text"))
     if len(setups) >= 2:
@@ -417,8 +438,8 @@ class _Matcher:
         if not text.strip() or op in NEGATIVE_OPS or op == "not_missing":
             return ""
         if op == "contains":
-            index = text.casefold().find(_text(query).casefold())
-            return text[index : index + len(_text(query))] if index >= 0 else ""
+            found = find_folded(text, _text(query))
+            return text[found[0] : found[1]] if found else ""
         if op == "eq":
             return text if text.casefold() == _text(query).casefold() else ""
         if op == "regex":
@@ -610,7 +631,10 @@ def _row_condition_details(m, row, condition):
         if op in NEGATIVE_OPS:
             return [_detail(condition, "example")]
         details = []
+        in_part = any(target == "part" and m.text(text, op, value) for target, text, _, _ in blocks)
         for target, text, extra, sub in blocks:
+            if target == "input" and in_part:
+                continue
             if m.text(text, op, value):
                 detail = _detail(condition, target, sub, m.matched_text(text, op, value))
                 detail.update(extra)

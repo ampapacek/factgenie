@@ -72,7 +72,15 @@ const ConditionFilter = (() => {
 
         const fieldOf = name => (currentSchema.fields || []).find(f => f.name === name) || null;
         const rows = () => Array.from(list.querySelectorAll('.condition-filter-row'));
+        const updateAddButton = () => {
+            addButton.disabled = rows().some(row => {
+                const condition = readRow(row);
+                return !isComplete(condition, fieldOf(condition.field));
+            });
+            addButton.title = addButton.disabled ? 'Fill in the conditions above first' : '';
+        };
         const changed = () => {
+            updateAddButton();
             if (onChange) {
                 onChange(api.getConditions());
             }
@@ -273,6 +281,7 @@ const ConditionFilter = (() => {
                 addRow();
             }
             refreshGroups();
+            updateAddButton();
         }
 
         addButton.addEventListener('click', () => {
