@@ -33,6 +33,7 @@ OP_LABELS = {
     "word": "contains word",
     "not_contains": "does not contain",
     "regex": "matches regex",
+    "not_regex": "does not match regex",
     "missing": "is missing",
     "not_missing": "is not missing",
     "eq": "is",
@@ -40,13 +41,13 @@ OP_LABELS = {
 }
 SLIDER_OP_LABELS = {"eq": "=", "lt": "<", "gt": ">", "lte": "≤", "gte": "≥", "missing": "is missing"}
 
-TEXT_OPS = ("contains", "word", "not_contains", "regex", "missing", "not_missing")
+TEXT_OPS = ("contains", "word", "not_contains", "regex", "not_regex", "missing", "not_missing")
 ANY_TEXT_OPS = ("contains", "word", "not_contains")
-# choice fields: a known value (is, is not) or a typed value (is, is not, contains, does not contain, regex)
-CHOICE_OPS = ("eq", "neq", "contains", "not_contains", "regex")
+# choice fields: a known value (is, is not) or a typed value (is, is not, contains, does not contain, regex, not regex)
+CHOICE_OPS = ("eq", "neq", "contains", "not_contains", "regex", "not_regex")
 SLIDER_OPS = tuple(SLIDER_OP_LABELS)
 VALUELESS_OPS = ("missing", "not_missing")
-NEGATIVE_OPS = ("not_contains", "neq", "missing")
+NEGATIVE_OPS = ("not_contains", "not_regex", "neq", "missing")
 
 SPAN_FIELDS = ("span_text", "span_reason", "span_category")
 ANNOTATION_FIELDS = SPAN_FIELDS + ("annotator", "annotation_state", "slider")
@@ -482,6 +483,9 @@ class _Matcher:
         if op == "regex":
             regex = self.regex(_text(query))
             return any(regex.search(t) for t in present)
+        if op == "not_regex":
+            regex = self.regex(_text(query))
+            return not any(regex.search(t) for t in present)
         if op == "word":
             regex = self.word(query)
             return regex is not None and any(regex.search(t) for t in present)
@@ -518,7 +522,7 @@ class _Matcher:
             same = _text(query).casefold() == sub["annotator"].casefold() or self.text(visible, "eq", query)
             return same if op == "eq" else not same
         if not visible:
-            return op == "not_contains"
+            return op in NEGATIVE_OPS
         return self.text(visible, op, query)
 
     def slider(self, sub, condition):
@@ -784,7 +788,7 @@ def run(scope, conditions, mode=ALL, per="example"):
     conditions = normalize_conditions(conditions)
     m = _Matcher()
     for condition in conditions:
-        if condition["op"] == "regex":
+        if condition["op"] in ("regex", "not_regex"):
             m.regex(condition["value"])
 
     result = []
