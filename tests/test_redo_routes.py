@@ -362,3 +362,10 @@ def test_cancel_and_downloads(admin, campaign):
     assert "attachment" in downloaded.headers["Content-Disposition"]
     assert [i["status"] for i in downloaded.get_json()["items"]] == ["cancelled", "completed"]
     assert admin.get(f"/redo/{TMP_CAMPAIGN}/revisions.json").get_json() == []
+
+
+def test_the_campaign_page_has_the_redo_section(admin, campaign):
+    html = admin.get(f"/crowdsourcing/detail/{TMP_CAMPAIGN}").get_data(as_text=True)
+    assert 'id="redo-section"' in html and "redo-admin.js" in html
+    assert f"/redo/{TMP_CAMPAIGN}/queue.json" in html and f"/redo/{TMP_CAMPAIGN}/revisions.json" in html
+    assert ".csv" not in html.split('id="redo-section"')[1].split("</table>")[0]

@@ -55,3 +55,9 @@ def test_annotator_columns_js():
 def test_browse_filters_js():
     result = subprocess.run(["node", str(JS_TESTS / "test_browse_filters.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_redo_admin_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_redo_admin.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
