@@ -120,7 +120,7 @@ def field_parts(example, part_fields, id_field):
 
 def config(dataset_config, warnings=None, has_fields=True):
     """The part keys of a dataset (its entry in `datasets.yml`), with defaults filled:
-    `{"parts": [str], "id_field": str | None, "example_label": "example"}`.
+    `{"parts": [str], "id_field": str | None, "example_label": "example", "preview_part": str | None}`.
 
     A value of the wrong type is reported in `warnings` and replaced by the default. `has_fields` is False for a
     dataset whose parts come from markers or that has none: `parts` and `id_field` are then ignored with a warning.
@@ -131,7 +131,7 @@ def config(dataset_config, warnings=None, has_fields=True):
             warnings.append(message)
 
     dataset_config = dataset_config if isinstance(dataset_config, dict) else {}
-    out = {"parts": [], "id_field": None, "example_label": DEFAULT_LABEL}
+    out = {"parts": [], "id_field": None, "example_label": DEFAULT_LABEL, "preview_part": None}
 
     for key in ("parts", "id_field"):
         if dataset_config.get(key) is not None and not has_fields:
@@ -156,4 +156,26 @@ def config(dataset_config, warnings=None, has_fields=True):
             out["example_label"] = label.strip()
         else:
             warn(f"example_label: must be a non-empty string ({label!r}), using {DEFAULT_LABEL!r}")
+
+    preview = dataset_config.get("preview_part")
+    if preview is not None:
+        if isinstance(preview, str) and preview.strip():
+            out["preview_part"] = preview.strip()
+        else:
+            warn(f"preview_part: must be a part name ({preview!r}), ignored")
     return out
+
+
+PREVIEW_FALLBACK_CHARS = 300
+
+
+def preview_text(texts, preview_part, input_text, limit=PREVIEW_FALLBACK_CHARS):
+    """The short text that stands for an example in a list: the part named `preview_part` when the example has it,
+    else its first part, else the first `limit` characters of the input text (`""` when there is none)."""
+    texts = texts or {}
+    if preview_part and texts.get(preview_part):
+        return texts[preview_part]
+    for text in texts.values():
+        if text:
+            return text
+    return _collapse(input_text)[:limit]

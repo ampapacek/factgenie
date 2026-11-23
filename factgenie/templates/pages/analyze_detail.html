@@ -19,18 +19,51 @@
   <script src="{{ host_prefix }}/static/js/lib/jspdf.umd.min.js"></script>
   <script src="{{ host_prefix }}/static/js/lib/bootstrap-table.min.js"></script>
   <script src="{{ host_prefix }}/static/js/lib/bootstrap-table-export.min.js"></script>
+  <script src="{{ host_prefix }}/static/js/browse-filters.js"></script>
+  <script src="{{ host_prefix }}/static/js/annotator-columns.js"></script>
 </head>
 
 
 <body>
   {% include 'pages/navbar.html' %}
 
-  <div class="container w-75 mt-5">
+  {# The annotator filter and "Average over": one block, shown inside Spans and Sliders (open by default). #}
+  {% macro filter_block(tab) %}
+  {% if page.can_filter %}
+  <details class="analyze-filter mb-4" open>
+    <summary>Annotators and averaging</summary>
+    <form method="get" class="analyze-filter-form mt-2" data-tab="{{ tab }}">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <div class="mb-2">
+        {% for a in page.annotators %}
+        <div class="form-check form-check-inline">
+          <input class="form-check-input" type="checkbox" name="annotator" value="{{ a.key }}"
+            id="{{ tab }}-annotator-{{ a.key }}" {% if a.key in page.selected %}checked{% endif %}>
+          <label class="form-check-label annotator-label" data-key="{{ a.key }}"
+            for="{{ tab }}-annotator-{{ a.key }}">{{ a.alias or a.label }}</label>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <label for="{{ tab }}-averaging" class="mb-0">Average over</label>
+        <select class="form-select form-select-sm w-auto" name="averaging" id="{{ tab }}-averaging">
+          <option value="annotation" {% if page.averaging == 'annotation' %}selected{% endif %}>Each annotation</option>
+          <option value="annotator" {% if page.averaging == 'annotator' %}selected{% endif %}>Each annotator equally
+          </option>
+        </select>
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Apply</button>
+      </div>
+      <div class="small text-muted mt-1">With no annotator ticked, everybody is included. The By annotator and Coverage
+        tabs always show everybody.</div>
+    </form>
+  </details>
+  {% endif %}
+  {% endmacro %}
+
+  <div class="container w-75 mt-5" id="analyze-page">
 
     <a href="{{ host_prefix }}/analyze" class="btn btn-outline-secondary">← Statistics</a>
     <div class="mt-5">
-      <!-- <a href="{{ host_prefix }}/analyze" class="btn btn-outline-secondary mb-5">← List of
-        campaigns</a> -->
       <h3><img src="{{ host_prefix }}/static/img/analysis.png" class="inline-icon"> <a
           href="{{ host_prefix }}/{{ campaign.metadata.mode }}/detail/{{ campaign.metadata.id }}"><b>Statistics:
             {{
@@ -52,10 +85,20 @@
             {% endfor %}
           </dd>
         </dl>
+        <div class="d-flex gap-2">
+          {% if logged_in %}
+          <a href="{{ host_prefix }}/export_campaign_outputs/{{ campaign.metadata.id }}"
+            class="btn btn-outline-secondary btn-sm" id="download-annotations"><i class="fa fa-download"></i> Download
+            annotations</a>
+          {% endif %}
+          {% if page.can_show_names %}
+          <a class="btn btn-outline-secondary btn-sm" id="toggle-names-btn" onclick="Analyze.toggleNames();"><small>Show
+              annotator IDs</small></a>
+          {% endif %}
+        </div>
       </div>
 
-
-      {% if not statistics.ann_counts %}
+      {% if not statistics.ann_counts and not statistics.sliders and not statistics.by_annotator %}
       <div class="alert alert-info mt-3" role="alert">
         <i class="fa fa-info"></i>
         <span>No annotations were yet collected in this campaign.</span>
@@ -64,133 +107,65 @@
 
     </div>
 
-    <ul class="nav nav-tabs nav-fill mt-5" id="pills-tab" role="tablist">
+    <ul class="nav nav-tabs nav-fill mt-5" id="analyze-tabs" role="tablist">
+      {% for tab, title, icon in [('spans', 'Spans', 'stats-span'), ('sliders', 'Sliders', 'stats-full'), ('annotators', 'By annotator', 'stats-setup'), ('coverage', 'Coverage', 'stats-dataset')] %}
+      {% if tab in page.tabs %}
       <li class="nav-item" role="presentation">
-        <a class="nav-link active" id="pills-span-stats-tab" data-bs-toggle="pill" href="#pills-stats-full" role="tab"
-          aria-controls="pills-stats-full"><img src="{{ host_prefix }}/static/img/stats/stats-full.png" height="30px"
-            class="heading-img-inline">Full results</a>
+        <a class="nav-link {% if tab == page.tab %}active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="pill"
+          href="#pane-{{ tab }}" role="tab" aria-controls="pane-{{ tab }}"><img
+            src="{{ host_prefix }}/static/img/stats/{{ icon }}.png" height="30px"
+            class="heading-img-inline">{{ title }}</a>
       </li>
-      <li class="nav-item" role="presentation">
-        <a class="nav-link" id="pills-span-stats-tab" data-bs-toggle="pill" href="#pills-stats-span" role="tab"
-          aria-controls="pills-stats-span"><img src="{{ host_prefix }}/static/img/stats/stats-span.png" height="30px"
-            class="heading-img-inline">By span categories</a>
-      </li>
-      <li class="nav-item" role="presentation">
-        <a class="nav-link" id="pills-span-stats-tab" data-bs-toggle="pill" href="#pills-stats-setup" role="tab"
-          aria-controls="pills-stats-setup"><img src="{{ host_prefix }}/static/img/stats/stats-setup.png" height="30px"
-            class="heading-img-inline">By setups</a>
-      </li>
-      <li class="nav-item" role="presentation">
-        <a class="nav-link" id="pills-span-stats-tab" data-bs-toggle="pill" href="#pills-stats-dataset" role="tab"
-          aria-controls="pills-stats-dataset"><img src="{{ host_prefix }}/static/img/stats/stats-dataset.png"
-            height="30px" class="heading-img-inline">By datasets</a>
-      </li>
-      <li class="nav-item" role="presentation">
-        <a class="nav-link" id="pills-charts-tab" data-bs-toggle="pill" href="#pills-charts" role="tab"
-          aria-controls="pills-charts"><img src="{{ host_prefix }}/static/img/stats/stats-charts.png" height="30px"
-            class="heading-img-inline">Extra fields</a>
-      </li>
+      {% endif %}
+      {% endfor %}
     </ul>
-    <div class="tab-content" id="pills-tabContent">
-      <div class="tab-pane mb-5 fade show active" id="pills-stats-full" role="tabpanel"
-        aria-labelledby="pills-stats-full-tab">
-        <table id="full-table" class="table table-bordered table-hover" data-show-export="true" data-sortable="true"
-          data-toolbar="#toolbar">
+
+    <div class="tab-content mt-4" id="analyze-tab-content">
+
+      <div class="tab-pane mb-5 fade {% if page.tab == 'spans' %}show active{% endif %}" id="pane-spans"
+        role="tabpanel" aria-labelledby="tab-spans">
+        {{ filter_block('spans') }}
+        {% if not statistics.ann_counts %}
+        <div class="alert alert-info" role="alert">
+          {% if page.selected %}No span annotations from the selected annotators.{% else %}No span annotations were
+          collected in this campaign yet.{% endif %}
+        </div>
+        {% else %}
+        {% for table_id, heading, columns in [('full-table', 'Full results', ['dataset', 'split', 'setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence']), ('span-table', 'By span categories', ['example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence']), ('setup-table', 'By setups', ['setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence']), ('dataset-table', 'By datasets', ['dataset', 'split', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'])] %}
+        <h5 class="mt-4">{{ heading }}</h5>
+        <table id="{{ table_id }}" class="table table-bordered table-hover" data-show-export="true"
+          data-sortable="true" data-toolbar="#toolbar">
           <thead>
             <tr>
-              <th data-sortable="true" data-field="dataset">Dataset</th>
-              <th data-sortable="true" data-field="split">Split</th>
-              <th data-sortable="true" data-field="setup_id">Setup</th>
-              <th data-sortable="true" data-field="example_count">Ex. annotated</th>
-              <th data-sortable="true" data-field="annotation_type">Category</th>
-              <th data-sortable="true" data-field="ann_count" data-align="right"
-                data-title-tooltip="The total number of label occurences within annotated examples.">Count</th>
-              <th data-sortable="true" data-field="avg_count" data-align="right"
-                data-title-tooltip="The average number of label occurences within annotated examples (=Count / Ex. annotated).">
-                Avg. per ex.</th>
-              <th data-sortable="true" data-field="prevalence" data-align="right"
-                data-title-tooltip="A ratio of outputs containing the label (0 to 1 range).">Prevalence</th>
+              {% for column in columns %}
+              {% if column == 'dataset' %}<th data-sortable="true" data-field="dataset">Dataset</th>
+              {% elif column == 'split' %}<th data-sortable="true" data-field="split">Split</th>
+              {% elif column == 'setup_id' %}<th data-sortable="true" data-field="setup_id">Setup</th>
+              {% elif column == 'example_count' %}<th data-sortable="true" data-field="example_count"
+                data-title-tooltip="The number of different outputs that have an annotation.">Outputs</th>
+              {% elif column == 'annotation_count' %}<th data-sortable="true" data-field="annotation_count"
+                data-title-tooltip="The number of annotations of these outputs (skipped ones left out). An output annotated by three annotators has three.">
+                Annotations</th>
+              {% elif column == 'annotation_type' %}<th data-sortable="true" data-field="annotation_type">Category</th>
+              {% elif column == 'ann_count' %}<th data-sortable="true" data-field="ann_count" data-align="right"
+                data-title-tooltip="The total number of label occurrences.">Count</th>
+              {% elif column == 'avg_count' %}<th data-sortable="true" data-field="avg_count" data-align="right"
+                data-title-tooltip="The average number of label occurrences per annotation (or per annotator, as chosen).">
+                Avg. per annotation</th>
+              {% elif column == 'prevalence' %}<th data-sortable="true" data-field="prevalence" data-align="right"
+                data-title-tooltip="The ratio of annotations that contain the label (0 to 1 range).">Prevalence</th>
+              {% endif %}
+              {% endfor %}
             </tr>
           </thead>
           <tbody>
           </tbody>
         </table>
-      </div>
-    </div>
-    <div class="tab-content" id="pills-tabContent">
-      <div class="tab-pane mb-5 fade show" id="pills-stats-span" role="tabpanel" aria-labelledby="pills-stats-span-tab">
-        <table id="span-table" class="table table-bordered table-hover" data-show-export="true" data-sortable="true"
-          data-toolbar="#toolbar">
-          <thead>
-            <tr>
-              <th data-sortable="true" data-field="example_count">Ex. annotated</th>
-              <th data-sortable="true" data-field="annotation_type">Category</th>
-              <th data-sortable="true" data-field="ann_count" data-align="right"
-                data-title-tooltip="The total number of label occurences within annotated examples.">Count</th>
-              <th data-sortable="true" data-field="avg_count" data-align="right"
-                data-title-tooltip="The average number of label occurences within annotated examples (=Count / Ex. annotated).">
-                Avg. per ex.</th>
-              <th data-sortable="true" data-field="prevalence" data-align="right"
-                data-title-tooltip="A ratio of outputs containing the label (0 to 1 range).">Prevalence</th>
-            </tr>
-          </thead>
-          <tbody>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="tab-content" id="pills-tabContent">
-      <div class="tab-pane mb-5 fade show" id="pills-stats-setup" role="tabpanel"
-        aria-labelledby="pills-stats-setup-tab">
-        <table id="setup-table" class="table table-bordered table-hover" data-show-export="true" data-sortable="true"
-          data-toolbar="#toolbar">
-          <thead>
-            <tr>
-              <th data-sortable="true" data-field="setup_id">Setup</th>
-              <th data-sortable="true" data-field="example_count">Ex. annotated</th>
-              <th data-sortable="true" data-field="annotation_type">Category</th>
-              <th data-sortable="true" data-field="ann_count" data-align="right"
-                data-title-tooltip="The total number of label occurences within annotated examples.">Count</th>
-              <th data-sortable="true" data-field="avg_count" data-align="right"
-                data-title-tooltip="The average number of label occurences within annotated examples (=Count / Ex. annotated).">
-                Avg. per ex.</th>
-              <th data-sortable="true" data-field="prevalence" data-align="right"
-                data-title-tooltip="A ratio of outputs containing the label (0 to 1 range).">Prevalence</th>
-            </tr>
-          </thead>
-          <tbody>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="tab-content" id="pills-tabContent">
-      <div class="tab-pane mb-5 fade show" id="pills-stats-dataset" role="tabpanel"
-        aria-labelledby="pills-stats-dataset-tab">
-        <table id="dataset-table" class="table table-bordered table-hover" data-show-export="true" data-sortable="true"
-          data-toolbar="#toolbar">
-          <thead>
-            <tr>
-              <th data-sortable="true" data-field="dataset">Dataset</th>
-              <th data-sortable="true" data-field="split">Split</th>
-              <th data-sortable="true" data-field="example_count">Ex. annotated</th>
-              <th data-sortable="true" data-field="annotation_type">Category</th>
-              <th data-sortable="true" data-field="ann_count" data-align="right"
-                data-title-tooltip="The total number of label occurences within annotated examples.">Count</th>
-              <th data-sortable="true" data-field="avg_count" data-align="right"
-                data-title-tooltip="The average number of label occurences within annotated examples (=Count / Ex. annotated).">
-                Avg. per ex.</th>
-              <th data-sortable="true" data-field="prevalence" data-align="right"
-                data-title-tooltip="A ratio of outputs containing the label (0 to 1 range).">Prevalence</th>
-            </tr>
-          </thead>
-          <tbody>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="tab-content" id="pills-tabContent">
-      <div class="tab-pane mb-5 fade" id="pills-charts" role="tabpanel" aria-labelledby="pills-charts-tab">
+        {% endfor %}
+        {% endif %}
+
         {% if statistics.extra_fields %}
+        <h5 class="mt-5">Extra fields</h5>
         <table id="extra-fields-table" class="table table-bordered table-hover" data-show-export="true"
           data-toggle="table" data-sortable="true" data-toolbar="#toolbar">
           <thead>
@@ -198,7 +173,7 @@
               <th data-sortable="true" data-field="label">Label</th>
               <th data-sortable="true" data-field="value">Value</th>
               <th data-sortable="true" data-field="count"
-                data-title-tooltip="The total number of label occurences within annotated examples.">Count</th>
+                data-title-tooltip="The total number of label occurrences within annotated examples.">Count</th>
             </tr>
           </thead>
           <tbody>
@@ -215,6 +190,53 @@
         </table>
         {% endif %}
       </div>
+
+      {% if 'sliders' in page.tabs %}
+      <div class="tab-pane mb-5 fade {% if page.tab == 'sliders' %}show active{% endif %}" id="pane-sliders"
+        role="tabpanel" aria-labelledby="tab-sliders">
+        {{ filter_block('sliders') }}
+        <div class="small text-muted mb-3">
+          {% if page.averaging == 'annotator' %}Average and spread are taken over the annotators' own averages; min, max
+          and count over all values.{% else %}Average and spread (standard deviation) are taken over all values.{% endif %}
+          Skipped records are left out.
+        </div>
+        <h5>All outputs</h5>
+        <div id="slider-overall"></div>
+        <h5 class="mt-4">By setup</h5>
+        <div id="slider-setup"></div>
+        <h5 class="mt-4">By {{ page.example_label }} and setup</h5>
+        <div class="small text-muted mb-2">Always over all annotations of the output: the average; hover for the count, min and max.</div>
+        <div id="slider-example"></div>
+      </div>
+      {% endif %}
+
+      {% if 'annotators' in page.tabs %}
+      <div class="tab-pane mb-5 fade {% if page.tab == 'annotators' %}show active{% endif %}" id="pane-annotators"
+        role="tabpanel" aria-labelledby="tab-annotators">
+        <div class="small text-muted mb-3">Everybody is shown, whatever the filter says. Skipped records are not counted
+          as outputs.</div>
+        <div id="annotator-table"></div>
+      </div>
+      {% endif %}
+
+      {% if 'coverage' in page.tabs %}
+      <div class="tab-pane mb-5 fade {% if page.tab == 'coverage' %}show active{% endif %}" id="pane-coverage"
+        role="tabpanel" aria-labelledby="tab-coverage">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <div id="coverage-setups" class="d-flex flex-wrap gap-1"></div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-transpose">Transpose</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-csv">Export CSV</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-excel">Export Excel</button>
+        </div>
+        <div class="small text-muted mb-2">
+          Every cell opens the {{ page.example_label }} in Browse. <span class="cov-cell cov-done">done</span>
+          <span class="cov-cell cov-skipped">skipped</span> <span class="cov-cell cov-assigned">assigned</span> (given,
+          not saved) <span class="cov-cell cov-none">–</span> (never given to this annotator). Done with
+          <em>nothing marked</em> is a saved record without spans, flags or text.
+        </div>
+        <div id="coverage-matrix" class="cov-wrap"></div>
+      </div>
+      {% endif %}
     </div>
   </div>
 
@@ -224,6 +246,7 @@
   window.mode = "analyze";
   window.metadata = {{ campaign.metadata | tojson | safe }};
   window.statistics = {{ statistics | tojson | safe }};
+  window.page = {{ page | tojson | safe }};
 </script>
 <script src="{{ host_prefix }}/static/js/utils.js"></script>
 <script src="{{ host_prefix }}/static/js/analyze.js"></script>

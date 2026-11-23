@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+// Tests for analyze.js: the links to Browse, the annotator labels of the tables and the coverage matrix.
+// Usage: node tests/js/test_analyze.js (after `npm ci` in tests/js)
+const { createWindow, runner, assertEqual } = require('./lib/env');
+
+const window = createWindow(['browse-filters.js', 'annotator-columns.js', 'analyze.js'], ['Analyze', 'AnnotatorColumns', 'BrowseFilters'], w => {
+    w.metadata = { id: 'camp' };
+});
+const $ = window.$;
+$.fn.bootstrapTable = function () { return this; };
+const { Analyze, AnnotatorColumns, BrowseFilters } = window;
+const { test, finish } = runner();
+
+const annotators = [
+    { id: 'camp/a1', key: 'a1', kind: 'human', label: 'real.one', alias: 'Annotator 1' },
+    { id: 'camp/a2', key: 'a2', kind: 'human', label: 'real.two', alias: 'Annotator 2' },
+];
+const row = { dataset: 'd', split: 'test', example_idx: 4, setup_id: 's 1' };
+
+function filtersOf(url) {
+    return BrowseFilters.parse(new URL(url, 'http://x').search);
+}
+
+test('a link without a column has no filter', () => {
+    const url = Analyze.browseUrl('/pre', row);
+    assertEqual(url, '/pre/browse?dataset=d&split=test&example_idx=4&setup_id=s%201');
+    assertEqual(filtersOf(url), null);
+});
+
+test('a link with a column filters on the key-based id, never on a label', () => {
+    for (const column of [annotators[0], { id: 'llm-camp', key: '', kind: 'llm', label: 'model' }]) {
+        const url = Analyze.browseUrl('', row, column);
+        assertEqual(filtersOf(url).conditions.map(c => [c.field, c.op, c.value]), [['annotator', 'eq', column.id]]);
+        if (url.includes('real.one') || url.includes('Annotator')) throw new Error('a name is in the link');
+    }
+});
+
+test('only a saved record puts the annotator in the cell link', () => {
+    const link = cell => Analyze.coverageCell('', row, annotators[0], cell).match(/href="([^"]*)"/)[1].replaceAll('&amp;', '&');
+    for (const state of ['done', 'empty', 'skipped']) {
+        assertEqual(filtersOf(link({ state })).conditions[0].value, 'camp/a1');
+    }
+    assertEqual(filtersOf(link({ state: 'assigned' })), null);
+    assertEqual(filtersOf(link(undefined)), null);
+});
+
+test('cells read done, skipped, assigned, a dash, and nothing marked is done with a note', () => {
+    const html = state => Analyze.coverageCell('', row, annotators[0], state === 'none' ? undefined : { state });
+    assertEqual(['done', 'skipped', 'assigned', 'none'].map(s => />([^<]+)<\/a>/.exec(html(s))[1]), ['done', 'skipped', 'assigned', '–']);
+    const empty = html('empty');
+    if (!empty.includes('>done</a>') || !empty.includes('nothing marked') || !empty.includes('cov-done')) throw new Error(empty);
+    if (html('done').includes('nothing marked')) throw new Error('note on a done cell');
+    if (!html('none').includes('cov-none')) throw new Error('no grey class');
+});
+
+test('the tooltip names the batch times, and a badge function can add to a cell', () => {
+    const cell = { state: 'done', start: 1700000000, end: 1700000100 };
+    const html = Analyze.coverageCell('', row, annotators[0], cell);
+    if (!html.includes('Batch started') || !html.includes('Batch finished')) throw new Error(html);
+    Analyze.cellBadges.push((c, r, column) => `<i class="badge-${column.key}"></i>`);
+    if (!Analyze.coverageCell('', row, annotators[0], cell).includes('badge-a1')) throw new Error('badge missing');
+    Analyze.cellBadges.length = 0;
+});
+
+test('the saved setup choice keeps the setups that exist, else all', () => {
+    assertEqual([...Analyze.chosenSetups(['a', 'gone'], ['a', 'b'])], ['a']);
+    assertEqual([...Analyze.chosenSetups(null, ['a', 'b'])], ['a', 'b']);
+    assertEqual([...Analyze.chosenSetups(['gone'], ['a', 'b'])], ['a', 'b']);
+    assertEqual(Analyze.loadSetups('camp'), null); // no usable store in this window: nothing saved, no error
+});
+
+test('slider rows hide the ID and preview columns when no row has them', () => {
+    const rows = [{ example_idx: 0, setup_id: 's', sliders: { Q: { count: 2, avg: 4, min: 3, max: 5 } }, preview: { id: null, text: '' } }];
+    assertEqual(Analyze.sliderExampleRows(rows, ['Q']).columns.map(c => c.title), ['Output', 'Setup', 'Q']);
+    rows[0].preview = { id: 'x1', text: 'First words' };
+    assertEqual(Analyze.sliderExampleRows(rows, ['Q']).columns.map(c => c.title), ['Output', 'ID', 'Preview', 'Setup', 'Q']);
+});
+
+function mountPage() {
+    $('body').html('<div id="analyze-page"><div id="annotator-table"></div><div id="coverage-matrix"></div><div id="coverage-setups"></div>' +
+        '<label class="annotator-label" data-key="a1"></label></div>');
+    window.page = { annotators: annotators, example_label: 'story' };
+    window.url_prefix = '';
+    window.statistics = {
+        by_annotator: [{ key: 'a1', outputs: 2, skipped: 1, avg_spans: 1.5, outputs_with_text: 0, slider_avgs: { Q: 4 } }],
+        coverage: {
+            annotators: ['a1', 'a2'],
+            totals: { a1: { done: 1, skipped: 0, assigned: 0 }, a2: { done: 0, skipped: 0, assigned: 1 } },
+            rows: [
+                { dataset: 'd', split: 'test', example_idx: 0, setup_id: 's1', shade: 0, done: 1, planned: 2, free: 0, cells: { a1: { state: 'done' }, a2: { state: 'assigned' } } },
+                { dataset: 'd', split: 'test', example_idx: 0, setup_id: 's2', shade: 0, done: 0, planned: 1, free: 1, cells: {} },
+            ],
+        },
+    };
+    AnnotatorColumns.setShowNames(false);
+    Analyze.state = { transposed: false, setups: null };
+}
+
+test('annotator labels in the filter, the table and the matrix follow the names toggle', () => {
+    mountPage();
+    Analyze.renderNames();
+    const read = () => [$('.annotator-label').text(), $('#annotator-table tbody td:first').text(), $('#coverage-table thead th').slice(2).map((_, el) => $(el).text()).get().join('|')];
+    assertEqual(read()[0], 'Annotator 1');
+    assertEqual(read()[1], 'Annotator 1');
+    if (!read()[2].startsWith('Annotator 1') || !read()[2].includes('Annotator 2')) throw new Error(read()[2]);
+    if ($('body').html().includes('real.')) throw new Error('a real ID is on the page by default');
+    $('body').append('<a id="toggle-names-btn"><small></small></a>');
+    Analyze.toggleNames();
+    assertEqual(read()[0], 'real.one');
+    assertEqual(read()[1], 'real.one');
+    if (!read()[2].includes('real.two')) throw new Error(read()[2]);
+});
+
+test('the matrix has a row per output, a dash for an output never given, and honours the setup choice', () => {
+    mountPage();
+    Analyze.renderCoverage();
+    assertEqual($('#coverage-table tbody tr').length, 2);
+    assertEqual($('#coverage-table tbody tr:eq(1) td.cov-none').length, 2);
+    assertEqual($('#coverage-setups button').length, 2);
+    Analyze.state.setups = new Set(['s1']);
+    Analyze.renderCoverage();
+    assertEqual($('#coverage-table tbody tr').length, 1);
+});
+
+test('transposed, the annotators are the rows', () => {
+    mountPage();
+    Analyze.state.transposed = true;
+    Analyze.renderCoverage();
+    assertEqual($('#coverage-table tbody tr').length, 2);
+    assertEqual($('#coverage-table thead th').length, 3); // annotator column + two outputs
+    assertEqual($('#coverage-table tbody tr:eq(0) td').length, 2);
+});
+
+finish();
