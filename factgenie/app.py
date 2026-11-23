@@ -209,10 +209,11 @@ def analyze_detail(campaign_id):
     tables = campaign_tables(campaign)
     annotators_here = analyze_annotators(viewer, campaign, tables)
     keys = [a["key"] for a in annotators_here if a["key"]]
+    selected = [k for k in request.args.getlist("annotator") if k in keys]
     tab = request.args.get("tab")
     slider_order = [s["label"] for s in config.get("sliders") or [] if isinstance(s, dict) and "label" in s]
 
-    statistics = analysis.compute_statistics(tables, config["annotation_span_categories"], slider_order)
+    statistics = analysis.compute_statistics(tables, config["annotation_span_categories"], selected, slider_order)
     datasets = {d: workflows.get_dataset(app, d) for d in workflows.campaign_dataset_ids(campaign)}
     datasets = {d: dataset for d, dataset in datasets.items() if dataset is not None}
     labels = {dataset.part_config["example_label"] for dataset in datasets.values()}
@@ -244,6 +245,8 @@ def analyze_detail(campaign_id):
             "tab": tab if tab in tabs else "spans",
             "annotators": annotators_here,
             "can_show_names": viewer.logged_in and any(a["kind"] == "human" for a in annotators_here),
+            "can_filter": len(keys) >= 2,
+            "selected": selected,
             "example_label": labels.pop() if len(labels) == 1 else example_parts.DEFAULT_LABEL,
         },
         host_prefix=app.config["host_prefix"],

@@ -339,6 +339,7 @@ const Analyze = {
     },
 
     renderNames() {
+        $('.annotator-label').each((_, el) => $(el).text(this.nameOf(el.getAttribute('data-key'))));
         this.renderAnnotators();
         this.renderCoverage();
     },
