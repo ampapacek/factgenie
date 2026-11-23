@@ -73,7 +73,13 @@ DATASETS = {
 class FakeCampaign:
     def __init__(self, campaign_id, datasets, hidden=False):
         self.campaign_id = campaign_id
-        self.metadata = {"id": campaign_id, "mode": "crowdsourcing", "hidden_from_regular_users": hidden, "config": {"annotation_span_categories": []}}
+        self.dir = "/nonexistent-campaign-dir"
+        self.metadata = {
+            "id": campaign_id,
+            "mode": "crowdsourcing",
+            "hidden_from_regular_users": hidden,
+            "config": {"annotation_span_categories": []},
+        }
         self.db = pd.DataFrame({"dataset": datasets})
 
 

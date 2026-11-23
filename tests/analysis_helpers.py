@@ -11,6 +11,18 @@ from factgenie.annotators import Registry
 
 CATEGORIES = [{"name": "Wrong"}, {"name": "Other"}]
 APP = SimpleNamespace(config={})
+DB_COLUMNS = [
+    "dataset",
+    "split",
+    "setup_id",
+    "example_idx",
+    "batch_idx",
+    "annotator_group",
+    "annotator_id",
+    "status",
+    "start",
+    "end",
+]
 
 
 def record(example_idx, annotator_id, spans=(), setup="s1", **extra):
@@ -58,14 +70,21 @@ def make_campaign(path, records, mode="crowdsourcing", assigned=(), categories=C
         }
         for i, a, status, setup in rows
     ]
-    pd.DataFrame(db).to_csv(path / "db.csv", index=False)
+    pd.DataFrame(db, columns=DB_COLUMNS).to_csv(path / "db.csv", index=False)
     if mode == "crowdsourcing":
         registry = Registry(str(path))
         for a in annotator_ids:
             registry.register(a)
     metadata = {"id": path.name, "mode": mode, "config": {"annotation_span_categories": categories}}
     annotation_tables.drop(str(path))
-    return SimpleNamespace(campaign_id=path.name, dir=str(path), metadata=metadata)
+    metadata["created"] = "2026-01-01"
+    return SimpleNamespace(
+        campaign_id=path.name,
+        dir=str(path),
+        metadata=metadata,
+        db=pd.read_csv(path / "db.csv", dtype={"annotator_id": str}),
+        get_stats=lambda: {"finished": 1, "assigned": 0, "free": 0, "total": 1},
+    )
 
 
 def sliders(**values):
