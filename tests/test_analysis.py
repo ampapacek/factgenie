@@ -215,3 +215,125 @@ def test_only_empty_records_have_extra_fields_but_no_span_table(tmp_path):
     campaign = make_campaign(tmp_path / "c", [record(0, "ann-a")])
     statistics = stats_of(campaign)
     assert "ann_counts" not in statistics and statistics["extra_fields"] == {}
+
+
+# -------- sliders --------
+
+
+def sliders(**values):
+    return [{"label": label, "value": value} for label, value in values.items()]
+
+
+def slider_campaign(tmp_path):
+    return make_campaign(
+        tmp_path / "sl",
+        [
+            record(0, "ann-a", sliders=sliders(Quality=2, Fluency=5)),
+            record(1, "ann-a", sliders=sliders(Quality=4)),
+            record(0, "ann-b", sliders=sliders(Quality=8, Fluency="n/a")),
+            record(1, "ann-b", sliders=sliders(Quality=6), skipped=True),
+        ],
+    )
+
+
+def slider_stats_of(campaign, **kwargs):
+    return analysis.slider_stats(analysis.campaign_tables(APP, campaign).submissions, **kwargs)
+
+
+def by_label(rows):
+    return {r["label"]: r for r in rows}
+
+
+def test_slider_stats_overall_per_annotation(tmp_path):
+    for r in (slider_campaign(tmp_path),):
+        out = slider_stats_of(r, slider_order=["Fluency", "Quality"])
+    assert out["labels"] == ["Fluency", "Quality"]
+    quality = by_label(out["overall"])["Quality"]
+    assert (quality["count"], quality["annotators"], quality["min"], quality["max"]) == (3, 2, 2, 8)  # skipped left out
+    assert quality["avg"] == round(14 / 3, 3)
+    fluency = by_label(out["overall"])["Fluency"]
+    assert fluency["count"] == 1 and fluency["spread"] == 0  # "n/a" is not a number
+
+
+def test_slider_stats_each_annotator_equally(tmp_path):
+    out = slider_stats_of(slider_campaign(tmp_path), averaging="annotator")
+    quality = by_label(out["overall"])["Quality"]
+    assert quality["avg"] == 5.5  # mean of 3 (a) and 8 (b)
+    assert quality["spread"] == 2.5  # spread between the two annotator means
+    assert (quality["min"], quality["max"], quality["count"]) == (2, 8, 3)
+
+
+def test_slider_stats_order_by_setup_and_by_example(tmp_path):
+    out = slider_stats_of(slider_campaign(tmp_path), slider_order=["Quality"])
+    assert out["labels"] == ["Quality", "Fluency"]  # the config order, then the others sorted
+    assert [r["label"] for r in out["overall"]] == ["Quality", "Fluency"]
+    assert {r["setup_id"] for r in out["by_setup"]} == {"s1"}
+    first = out["by_example"][0]
+    assert first["example_idx"] == 0 and first["sliders"]["Quality"] == {"count": 2, "avg": 5.0, "min": 2.0, "max": 8.0}
+
+
+def test_slider_stats_none_without_values(tmp_path):
+    campaign = make_campaign(tmp_path / "c", [record(0, "ann-a", sliders=sliders(Quality=""))])
+    assert slider_stats_of(campaign) is None
+    assert "sliders" not in stats_of(campaign)
+
+
+def test_compute_statistics_has_sliders_and_the_annotator_filter_applies(tmp_path):
+    campaign = slider_campaign(tmp_path)
+    key = sorted(set(analysis.campaign_tables(APP, campaign).submissions["annotator_key"]))[0]
+    one = stats_of(campaign, selected_keys=[key])
+    assert by_label(one["sliders"]["overall"])["Quality"]["annotators"] == 1
+
+
+# -------- previews --------
+
+
+class FakeDataset:
+    def __init__(self, texts, preview_part=None, html="<p>The   input text</p>", fail=False):
+        self.texts, self.part_config, self.html, self.fail = texts, {"preview_part": preview_part}, html, fail
+
+    def get_example(self, split, example_idx):
+        if self.fail:
+            raise IndexError(example_idx)
+        return {"i": example_idx}
+
+    def get_parts(self, example):
+        return {"id": f"id-{example['i']}", "texts": self.texts}
+
+    def render(self, example):
+        return self.html
+
+
+def test_example_previews_choose_the_named_part_then_the_first_then_the_input():
+    keys = [("d", "test", 3)]
+    named = analysis.example_previews({"d": FakeDataset({"a": "A text", "q": "Q text"}, "q")}, keys)
+    assert named[("d", "test", 3)] == {"id": "id-3", "text": "Q text"}
+    first = analysis.example_previews({"d": FakeDataset({"a": "A text", "q": "Q text"}, "gone")}, keys)
+    assert first[("d", "test", 3)]["text"] == "A text"
+    plain = analysis.example_previews({"d": FakeDataset({})}, keys)
+    assert plain[("d", "test", 3)]["text"] == "The input text"
+
+
+def test_example_previews_survive_an_unreadable_example_and_an_unknown_dataset():
+    previews = analysis.example_previews({"d": FakeDataset({}, fail=True)}, [("d", "test", 0), ("x", "test", 0)])
+    assert previews == {("d", "test", 0): {"id": None, "text": ""}, ("x", "test", 0): {"id": None, "text": ""}}
+
+
+def test_attach_previews_fills_the_rows(tmp_path):
+    out = slider_stats_of(slider_campaign(tmp_path))
+    previews = analysis.example_previews({"d": FakeDataset({"a": "hello"})}, [("d", "test", 0)])
+    analysis.attach_previews(out, previews)
+    assert out["by_example"][0]["preview"]["text"] == "hello"
+    assert out["by_example"][1]["preview"] == {"id": None, "text": ""}
+
+
+def test_analysis_modules_know_no_project_word():
+    import pathlib
+
+    root = pathlib.Path(analysis.__file__).parent
+    for name in ("analysis.py", "annotator_stats.py", "static/js/analyze.js"):
+        path = root / name
+        if path.exists():
+            text = path.read_text(encoding="utf-8").lower()
+            for word in ("otázka", "question", "přeskoč"):
+                assert word not in text, (name, word)

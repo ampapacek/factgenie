@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import json
 import logging
 import os
 import sys
@@ -8,7 +9,7 @@ from collections import defaultdict
 
 import pandas as pd
 
-from factgenie import annotation_record, annotation_tables, annotators
+from factgenie import annotation_record, annotation_tables, annotators, example_parts
 from factgenie.campaign import CampaignMode
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
@@ -232,10 +233,125 @@ def compute_extra_fields_stats(example_index):
     return extra_fields_stats
 
 
-def compute_statistics(tables, categories, selected_keys=None, averaging=ANNOTATION):
-    """The statistics of the Spans tab and the extra fields: `{"ann_counts", "extra_fields"}` (a key is missing when
-    there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
-    `selected_keys` the annotator keys to keep (None: everybody). No Flask."""
+def _summary(values, names, averaging):
+    """count, annotators, min, max, avg and spread of the values of one slider; `names` are their annotators.
+
+    `annotation`: average and spread (population standard deviation) of all values.
+    `annotator`: the same of the annotators' own averages, so every annotator weighs the same."""
+    series = pd.Series(values, dtype=float)
+    if averaging == ANNOTATOR:
+        centre = series.groupby(pd.Series(names, dtype=str).values).mean()
+    else:
+        centre = series
+    return {
+        "count": int(len(series)),
+        "annotators": int(len(set(names))),
+        "min": round(float(series.min()), 3),
+        "max": round(float(series.max()), 3),
+        "avg": round(float(centre.mean()), 3),
+        "spread": round(float(centre.std(ddof=0)), 3),
+    }
+
+
+def slider_stats(submissions, slider_order=(), averaging=ANNOTATION):
+    """The slider values of the non-skipped records: `{"labels", "overall", "by_setup", "by_example"}`, or None when
+    there is no slider value.
+
+    `overall` and `by_setup` have one row per slider (and setup) with `_summary`; `by_example` has one row per
+    (dataset, split, setup, example) with `sliders = {label: {count, avg, min, max}}` over the annotations of the
+    output. Sliders come in the order of `slider_order` (the campaign config), then the others sorted."""
+    records = not_skipped(submissions)
+    rows = []
+    for record, name in zip(records.to_dict(orient="records"), annotator_names(records) if len(records) else []):
+        for label, value in annotation_record.slider_values(record).items():
+            rows.append(
+                {
+                    **{k: record[k] for k in GROUP + ["example_idx"]},
+                    "label": label,
+                    "value": value,
+                    "annotator": name,
+                }
+            )
+    if not rows:
+        return None
+    values = pd.DataFrame(rows)
+
+    labels = [label for label in dict.fromkeys(slider_order) if label in set(values["label"])]
+    labels += sorted(set(values["label"]) - set(labels))
+
+    def summaries(group):
+        return {label: _summary(g["value"], g["annotator"], averaging) for label, g in group.groupby("label")}
+
+    overall = [{"label": label, **summary} for label, summary in summaries(values).items()]
+    overall.sort(key=lambda r: labels.index(r["label"]))
+
+    by_setup = []
+    for setup_id, group in values.groupby("setup_id", sort=True):
+        by_setup += [{"setup_id": setup_id, "label": label, **s} for label, s in summaries(group).items()]
+    by_setup.sort(key=lambda r: (r["setup_id"], labels.index(r["label"])))
+
+    by_example = []
+    for key, group in values.groupby(GROUP + ["example_idx"], sort=True):
+        sliders = {}
+        for label, g in group.groupby("label"):
+            sliders[label] = {
+                "count": int(len(g)),
+                "avg": round(float(g["value"].mean()), 3),
+                "min": round(float(g["value"].min()), 3),
+                "max": round(float(g["value"].max()), 3),
+            }
+        by_example.append(
+            {"dataset": key[0], "split": key[1], "setup_id": key[2], "example_idx": int(key[3]), "sliders": sliders}
+        )
+    return {"labels": labels, "overall": overall, "by_setup": by_setup, "by_example": by_example}
+
+
+def example_previews(datasets, keys):
+    """`{(dataset, split, example_idx): {"id": str | None, "text": str}}` for these examples.
+
+    `datasets` is `{dataset_id: Dataset}`. `text` is `example_parts.preview_text`: the dataset's `preview_part`, else
+    its first part, else the beginning of the input text. An example that cannot be read has `{"id": None, "text": ""}`.
+    """
+    previews = {}
+    for dataset_id, split, example_idx in dict.fromkeys(keys):
+        previews[(dataset_id, split, example_idx)] = {"id": None, "text": ""}
+        dataset = datasets.get(dataset_id)
+        if dataset is None:
+            continue
+        try:
+            example = dataset.get_example(split, example_idx)
+            parts = dataset.get_parts(example) or {}
+            texts = parts.get("texts") or {}
+            preview_part = dataset.part_config.get("preview_part")
+            input_text = ""
+            if not any(texts.values()):
+                try:
+                    html = dataset.render(example=example)
+                except Exception:
+                    html = None
+                if html is None:
+                    html = example if isinstance(example, str) else json.dumps(example, ensure_ascii=False)
+                input_text = example_parts.text_of(str(html))
+            previews[(dataset_id, split, example_idx)] = {
+                "id": parts.get("id"),
+                "text": example_parts.preview_text(texts, preview_part, input_text),
+            }
+        except Exception as e:
+            logger.warning(f"Cannot read the example {dataset_id}/{split}/{example_idx} for a preview: {e}")
+    return previews
+
+
+def attach_previews(sliders, previews):
+    """Put `preview = {"id", "text"}` on every `by_example` row of `slider_stats` (in place)."""
+    for row in (sliders or {}).get("by_example", []):
+        row["preview"] = previews.get((row["dataset"], row["split"], row["example_idx"]), {"id": None, "text": ""})
+
+
+def compute_statistics(tables, categories, selected_keys=None, averaging=ANNOTATION, slider_order=()):
+    """The statistics of the Spans and Sliders tabs: `{"ann_counts", "extra_fields", "sliders"}` (a key is missing when
+        there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
+        `selected_keys` the annotator keys to keep (None: everybody), `slider_order` the slider labels of the campaign
+    config. No Flask."""
     statistics = {}
 
     tables = select_annotators(tables, selected_keys)
@@ -253,6 +369,10 @@ def compute_statistics(tables, categories, selected_keys=None, averaging=ANNOTAT
             "setup": aggregate_ann_counts(annotation_counts, "setup"),
             "dataset": aggregate_ann_counts(annotation_counts, "dataset"),
         }
+
+    sliders = slider_stats(tables.submissions, slider_order, averaging_of(averaging))
+    if sliders:
+        statistics["sliders"] = sliders
 
     example_index = not_skipped(example_index)
     if not example_index.empty:
