@@ -149,6 +149,32 @@ def test_rows_are_per_example_with_outputs_and_unit_spans():
     assert rows[1]["setups"] == ["plain", "rag"]
 
 
+def test_unit_rows_are_one_per_submission_with_its_own_spans_and_output():
+    rows = querying.example_rows(make_scope(), per="unit")
+    assert [(r["example_idx"], r["submissions"][0]["annotator"]) for r in rows] == [
+        (0, "camp/a1"),
+        (0, "camp/a2"),
+        (1, "camp/a3"),
+        (1, "camp/a2"),
+    ]
+    assert all(len(r["submissions"]) == 1 for r in rows)
+    assert [sp["text"] for sp in rows[1]["submissions"][0]["spans"]] == ["Alpha"]
+    assert [o["setup_id"] for o in rows[2]["outputs"]] == ["plain"] and rows[2]["setups"] == ["plain"]
+
+
+def test_span_groups_match_within_one_submission_of_unit_rows():
+    conditions = querying.normalize_conditions(
+        [condition("span_text", "contains", "Alpha"), condition("span_reason", "contains", "archive")]
+    )
+    rows = querying.example_rows(make_scope(), per="unit")
+    hits = [r["submissions"][0]["annotator"] for r in rows if querying.match_row(r, conditions) is not None]
+    assert hits == ["camp/a2"]
+    # an output condition looks only at the unit's own setup
+    output = querying.normalize_conditions([condition("output", "contains", "Second setup")])
+    hits = [r["submissions"][0]["annotator"] for r in rows if querying.match_row(r, output) is not None]
+    assert hits == ["camp/a3"]
+
+
 # -- text fields
 
 

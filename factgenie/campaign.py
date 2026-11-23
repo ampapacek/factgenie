@@ -10,7 +10,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from factgenie import CAMPAIGN_DIR, campaign_config
+from factgenie import CAMPAIGN_DIR, campaign_config, redo
 from factgenie.annotation_store import Store, unit_of
 
 logger = logging.getLogger("factgenie")
@@ -113,6 +113,11 @@ class Campaign:
         # remove files
         for jsonl_file in glob.glob(os.path.join(self.dir, "files/*.jsonl")):
             os.remove(jsonl_file)
+        # clearing is a reset: the redo queue and the revision log go too
+        for name in (redo.QUEUE, redo.LOG):
+            path = os.path.join(self.dir, *name.split("/"))
+            if os.path.exists(path):
+                os.remove(path)
 
         self.db["status"] = ExampleStatus.FREE
         self.db["annotator_id"] = ""
@@ -139,7 +144,10 @@ class Campaign:
 
         with self.store().transaction() as tx:
             for idx in indexes:
-                tx.remove(unit_of(tx.db.loc[idx]), free=True)
+                unit = unit_of(tx.db.loc[idx])
+                tx.remove(unit, free=True)
+                # a pending redo item never points at a freed row
+                redo.cancel_unit(tx, unit)
         self.db = tx.db
 
         if self.metadata.get("status") == CampaignStatus.FINISHED:

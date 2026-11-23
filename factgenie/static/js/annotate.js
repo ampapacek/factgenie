@@ -2,8 +2,10 @@ const annotator_id = window.annotator_id;
 const annotator_preferences = window.annotator_preferences || {};
 const is_preview = window.is_preview === true;
 const metadata = window.metadata;
-// per-example saving: each example is saved when it is marked complete (never in the preview)
-const perExampleSaveMode = metadata?.config?.save_mode === "per_example" && !is_preview;
+// redo: the items are the annotator's saved annotations to look at again, saved one by one with Save or Keep
+const redoMode = window.redo_mode === true && !is_preview;
+// per-example saving: each example is saved when it is marked complete (never in the preview); redo always
+const perExampleSaveMode = (metadata?.config?.save_mode === "per_example" || redoMode) && !is_preview;
 // opened from "Review saved annotations": no instructions screen, and a fully saved batch opens on its first example
 const reviewSaved = window.show_saved_items === true;
 var perExampleFinalMessage = "";
@@ -229,9 +231,12 @@ function goToAnnotation(example_idx) {
 
     OutputView.show(example_idx);
     exampleSkip.show(example_idx);
+    showRedoItem(example_idx);
 
     // the baseline is read back from the page, so it has the same shape as what the page collects later
-    if (perExampleSaveMode && annotation_set[example_idx].saved === true && savedContentKeys[example_idx] === undefined) {
+    // (a redo item opens with a saved annotation even before it is redone)
+    const hasBaseline = annotation_set[example_idx].saved === true || annotation_set[example_idx].redo !== undefined;
+    if (perExampleSaveMode && hasBaseline && savedContentKeys[example_idx] === undefined) {
         savedContentKeys[example_idx] = perExample.contentKey({ ...annotation_set[example_idx], ...collectedFields(example_idx) });
     }
 }
@@ -286,7 +291,12 @@ function loadAnnotations() {
                 // the output is shown as stored (text, not HTML); span offsets refer to it
                 const p = $('<p>', { id: `out-text-${annotation_idx}-par`, class: 'annotatable-paragraph' });
                 $(`#out-text-${annotation_idx}`).append(p);
-                OutputView.addDocument(annotation_idx, p, data.generated_outputs.output, data.generated_outputs);
+                // a redo item brings the output its spans were made on
+                const generated = { ...(data.generated_outputs || {}) };
+                if (typeof annotation_set[annotation_idx].output === "string") {
+                    generated.output = annotation_set[annotation_idx].output;
+                }
+                OutputView.addDocument(annotation_idx, p, generated.output, generated);
                 if (Array.isArray(annotation_set[annotation_idx].annotations)) {
                     spanAnnotator.addAnnotations(`p${annotation_idx}`, annotation_set[annotation_idx].annotations);
                 }
@@ -488,7 +498,15 @@ function setPerExampleStatus(message, level) {
 
 function reviewSavedUrl() {
     const url = new URL(window.location.href);
-    url.searchParams.set("show_saved_items", "1");
+    url.searchParams.set(redoMode ? "redo" : "show_saved_items", "1");
+    return url.toString();
+}
+
+// the normal annotation link: new work once no redo item is pending
+function continueUrl() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("redo");
+    url.searchParams.delete("show_saved_items");
     return url.toString();
 }
 
@@ -496,6 +514,10 @@ function reviewSavedUrl() {
 function showPerExampleEnd() {
     window.onbeforeunload = null;
     $("#final-message").html(perExampleFinalMessage);
+    if (redoMode) {
+        $("#redo-continue-link").attr("href", continueUrl());
+        $("#redo-done-box").show();
+    }
     $("#review-saved-link").attr("href", reviewSavedUrl());
     $("#review-saved-box").show();
     $("#overlay-end").show();
@@ -511,27 +533,48 @@ function goToNextUnsavedExample(wasSaved) {
     }
 }
 
-// "Mark example as complete": the example is posted to the server alone; on an error it stays where it is
-function saveCurrentExample() {
+// "Mark example as complete" (redo: "Save", or "Keep" with `keep`): the example is posted to the server alone; on
+// an error it stays where it is
+function saveCurrentExample(keep = false) {
     const idx = current_example_idx;
     const wasSaved = annotation_set[idx]?.saved === true;
     saveCurrentAnnotations(idx);
     saveAnnotationsToLocalStorage();
 
-    $("#submit-annotations-btn").prop("disabled", true);
+    let url = `${url_prefix}/save_annotation_item`;
+    let payload = { campaign_id: metadata.id, annotator_id: annotator_id, annotation: annotation_set[idx] };
+    if (redoMode) {
+        url = `${url_prefix}/redo/save_item`;
+        payload = {
+            campaign_id: metadata.id, annotator_id: annotator_id, redo_id: annotation_set[idx].redo.id,
+            item: annotation_set[idx], keep: keep,
+        };
+    }
+
+    $("#submit-annotations-btn, #mark-complete-btn, #redo-keep-btn").prop("disabled", true);
     setPerExampleStatus("Saving this example...", "muted");
     $.post({
-        url: `${url_prefix}/save_annotation_item`,
+        url: url,
         contentType: 'application/json',
-        data: JSON.stringify({ campaign_id: metadata.id, annotator_id: annotator_id, annotation: annotation_set[idx] }),
+        data: JSON.stringify(payload),
         timeout: 30000,
         success: function (response) {
-            $("#submit-annotations-btn").prop("disabled", false);
+            $("#submit-annotations-btn, #mark-complete-btn, #redo-keep-btn").prop("disabled", false);
             if (response.success !== true) {
                 setPerExampleStatus(response.error || "The example could not be saved.", "danger");
                 return;
             }
             annotation_set[idx].saved = true;
+            if (keep) {
+                // the saved annotation stays; the page shows what is saved again on the next open
+                const baseline = savedContentKeys[idx];
+                if (baseline !== undefined) {
+                    Object.assign(annotation_set[idx], { skipped: undefined, skipReason: undefined }, JSON.parse(baseline));
+                    spanAnnotator.clearAnnotations(`p${idx}`);
+                    spanAnnotator.addAnnotations(`p${idx}`, annotation_set[idx].annotations || []);
+                    goToAnnotation(idx);
+                }
+            }
             savedContentKeys[idx] = perExample.contentKey(annotation_set[idx]);
             perExampleFinalMessage = response.final_message || perExampleFinalMessage;
             markPageLinkSaved(idx);
@@ -539,10 +582,67 @@ function saveCurrentExample() {
             goToNextUnsavedExample(wasSaved);
         },
         error: function () {
-            $("#submit-annotations-btn").prop("disabled", false);
+            $("#submit-annotations-btn, #mark-complete-btn, #redo-keep-btn").prop("disabled", false);
             setPerExampleStatus("The example could not be saved. Your work is still on this page.", "danger");
         }
     });
+}
+
+// "Keep": the saved annotation stays as it is; changes made on the page are dropped (after a question)
+function keepRedoItem() {
+    const idx = current_example_idx;
+    const changed = perExample.contentKey({ ...annotation_set[idx], ...collectedFields(idx) }) !== savedContentKeys[idx];
+    if (changed && !confirm("Keep the saved annotation and drop your changes to it?")) {
+        return;
+    }
+    saveCurrentExample(true);
+}
+
+// the redo note above the form: the shared instruction, one line per match of the admin's filter, and the matches
+// marked in the input, the output and the sliders (M9; the old marks are cleared first)
+function showRedoItem(idx) {
+    const item = annotation_set[idx]?.redo;
+    MatchHighlights.clear(document.getElementById("examplearea"));
+    MatchHighlights.clear(document.getElementById("outputarea"));
+    MatchHighlights.clear(document.getElementById("checkbox-annotation-box"));
+    if (!redoMode || !item) {
+        $("#redo-box").hide();
+        return;
+    }
+    $("#redo-instruction").text(item.instruction || "").toggle(!!item.instruction);
+    const list = $("#redo-matches").empty();
+    (item.matches || []).forEach((detail) => {
+        list.append($("<li>").text(MatchHighlights.label(detail, window.redo_label_schema)));
+        markRedoDetail(idx, detail);
+    });
+    list.toggle((item.matches || []).length > 0);
+    $("#redo-box").show();
+}
+
+function markRedoDetail(idx, detail) {
+    const text = detail.matched_text || "";
+    const word = detail.op === "word";
+    if ((detail.target === "input" || detail.target === "part") && text) {
+        MatchHighlights.mark(document.getElementById("examplearea"), [{ text: text, kind: "text", word: word }]);
+    } else if (detail.target === "output" || detail.target === "span") {
+        const box = document.getElementById(`out-text-${idx}`);
+        const spanText = detail.span_text || text;
+        const match = detail.target === "span"
+            ? { text: spanText, kind: "span", start: detail.start }
+            : { text: text, kind: "text", word: word };
+        if (!match.text) {
+            return;
+        }
+        const pieces = MatchHighlights.piecesFromAtoms(box);
+        const rawText = spanAnnotator.getDocumentText(`p${idx}`) ?? "";
+        MatchHighlights.mark(box, [match], pieces.length ? { rawText: rawText, pieces: pieces } : null);
+    } else if (detail.target === "slider") {
+        $(".crowdsourcing-slider").filter(function () {
+            return $(this).find("label").text().trim() === String(detail.slider_label || "").trim();
+        }).each(function () {
+            MatchHighlights.mark(this, [{ kind: "slider" }]);
+        });
+    }
 }
 
 function showPerExampleFinishConfirmation() {
@@ -555,6 +655,13 @@ function showPerExampleFinishConfirmation() {
 
 function initPerExampleControls() {
     if (!perExampleSaveMode) {
+        return;
+    }
+    if (redoMode) {
+        // redo items are saved one by one; there is no batch to finish
+        $("#mark-complete-btn").text("Save");
+        $("#redo-keep-btn").show();
+        $("#per-example-hint").text("Saving makes this the current annotation, not a draft. Keep leaves it as it is.").show();
         return;
     }
     $("#submit-annotations-btn").show().text(submitButtonText());
@@ -729,7 +836,9 @@ window.onbeforeunload = function () {
         if (annotation_set[current_example_idx] && examples_cached[current_example_idx]) {
             saveCurrentAnnotations(current_example_idx);
         }
-        if (!perExample.hasUnsavedWork(annotation_set, savedContentKeys)) {
+        // a redo item counts as saved: it opens with the saved annotation
+        const items = redoMode ? annotation_set.map((item) => ({ ...item, saved: true })) : annotation_set;
+        if (!perExample.hasUnsavedWork(items, savedContentKeys)) {
             return undefined;
         }
     }

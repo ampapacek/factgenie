@@ -94,6 +94,59 @@
         <hr>
       </div>
 
+      <div id="redo-section" class="mb-4">
+        <h4>
+          <a class="text-decoration-none text-reset" data-bs-toggle="collapse" href="#redo-body" role="button"
+            aria-expanded="false" aria-controls="redo-body"><i class="fa fa-repeat"></i> Redo</a>
+        </h4>
+        <div class="collapse" id="redo-body">
+          <p class="small text-muted mb-2">Ask annotators to look at their finished annotations again. The next time
+            they open their annotation link, they get these examples with their own annotation filled in.</p>
+          <div class="redo-summary small mb-2"></div>
+          <div class="border rounded p-2 mb-2">
+            <div class="d-flex align-items-center gap-2">
+              <label class="small fw-bold mb-0" for="redo-mode">Filters</label>
+              <select class="form-select form-select-sm w-auto redo-mode" id="redo-mode">
+                <option value="all" selected>Match all</option>
+                <option value="any">Match any</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-primary redo-apply">Apply</button>
+            </div>
+            <div class="mt-2 redo-conditions"></div>
+          </div>
+          <input type="text" class="form-control form-control-sm mb-2 redo-instruction"
+            placeholder="Instruction for the annotators (optional, shown above each item)">
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary redo-select-all">Select all shown</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary redo-clear-selection">Clear selection</button>
+            <button type="button" class="btn btn-sm btn-success redo-add">Add to redo</button>
+            <button type="button" class="btn btn-sm btn-outline-danger redo-cancel">Cancel pending</button>
+            <span class="small text-muted redo-selection"></span>
+            <span class="ms-auto small">
+              <a class="blue-link" href="{{ host_prefix }}/redo/{{ campaign_id }}/queue.json">Queue (JSON)</a> ·
+              <a class="blue-link" href="{{ host_prefix }}/redo/{{ campaign_id }}/revisions.json">Revisions (JSON)</a>
+            </span>
+          </div>
+          <div class="small mb-2 redo-status"></div>
+          <table class="table table-sm table-striped redo-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th>Annotator</th>
+                <th>Batch</th>
+                <th class="redo-split-col">Split</th>
+                <th>Setup</th>
+                <th>Example</th>
+                <th>State</th>
+                <th>Redo</th>
+                <th>Browse</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
       <div id="campaign-status" class="mb-5">
         <h4>Batches</h4>
         <table data-toggle="table" data-pagination="true" data-page-size="100" data-pagination-parts="['pageList']"
@@ -193,6 +246,16 @@
             </p>
             <p>Use the <b>Download annotations</b> button to download the annotations
               collected so far.</p>
+            <p><b>Redo</b> asks annotators to look at their finished annotations again:</p>
+            <ul>
+              <li>Open the <b>Redo</b> section, narrow the list with the filters and tick the annotations.</li>
+              <li>Only finished annotations with a saved record can be added.</li>
+              <li>An optional instruction is shown above each item.</li>
+              <li>The annotator's normal link serves their pending items first, filled with their own annotation.</li>
+              <li><b>Save</b> replaces the annotation and keeps the old one in the revision log; <b>Keep</b> leaves it
+                as it is.</li>
+              <li>Pending items can be cancelled; clearing a batch cancels its items.</li>
+            </ul>
             <p>See the <a class="blue-link"
                 href="https://github.com/ufal/factgenie/wiki/Crowdsourcing-Annotations">crowsourcing
                 annotation tutorial</a> on the project wiiki for more information.</p>
@@ -209,3 +272,8 @@
 </script>
 <script src="{{ host_prefix }}/static/js/utils.js"></script>
 <script src="{{ host_prefix }}/static/js/campaigns.js"></script>
+<script src="{{ host_prefix }}/static/js/condition-filter.js"></script>
+<script src="{{ host_prefix }}/static/js/redo-admin.js"></script>
+<script>
+  RedoAdmin.init(document.getElementById("redo-section"), { campaignId: {{ campaign_id | tojson }}, prefix: window.url_prefix });
+</script>

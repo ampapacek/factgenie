@@ -263,7 +263,8 @@ def load_annotations_from_record(line, jsonl_file, metadata, split_spans=False):
 def get_annotation_files():
     """Get dictionary of annotation JSONL files and their modification times"""
     files_dict = {}
-    for jsonl_file in Path(CAMPAIGN_DIR).rglob("*.jsonl"):
+    for jsonl_file in Path(CAMPAIGN_DIR).glob("*/files/*.jsonl"):
+        # only the record files right in `files/`; side files such as `files/revisions/` are no records
         campaign_dir = jsonl_file.parent.parent
 
         # find metadata for the campaign

@@ -184,11 +184,20 @@ def _field_texts(items):
 # -----------------
 
 
-def example_rows(scope):
-    """One row per `(split, example_idx)` that has outputs in scope, in split order and then by index."""
+def example_rows(scope, per="example"):
+    """One row per `(split, example_idx)` that has outputs in scope, in split order and then by index.
+
+    `per="unit"`: one row per submission instead (one annotator's record of one setup), with only that
+    submission in `submissions` and only its setup's output in `outputs`; ordered like the examples, then by
+    campaign, setup, annotator group.
+    """
+    if per not in ("example", "unit"):
+        raise ValueError(f"Unknown row kind {per!r}")
     outputs = scope.outputs
     if outputs is None or outputs.empty:
-        return []
+        if per == "example":
+            return []
+        outputs = pd.DataFrame(columns=["dataset", "split", "setup_id", "example_idx", "output"])
     splits = [str(s) for s in scope.splits]
     outputs = outputs[
         (outputs["dataset"].astype(str) == str(scope.dataset)) & outputs["split"].astype(str).isin(splits)
@@ -234,23 +243,35 @@ def example_rows(scope):
             {"setup_id": _text(out["setup_id"]), "text": _text(out.get("output"))}
         )
 
+    def row(split, example_idx, outs, submissions):
+        inputs = scope.inputs.get((split, example_idx)) or {}
+        outs = sorted(outs, key=lambda o: o["setup_id"])
+        return {
+            "dataset": str(scope.dataset),
+            "split": split,
+            "example_idx": example_idx,
+            "input_text": _text(inputs.get("text")),
+            "parts": {str(k): _text(v) for k, v in (inputs.get("parts") or {}).items()},
+            "outputs": outs,
+            "setups": sorted({o["setup_id"] for o in outs if o["setup_id"]}),
+            "submissions": submissions,
+            "annotator_names": scope.annotator_names,
+        }
+
     order = {split: i for i, split in enumerate(splits)}
     rows = []
+    if per == "unit":
+        keys = {k for k in subs_by_example if k[0] in order}
+        for split, example_idx in sorted(keys, key=lambda k: (order[k[0]], k[1])):
+            subs = subs_by_example[(split, example_idx)]
+            for sub in sorted(subs, key=lambda u: (str(u["campaign_id"]), u["setup_id"], int(u["annotator_group"]))):
+                outs = [o for o in by_example.get((split, example_idx), []) if o["setup_id"] == sub["setup_id"]]
+                rows.append(row(split, example_idx, outs, [sub]))
+        return rows
+
     for split, example_idx in sorted(by_example, key=lambda k: (order.get(k[0], len(order)), k[1])):
-        inputs = scope.inputs.get((split, example_idx)) or {}
-        outs = sorted(by_example[(split, example_idx)], key=lambda o: o["setup_id"])
         rows.append(
-            {
-                "dataset": str(scope.dataset),
-                "split": split,
-                "example_idx": example_idx,
-                "input_text": _text(inputs.get("text")),
-                "parts": {str(k): _text(v) for k, v in (inputs.get("parts") or {}).items()},
-                "outputs": outs,
-                "setups": sorted({o["setup_id"] for o in outs if o["setup_id"]}),
-                "submissions": subs_by_example.get((split, example_idx), []),
-                "annotator_names": scope.annotator_names,
-            }
+            row(split, example_idx, by_example[(split, example_idx)], subs_by_example.get((split, example_idx), []))
         )
     return rows
 
@@ -341,6 +362,20 @@ def schema(scope, rows=None):
         "fields": fields,
         "example_label": scope.example_label,
     }
+
+
+def label_schema(field_names=()):
+    """Field and operator labels only, for a page that shows match details but has no filter (the redo items of
+    the annotation page). Same constants as `schema`; `field_names` adds the input parts it names."""
+    states = [{"value": v, "label": STATE_LABELS.get(v, v)} for v in STATES]
+    fields = [_field(name, "number" if name == "slider" else "text") for name in FIELD_LABELS]
+    for field in fields:
+        if field["name"] == "annotation_state":
+            field.update(kind="state", options=states)
+    for name in field_names:
+        if name.startswith(PART_PREFIX) and _known_field(name):
+            fields.append(_field(name, "text", label=f"Input part: {name[len(PART_PREFIX):]}"))
+    return {"fields": fields}
 
 
 # -----------------
@@ -736,11 +771,15 @@ def match_row(row, conditions, mode=ALL, matcher=None):
     return details
 
 
-def run(scope, conditions, mode=ALL):
-    """The matching rows of the scope and their count. No conditions: every row, with no matches."""
+def run(scope, conditions, mode=ALL, per="example"):
+    """The matching rows of the scope and their count. No conditions: every row, with no matches.
+
+    `per="unit"`: one result per submission, with its `submission` (`campaign_id`, `setup_id`, `annotator_group`,
+    `annotator_key`, `kind`, `state`; keys only).
+    """
     if mode not in MODES:
         mode = ALL
-    rows = example_rows(scope)
+    rows = example_rows(scope, per=per)
     # not against the schema: a condition on a field without data in scope matches nothing instead of vanishing
     conditions = normalize_conditions(conditions)
     m = _Matcher()
@@ -751,6 +790,12 @@ def run(scope, conditions, mode=ALL):
     result = []
     for row in rows:
         matches = match_row(row, conditions, mode, m)
-        if matches is not None:
-            result.append({"split": row["split"], "example_idx": row["example_idx"], "matches": matches})
+        if matches is None:
+            continue
+        found = {"split": row["split"], "example_idx": row["example_idx"], "matches": matches}
+        if per == "unit":
+            sub = row["submissions"][0]
+            keys = ("campaign_id", "setup_id", "annotator_group", "annotator_key", "kind", "state")
+            found["submission"] = {key: sub[key] for key in keys}
+        result.append(found)
     return {"rows": result, "count": len(result)}

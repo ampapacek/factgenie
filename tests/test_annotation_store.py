@@ -394,3 +394,116 @@ def test_two_processes_saving_one_campaign(tmp_path):
     check_one_record_per_unit(campaign, 10)
     # the two workers wrote into the same files without losing a line: one file per batch
     assert files(campaign) == ["0-0-a0-200.jsonl", "1-0-a1-200.jsonl"]
+
+
+# -- side files
+
+QUEUE = "redo_queue.json"
+LOG = "files/revisions/revision_log.jsonl"
+
+
+def test_side_files_are_written_with_the_records(campaign):
+    store = Store(campaign, None)
+    with store.transaction() as tx:
+        assert tx.read_file(QUEUE) is None
+        tx.write_file(QUEUE, '{"items": []}')
+        tx.write_file(LOG, "line\n")
+        assert tx.read_file(QUEUE) == '{"items": []}'
+        assert not (campaign / QUEUE).exists()
+        tx.db.loc[tx.row(unit(0)), "end"] = 200
+        tx.save(unit(0), record(0))
+    assert (campaign / QUEUE).read_text() == '{"items": []}'
+    assert (campaign / LOG).read_text() == "line\n"
+    assert len(lines(campaign)) == 1
+
+
+def test_a_side_file_alone_is_committed_and_none_deletes_it(campaign):
+    store = Store(campaign, None)
+    with store.transaction() as tx:
+        tx.write_file(QUEUE, "a")
+    assert (campaign / QUEUE).read_text() == "a"
+    with store.transaction() as tx:
+        assert tx.read_file(QUEUE) == "a"
+        tx.write_file(QUEUE, None)
+        assert tx.read_file(QUEUE) is None
+    assert not (campaign / QUEUE).exists()
+
+
+def test_an_unknown_side_file_is_refused(campaign):
+    with Store(campaign, None).transaction() as tx:
+        for name in ("db.csv", "metadata.json", "files/x.jsonl", "../redo_queue.json"):
+            with pytest.raises(StoreError):
+                tx.write_file(name, "x")
+            with pytest.raises(StoreError):
+                tx.read_file(name)
+
+
+def test_failure_in_the_db_write_restores_the_side_files(campaign, monkeypatch):
+    store = prepare_two_files(campaign)
+    with store.transaction() as tx:
+        tx.write_file(QUEUE, "old queue")
+    before = snapshot(campaign)
+    monkeypatch.setattr(store_module, "_write_db", lambda db, path: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(StoreError):
+        with store.transaction() as tx:
+            tx.save(unit(0), record(0, content="changed"))
+            tx.write_file(QUEUE, "new queue")
+            tx.write_file(LOG, "new log\n")
+            tx.db.loc[tx.row(unit(0)), "end"] = 999
+    assert snapshot(campaign) == before
+
+
+def test_failure_in_a_side_file_replace_restores_the_record_files(campaign, monkeypatch):
+    store = prepare_two_files(campaign)
+    before = snapshot(campaign)
+
+    def failing_replace(src, dst):
+        if dst.endswith(QUEUE):
+            raise OSError("disk full")
+        os.replace(src, dst)
+
+    monkeypatch.setattr(store_module, "_replace", failing_replace)
+    with pytest.raises(StoreError):
+        with store.transaction() as tx:
+            tx.save(unit(0), record(0, content="changed"))
+            tx.write_file(LOG, "new log\n")
+            tx.write_file(QUEUE, "new queue")
+    assert snapshot(campaign) == before
+    assert not glob.glob(str(campaign / "**" / "*.tmp-*"), recursive=True)
+
+
+def test_a_nested_transaction_commits_a_side_file_once(campaign, monkeypatch):
+    replaced = []
+    monkeypatch.setattr(store_module, "_replace", lambda src, dst: (replaced.append(dst), os.replace(src, dst)))
+    store = Store(campaign, None)
+    with store.transaction() as outer:
+        with store.transaction() as inner:
+            inner.write_file(QUEUE, "q")
+        assert outer.read_file(QUEUE) == "q"
+        assert not (campaign / QUEUE).exists()
+    assert [os.path.basename(p) for p in replaced] == [QUEUE]
+
+
+def test_the_revision_log_is_never_read_as_a_record(campaign):
+    store = Store(campaign, None)
+    save_with_end(store, 0)
+    with store.transaction() as tx:
+        tx.write_file(LOG, json.dumps(record(1, content="archived")) + "\n")
+    assert [u for u, _ in store.records()] == [unit(0)]
+    assert store.record(unit(1)) is None
+    with store.transaction() as tx:
+        assert tx.record(unit(1)) is None
+
+
+def test_the_annotation_index_ignores_the_revision_log(tmp_path, monkeypatch):
+    from factgenie import workflows
+
+    campaign_dir = make_campaign(tmp_path / "c1", [(0, 0, "anna", "assigned", 100, None)])
+    (campaign_dir / "metadata.json").write_text(json.dumps({"id": "c1", "mode": "crowdsourcing"}))
+    store = Store(campaign_dir, None)
+    save_with_end(store, 0)
+    with store.transaction() as tx:
+        tx.write_file(LOG, json.dumps(record(0, content="archived")) + "\n")
+    monkeypatch.setattr(workflows, "CAMPAIGN_DIR", tmp_path)
+    found = workflows.get_annotation_files()
+    assert len(found) == 1 and all("revisions" not in p for p in found)
