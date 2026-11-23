@@ -27,6 +27,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import factgenie.access as access
 import factgenie.analysis as analysis
 import factgenie.annotation_tables as annotation_tables
+import factgenie.annotator_stats as annotator_stats
 import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.crowdsourcing as crowdsourcing
@@ -164,29 +165,92 @@ def analyze():
     campaigns = workflows.get_sorted_campaign_list(
         app, modes=[CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL, CampaignMode.EXTERNAL]
     )
-    campaigns = visible_campaign_list(access.viewer(app, request), campaigns)
+    viewer = access.viewer(app, request)
+    campaigns = visible_campaign_list(viewer, campaigns)
 
     return render_template(
         "pages/analyze.html",
         campaigns=campaigns,
+        logged_in=viewer.logged_in,
         host_prefix=app.config["host_prefix"],
     )
+
+
+ANALYZE_TABS = ("spans", "sliders", "annotators", "coverage")
+
+
+def analyze_annotators(viewer, campaign, tables):
+    """The annotators of a campaign as a page may see them: `[{id, key, kind, label, alias?}]`, one per registry key
+    that holds a record or an assignment. `id` is `<campaign_id>/<key>`, the value of a Browse filter on the annotator.
+    An LLM campaign has one entry named after its model (or the campaign). No real ID but the one `access` allows."""
+    campaign_id = campaign.metadata["id"]
+    if campaign.metadata["mode"] != CampaignMode.CROWDSOURCING:
+        config = campaign.metadata.get("config") or {}
+        return [{"id": campaign_id, "key": "", "kind": "llm", "label": config.get("model") or campaign_id}]
+    used = set(tables.submissions["annotator_key"]) | set(tables.assignments["annotator_key"])
+    entries = [e for e in annotator_registry(campaign).entries() if e["key"] in used]
+    return [
+        {"id": f"{campaign_id}/{e['key']}", "kind": "human", **access.annotator_for(viewer, campaign.metadata, e)}
+        for e in entries
+    ]
 
 
 @app.route("/analyze/detail/<campaign_id>", methods=["GET", "POST"])
 @login_required
 def analyze_detail(campaign_id):
+    viewer = access.viewer(app, request)
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
     # a hidden campaign is answered like an unknown one
-    if campaign is None or not campaign_visible_to(access.viewer(app, request), campaign):
+    if campaign is None or not campaign_visible_to(viewer, campaign):
         abort(404)
 
-    statistics = analysis.compute_statistics(app, campaign)
+    config = campaign.metadata["config"]
+    human = campaign.metadata["mode"] == CampaignMode.CROWDSOURCING
+    tables = campaign_tables(campaign)
+    annotators_here = analyze_annotators(viewer, campaign, tables)
+    keys = [a["key"] for a in annotators_here if a["key"]]
+    selected = [k for k in request.args.getlist("annotator") if k in keys]
+    averaging = analysis.averaging_of(request.args.get("averaging"))
+    tab = request.args.get("tab")
+    slider_order = [s["label"] for s in config.get("sliders") or [] if isinstance(s, dict) and "label" in s]
+
+    statistics = analysis.compute_statistics(
+        tables, config["annotation_span_categories"], selected, averaging, slider_order
+    )
+    datasets = {d: workflows.get_dataset(app, d) for d in workflows.campaign_dataset_ids(campaign)}
+    datasets = {d: dataset for d, dataset in datasets.items() if dataset is not None}
+    labels = {dataset.part_config["example_label"] for dataset in datasets.values()}
+    if statistics.get("sliders"):
+        rows = statistics["sliders"]["by_example"]
+        keys_of_rows = [(row["dataset"], row["split"], row["example_idx"]) for row in rows]
+        analysis.attach_previews(statistics["sliders"], analysis.example_previews(datasets, keys_of_rows))
+    if human and keys:
+        statistics["by_annotator"] = annotator_stats.by_annotator(tables.submissions, slider_order)
+        statistics["coverage"] = annotator_stats.coverage(tables.submissions, tables.assignments)
+
+    tabs = ["spans"]
+    if statistics.get("sliders"):
+        tabs.append("sliders")
+    if statistics.get("by_annotator"):
+        tabs.append("annotators")
+    if statistics.get("coverage"):
+        tabs.append("coverage")
 
     return render_template(
         "pages/analyze_detail.html",
         statistics=statistics,
         campaign=campaign,
+        logged_in=viewer.logged_in,
+        page={
+            "tabs": tabs,
+            "tab": tab if tab in tabs else "spans",
+            "annotators": annotators_here,
+            "can_show_names": viewer.logged_in and any(a["kind"] == "human" for a in annotators_here),
+            "can_filter": len(keys) >= 2,
+            "selected": selected,
+            "averaging": averaging,
+            "example_label": labels.pop() if len(labels) == 1 else example_parts.DEFAULT_LABEL,
+        },
         host_prefix=app.config["host_prefix"],
     )
 
@@ -722,13 +786,12 @@ def render_example():
 # -----------------
 # Browse condition filters
 # -----------------
-QUERY_MODES = (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL)
+QUERY_MODES = (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL, CampaignMode.EXTERNAL)
 
 
 def campaign_tables(campaign):
     """The M6 tables of one campaign (the registry only for human campaigns)."""
-    registry = annotator_registry(campaign) if campaign.metadata["mode"] == CampaignMode.CROWDSOURCING else None
-    return annotation_tables.tables(campaign.dir, campaign.metadata, registry)
+    return analysis.campaign_tables(app, campaign)
 
 
 def _example_inputs(dataset, split, example_idx):

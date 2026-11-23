@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import json
 import logging
 import os
 import sys
@@ -8,72 +9,57 @@ from collections import defaultdict
 
 import pandas as pd
 
-import factgenie.workflows as workflows
+from factgenie import annotation_record, annotation_tables, annotators, example_parts
+from factgenie.campaign import CampaignMode
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 logger = logging.getLogger("factgenie")
 
 
+def campaign_tables(app, campaign):
+    """The M6 tables of one campaign, from M6's cache. The registry (M3) is read only for human campaigns."""
+    registry = None
+    if campaign.metadata["mode"] == CampaignMode.CROWDSOURCING:
+        registry = annotators.Registry(campaign.dir, app.config.get("annotator_aliases") or [])
+    return annotation_tables.tables(campaign.dir, campaign.metadata, registry)
+
+
+def example_index_of(submissions, annotation_span_categories):
+    """One row per saved record (the M6 `submissions`) with `cat_<i>`: the number of spans of category i."""
+    example_index = submissions.copy()
+    for i in range(len(annotation_span_categories)):
+        example_index[f"cat_{i}"] = example_index["annotations"].apply(
+            lambda anns, i=i: sum(1 for a in anns if isinstance(a, dict) and a.get("text") and a.get("type") == i)
+        )
+    return example_index
+
+
+def span_index_of(tables, annotation_span_categories):
+    """One row per span of the M6 tables, with `annotation_type` (the category index) and `annotator_id`.
+    A span with a category outside the campaign's categories is left out."""
+    span_index = tables.spans.rename(columns={"category_idx": "annotation_type"})
+    span_index = span_index.dropna(subset=["annotation_start", "annotation_type"])
+    span_index = span_index[span_index["annotation_type"].between(0, len(annotation_span_categories) - 1)]
+    span_index = span_index.copy()
+    span_index["annotation_type"] = span_index["annotation_type"].astype(int)
+    span_index["annotation_start"] = span_index["annotation_start"].astype(int)
+
+    unit = ["split", "dataset", "setup_id", "example_idx", "annotator_group"]
+    ids = tables.submissions[unit + ["annotator_id"]].drop_duplicates(unit)
+    return span_index.merge(ids, on=unit, how="left").reset_index(drop=True)
+
+
 def generate_example_index(app, campaign):
     logger.info(f"Preparing example index for campaign {campaign.campaign_id}")
-
-    annotation_span_categories = campaign.metadata["config"]["annotation_span_categories"]
-    example_index = workflows.get_annotation_index(app, force_reload=True).copy()
-
-    # get the examples for a specific campaign
-    example_index = example_index[example_index["campaign_id"] == campaign.campaign_id]
-
-    # Add category count columns to example index
-    for i in range(len(annotation_span_categories)):
-        col_name = f"cat_{i}"
-        example_index[col_name] = example_index["annotations"].apply(
-            lambda anns: sum(1 for a in anns if a["type"] == i)
-        )
-
-    return example_index
+    categories = campaign.metadata["config"]["annotation_span_categories"]
+    return example_index_of(campaign_tables(app, campaign).submissions, categories)
 
 
 def generate_span_index(app, campaign):
     logger.info(f"Preparing span index for campaign {campaign.campaign_id}")
-
-    span_index = workflows.get_annotation_index(app).copy()
-
-    # get the examples for a specific campaign
-    span_index = span_index[span_index["campaign_id"] == campaign.campaign_id]
-
-    # Remove examples with no annotations
-    span_index = span_index[span_index["annotations"].apply(lambda x: len(x) > 0)]
-
-    if not span_index.empty:
-        # Create a separate row for each annotation
-        span_index = span_index.explode("annotations").reset_index(drop=True)
-
-        # Extract annotation fields into separate columns
-        span_index["annotation_type"] = span_index["annotations"].apply(lambda x: x["type"])
-        span_index["annotation_start"] = span_index["annotations"].apply(lambda x: x["start"])
-        span_index["annotation_text"] = span_index["annotations"].apply(lambda x: x["text"])
-        span_index["annotation_reason"] = span_index["annotations"].apply(lambda x: x.get("reason", ""))
-
-        # Drop the original annotations column
-        span_index = span_index.drop("annotations", axis=1)
-
-        # Remove any annotations that have NaN start or type or empty text
-        span_index = span_index.dropna(
-            subset=["annotation_start", "annotation_type", "annotation_text", "annotation_reason"]
-        )
-        span_index = span_index[span_index["annotation_text"].apply(lambda x: len(x) > 0)]
-
-        # remove annotations with type that is not in the correct range (0 - len(annotation_span_categories))
-        annotation_span_categories = campaign.metadata["config"]["annotation_span_categories"]
-
-        category_cnt = len(annotation_span_categories)
-        span_index = span_index[span_index["annotation_type"].apply(lambda x: x in range(category_cnt))]
-
-        # make annotation_type an integer
-        span_index["annotation_type"] = span_index["annotation_type"].astype(int)
-
-    return span_index
+    categories = campaign.metadata["config"]["annotation_span_categories"]
+    return span_index_of(campaign_tables(app, campaign), categories)
 
 
 def compute_ann_counts(df):
@@ -99,71 +85,107 @@ def compute_ann_counts(df):
     return results
 
 
-def compute_avg_ann_counts(ann_counts, example_index):
-    logger.info("Computing average annotation counts")
+ANNOTATION, ANNOTATOR = "annotation", "annotator"
+AVERAGINGS = (ANNOTATION, ANNOTATOR)
+GROUP = ["dataset", "split", "setup_id"]
 
-    # Get example counts through groupby operation
-    example_counts = (
-        example_index.groupby(["dataset", "split", "setup_id"])
-        .agg(example_count=("example_idx", "nunique"))
-        .reset_index()
-        .astype({"example_count": int})
+
+def averaging_of(value):
+    """The averaging mode of a request value; anything unknown (an old link) is the default, `annotation`."""
+    return value if value in AVERAGINGS else ANNOTATION
+
+
+def annotator_names(example_index):
+    """One name per annotator of the rows: the registry key, or `g<group>` where there is none (LLM campaigns).
+    Used only to group rows on the server; it is never sent to a page."""
+    key = example_index["annotator_key"].fillna("").astype(str)
+    return key.where(key != "", "g" + example_index["annotator_group"].astype(str))
+
+
+def not_skipped(submissions):
+    return submissions[submissions["state"] != annotation_record.SKIPPED]
+
+
+def select_annotators(tables, keys):
+    """The tables of the annotators with these keys. A key that no annotator of the campaign has is ignored; with
+    no known key left, everybody stays."""
+    known = set(tables.submissions["annotator_key"].astype(str)) - {""}
+    keys = {str(k) for k in keys or []} & known
+    if not keys:
+        return tables
+    return annotation_tables.Tables(
+        submissions=tables.submissions[tables.submissions["annotator_key"].isin(keys)],
+        spans=tables.spans[tables.spans["annotator_key"].isin(keys)],
+        assignments=tables.assignments[tables.assignments["annotator_key"].isin(keys)],
     )
 
-    # Merge counts with original dataframe
-    ann_counts = ann_counts.merge(example_counts, on=["dataset", "split", "setup_id"], how="left")
 
-    # Compute average counts vectorized
-    ann_counts["avg_count"] = (ann_counts["ann_count"] / ann_counts["example_count"]).round(3)
+def compute_averages(ann_counts, example_index, averaging=ANNOTATION):
+    """Add `example_count` (distinct outputs), `annotation_count` (their non-skipped records), `avg_count` and
+    `prevalence` to the counts of every (dataset, split, setup, category).
 
+    `annotation`: each non-skipped record counts once (an empty record counts: "nothing here" was the answer).
+    `annotator`: each annotator's own average counts once, so an annotator who did more outputs does not weigh more.
+    """
+    logger.info("Computing average annotation counts")
+
+    records = not_skipped(example_index).copy()
+    records["annotator"] = annotator_names(records) if not records.empty else []
+    counts = (
+        records.groupby(GROUP)
+        .agg(example_count=("example_idx", "nunique"), annotation_count=("example_idx", "size"))
+        .reset_index()
+    )
+    ann_counts = ann_counts.merge(counts, on=GROUP, how="left")
+    ann_counts[["example_count", "annotation_count"]] = ann_counts[["example_count", "annotation_count"]].fillna(0)
+    ann_counts = ann_counts.astype({"example_count": int, "annotation_count": int})
+
+    groups = {key: rows for key, rows in records.groupby(GROUP)} if not records.empty else {}
+
+    def averages(row):
+        rows = groups.get((row["dataset"], row["split"], row["setup_id"]))
+        if rows is None:
+            return pd.Series({"avg_count": 0.0, "prevalence": 0.0})
+        n = len(rows)
+        has = rows[f"cat_{row['annotation_type']}"]
+        if averaging == ANNOTATOR:
+            per = pd.DataFrame({"spans": has, "affected": has > 0, "annotator": rows["annotator"]})
+            per = per.groupby("annotator").mean()
+            return pd.Series({"avg_count": per["spans"].mean(), "prevalence": per["affected"].mean()})
+        return pd.Series({"avg_count": has.sum() / n, "prevalence": (has > 0).sum() / n})
+
+    if ann_counts.empty:
+        ann_counts["avg_count"] = []
+        ann_counts["prevalence"] = []
+        return ann_counts
+    ann_counts[["avg_count", "prevalence"]] = ann_counts.apply(averages, axis=1).round(3)
     return ann_counts
 
 
-def compute_prevalence(ann_counts, example_index):
-    logger.info("Computing annotation prevalence")
-
-    # Compute affected counts for all rows at once
-    ann_counts["prevalence"] = ann_counts.apply(
-        lambda row: (
-            (
-                (example_index["dataset"] == row["dataset"])
-                & (example_index["split"] == row["split"])
-                & (example_index["setup_id"] == row["setup_id"])
-                & (example_index[f"cat_{row['annotation_type']}"] > 0)
-            ).sum()
-            / row["example_count"]
-            if row["example_count"] > 0
-            else 0
-        ),
-        axis=1,
-    ).round(3)
-
-    return ann_counts
+AGGREGATES = {
+    "avg_count": "mean",
+    "ann_count": "sum",
+    "example_count": "sum",
+    "annotation_count": "sum",
+    "prevalence": "mean",
+}
 
 
 def aggregate_ann_counts(ann_counts, groupby):
     if groupby == "span":
-        aggregated = (
-            ann_counts.groupby("annotation_type")
-            .agg({"avg_count": "mean", "ann_count": "sum", "example_count": "sum", "prevalence": "mean"})
-            .reset_index()
-            .to_dict(orient="records")
-        )
+        aggregated = ann_counts.groupby("annotation_type").agg(AGGREGATES).reset_index().to_dict(orient="records")
 
     elif groupby == "setup":
         # keep individual annotation categories, but aggregate setup_ids for each dataset, split
         aggregated = (
-            ann_counts.groupby(["setup_id", "annotation_type"])
-            .agg({"avg_count": "mean", "ann_count": "sum", "example_count": "sum", "prevalence": "mean"})
-            .reset_index()
-            .to_dict(orient="records")
+            ann_counts.groupby(["setup_id", "annotation_type"]).agg(AGGREGATES).reset_index().to_dict(orient="records")
         )
 
     elif groupby == "dataset":
         # keep individual annotation categories, but aggregate datasets for each split, setup_id
         aggregated = (
             ann_counts.groupby(["dataset", "split", "annotation_type"])
-            .agg({"avg_count": "mean", "ann_count": "sum", "example_count": "sum", "prevalence": "mean"})
+            .agg(AGGREGATES)
             .reset_index()
             .to_dict(orient="records")
         )
@@ -211,18 +233,134 @@ def compute_extra_fields_stats(example_index):
     return extra_fields_stats
 
 
-def compute_statistics(app, campaign):
+def _summary(values, names, averaging):
+    """count, annotators, min, max, avg and spread of the values of one slider; `names` are their annotators.
+
+    `annotation`: average and spread (population standard deviation) of all values.
+    `annotator`: the same of the annotators' own averages, so every annotator weighs the same."""
+    series = pd.Series(values, dtype=float)
+    if averaging == ANNOTATOR:
+        centre = series.groupby(pd.Series(names, dtype=str).values).mean()
+    else:
+        centre = series
+    return {
+        "count": int(len(series)),
+        "annotators": int(len(set(names))),
+        "min": round(float(series.min()), 3),
+        "max": round(float(series.max()), 3),
+        "avg": round(float(centre.mean()), 3),
+        "spread": round(float(centre.std(ddof=0)), 3),
+    }
+
+
+def slider_stats(submissions, slider_order=(), averaging=ANNOTATION):
+    """The slider values of the non-skipped records: `{"labels", "overall", "by_setup", "by_example"}`, or None when
+    there is no slider value.
+
+    `overall` and `by_setup` have one row per slider (and setup) with `_summary`; `by_example` has one row per
+    (dataset, split, setup, example) with `sliders = {label: {count, avg, min, max}}` over the annotations of the
+    output. Sliders come in the order of `slider_order` (the campaign config), then the others sorted."""
+    records = not_skipped(submissions)
+    rows = []
+    for record, name in zip(records.to_dict(orient="records"), annotator_names(records) if len(records) else []):
+        for label, value in annotation_record.slider_values(record).items():
+            rows.append(
+                {
+                    **{k: record[k] for k in GROUP + ["example_idx"]},
+                    "label": label,
+                    "value": value,
+                    "annotator": name,
+                }
+            )
+    if not rows:
+        return None
+    values = pd.DataFrame(rows)
+
+    labels = [label for label in dict.fromkeys(slider_order) if label in set(values["label"])]
+    labels += sorted(set(values["label"]) - set(labels))
+
+    def summaries(group):
+        return {label: _summary(g["value"], g["annotator"], averaging) for label, g in group.groupby("label")}
+
+    overall = [{"label": label, **summary} for label, summary in summaries(values).items()]
+    overall.sort(key=lambda r: labels.index(r["label"]))
+
+    by_setup = []
+    for setup_id, group in values.groupby("setup_id", sort=True):
+        by_setup += [{"setup_id": setup_id, "label": label, **s} for label, s in summaries(group).items()]
+    by_setup.sort(key=lambda r: (r["setup_id"], labels.index(r["label"])))
+
+    by_example = []
+    for key, group in values.groupby(GROUP + ["example_idx"], sort=True):
+        sliders = {}
+        for label, g in group.groupby("label"):
+            sliders[label] = {
+                "count": int(len(g)),
+                "avg": round(float(g["value"].mean()), 3),
+                "min": round(float(g["value"].min()), 3),
+                "max": round(float(g["value"].max()), 3),
+            }
+        by_example.append(
+            {"dataset": key[0], "split": key[1], "setup_id": key[2], "example_idx": int(key[3]), "sliders": sliders}
+        )
+    return {"labels": labels, "overall": overall, "by_setup": by_setup, "by_example": by_example}
+
+
+def example_previews(datasets, keys):
+    """`{(dataset, split, example_idx): {"id": str | None, "text": str}}` for these examples.
+
+    `datasets` is `{dataset_id: Dataset}`. `text` is `example_parts.preview_text`: the dataset's `preview_part`, else
+    its first part, else the beginning of the input text. An example that cannot be read has `{"id": None, "text": ""}`.
+    """
+    previews = {}
+    for dataset_id, split, example_idx in dict.fromkeys(keys):
+        previews[(dataset_id, split, example_idx)] = {"id": None, "text": ""}
+        dataset = datasets.get(dataset_id)
+        if dataset is None:
+            continue
+        try:
+            example = dataset.get_example(split, example_idx)
+            parts = dataset.get_parts(example) or {}
+            texts = parts.get("texts") or {}
+            preview_part = dataset.part_config.get("preview_part")
+            input_text = ""
+            if not any(texts.values()):
+                try:
+                    html = dataset.render(example=example)
+                except Exception:
+                    html = None
+                if html is None:
+                    html = example if isinstance(example, str) else json.dumps(example, ensure_ascii=False)
+                input_text = example_parts.text_of(str(html))
+            previews[(dataset_id, split, example_idx)] = {
+                "id": parts.get("id"),
+                "text": example_parts.preview_text(texts, preview_part, input_text),
+            }
+        except Exception as e:
+            logger.warning(f"Cannot read the example {dataset_id}/{split}/{example_idx} for a preview: {e}")
+    return previews
+
+
+def attach_previews(sliders, previews):
+    """Put `preview = {"id", "text"}` on every `by_example` row of `slider_stats` (in place)."""
+    for row in (sliders or {}).get("by_example", []):
+        row["preview"] = previews.get((row["dataset"], row["split"], row["example_idx"]), {"id": None, "text": ""})
+
+
+def compute_statistics(tables, categories, selected_keys=None, averaging=ANNOTATION, slider_order=()):
+    """The statistics of the Spans and Sliders tabs: `{"ann_counts", "extra_fields", "sliders"}` (a key is missing when
+        there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
+        `selected_keys` the annotator keys to keep (None: everybody), `slider_order` the slider labels of the campaign
+    config. No Flask."""
     statistics = {}
 
-    span_index = generate_span_index(app, campaign)
-    example_index = generate_example_index(app, campaign)
+    tables = select_annotators(tables, selected_keys)
+    span_index = span_index_of(tables, categories)
+    example_index = example_index_of(tables.submissions, categories)
 
     if not span_index.empty:
         annotation_counts = compute_ann_counts(span_index)
-        annotation_counts = compute_avg_ann_counts(annotation_counts, example_index)
-        annotation_counts = compute_prevalence(annotation_counts, example_index)
-
-        # replace NaNs with 0
+        annotation_counts = compute_averages(annotation_counts, example_index, averaging_of(averaging))
         annotation_counts = annotation_counts.fillna(0.0)
 
         statistics["ann_counts"] = {
@@ -232,9 +370,13 @@ def compute_statistics(app, campaign):
             "dataset": aggregate_ann_counts(annotation_counts, "dataset"),
         }
 
+    sliders = slider_stats(tables.submissions, slider_order, averaging_of(averaging))
+    if sliders:
+        statistics["sliders"] = sliders
+
+    example_index = not_skipped(example_index)
     if not example_index.empty:
-        extra_fields_stats = compute_extra_fields_stats(example_index)
-        statistics["extra_fields"] = extra_fields_stats
+        statistics["extra_fields"] = compute_extra_fields_stats(example_index)
 
     return statistics
 

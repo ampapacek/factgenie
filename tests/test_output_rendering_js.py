@@ -58,6 +58,13 @@ def test_browse_filters_js():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
+def test_analyze_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_analyze.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_redo_admin_js():
     result = subprocess.run(["node", str(JS_TESTS / "test_redo_admin.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
