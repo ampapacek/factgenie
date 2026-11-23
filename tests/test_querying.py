@@ -377,6 +377,14 @@ def test_regex_filter_and_invalid_regex_error():
         querying.run(make_scope(), [condition("span_reason", "regex", "[")])
 
 
+def test_not_regex_is_the_negation_of_regex():
+    for field, plain in (("span_reason", "sources"), ("setup", "pl"), ("annotator", "annotator 2")):
+        assert matched([condition(field, "not_regex", plain)]) == matched([condition(field, "not_contains", plain)])
+    assert matched([condition("setup", "not_regex", "^pl")]) == matched([condition("setup", "not_contains", "pl")])
+    with pytest.raises(querying.QueryError, match="Invalid regex"):
+        querying.run(make_scope(), [condition("span_reason", "not_regex", "[")])
+
+
 def test_free_text_on_annotator_matches_only_visible_names():
     assert matched([condition("annotator", "contains", "alice")]) == []
     assert matched([condition("annotator", "contains", "annotator 1")]) == [0]
@@ -438,6 +446,7 @@ def test_schema_options_are_values_with_keys_and_states():
         "word",
         "not_contains",
         "regex",
+        "not_regex",
         "missing",
         "not_missing",
     ]
