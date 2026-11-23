@@ -369,3 +369,22 @@ def test_the_campaign_page_has_the_redo_section(admin, campaign):
     assert 'id="redo-section"' in html and "redo-admin.js" in html
     assert f"/redo/{TMP_CAMPAIGN}/queue.json" in html and f"/redo/{TMP_CAMPAIGN}/revisions.json" in html
     assert ".csv" not in html.split('id="redo-section"')[1].split("</table>")[0]
+
+
+# -- clearing
+
+
+def test_clearing_one_batch_cancels_its_pending_items(client, campaign):
+    queue_units(campaign, [unit(0), unit(2)])
+    assert client.post("/clear_output", json={"campaignId": TMP_CAMPAIGN, "idx": 0}).get_json()["success"] is True
+    statuses = {i["example_idx"]: i["status"] for i in queue()["items"]}
+    assert statuses == {0: redo.CANCELLED, 2: redo.PENDING}
+
+
+def test_clearing_the_campaign_deletes_the_queue_and_the_revision_log(client, campaign):
+    queue_units(campaign, [unit(0)])
+    save(client, queue()["items"][0]["redo_id"], "ann-1", page_item(0))
+    assert os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, redo.LOG))
+    assert client.post("/clear_campaign", json={"campaignId": TMP_CAMPAIGN}).get_json()["success"] is True
+    assert not os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, redo.QUEUE))
+    assert not os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, redo.LOG))
