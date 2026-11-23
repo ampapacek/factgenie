@@ -1474,6 +1474,19 @@ th.cov-shade-1 {
     color: #5f6b66;
 }
 
+.cov-redo {
+    display: block;
+    font-weight: 600;
+}
+
+.cov-redo-pending {
+    color: #b45309;
+}
+
+.cov-redo-completed {
+    color: #1d4ed8;
+}
+
 .preview-text {
     display: inline-block;
     max-width: 24em;

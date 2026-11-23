@@ -6,16 +6,19 @@ Plain functions on the M6 tables; no Flask. Annotators are named by their regist
 ID: the page puts the names on.
 
 - `by_annotator(submissions, slider_order)`: one row per annotator.
-- `coverage(submissions, assignments)`: outputs by annotators, with the state of every cell.
+- `coverage(submissions, assignments, redo_statuses)`: outputs by annotators, with the state (and redo status) of
+  every cell.
 """
 
 import math
 
-from factgenie import annotation_record
+from factgenie import annotation_record, annotators
+from factgenie.annotation_store import Unit
 
 DONE, EMPTY, SKIPPED, ASSIGNED = annotation_record.DONE, annotation_record.EMPTY, annotation_record.SKIPPED, "assigned"
 FREE = "free"
 FINISHED_STATES = (DONE, EMPTY)  # a record with nothing marked is still finished work
+REDO_BADGES = ("pending", "completed")  # the redo statuses a cell shows; a cancelled redo shows nothing
 
 
 def _key_order(key):
@@ -58,7 +61,11 @@ def by_annotator(submissions, slider_order=()):
     return rows
 
 
-def coverage(submissions, assignments):
+def _id_of(annotator_id):
+    return annotators.normalize_id(annotator_id).casefold()
+
+
+def coverage(submissions, assignments, redo_statuses=None):
     """The outputs of a campaign by its annotators, or None when the campaign has no `db.csv` rows.
 
     `{"annotators": [key], "rows": [row], "totals": {key: {done, skipped, assigned}}}`; a row is
@@ -67,13 +74,19 @@ def coverage(submissions, assignments):
       the finished cells (a record with nothing marked counts: the annotator finished the output).
     - `cells[key]`: `{state, start, end}` with state `done`, `empty` (done, nothing marked), `skipped` or `assigned`
       (given, not saved); `start` and `end` are the times of the annotator's batch. An output that was never given
-      to an annotator has no cell for them.
+      to an annotator has no cell for them. A cell whose unit is in redo for its annotator also has `redo`: `pending`
+      or `completed` (`redo_statuses` is `redo.statuses()`: `{(unit, annotator_id): status}`).
     - `shade`: 0 or 1, alternating from one example to the next, so the setups of one example read together.
     """
     if assignments is None or assignments.empty:
         return None
 
     unit_columns = ["annotator_group", "dataset", "split", "setup_id", "example_idx"]
+    redo = {
+        (unit, _id_of(annotator_id)): status
+        for (unit, annotator_id), status in (redo_statuses or {}).items()
+        if status in REDO_BADGES
+    }
     records = {}
     for record in submissions.to_dict(orient="records"):
         records[tuple(str(record[c]) for c in unit_columns)] = record
@@ -90,11 +103,22 @@ def coverage(submissions, assignments):
                 entry["free"] += 1
             continue
         record = records.get(tuple(str(row[c]) for c in unit_columns))
-        entry["cells"][key] = {
+        cell = entry["cells"][key] = {
             "state": record["state"] if record is not None else ASSIGNED,
             "start": _number_or_none(row.get("start")),
             "end": _number_or_none(row.get("end")),
         }
+        if redo:
+            unit = Unit(
+                int(row["annotator_group"]),
+                str(row["dataset"]),
+                str(row["split"]),
+                str(row["setup_id"]),
+                int(row["example_idx"]),
+            )
+            status = redo.get((unit, _id_of(row.get("annotator_id"))))
+            if status:
+                cell["redo"] = status
         annotators.add(key)
 
     shade, last_example = 0, None

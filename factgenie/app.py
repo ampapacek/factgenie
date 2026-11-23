@@ -222,7 +222,9 @@ def analyze_detail(campaign_id):
         analysis.attach_previews(statistics["sliders"], analysis.example_previews(datasets, keys_of_rows))
     if human and keys:
         statistics["by_annotator"] = annotator_stats.by_annotator(tables.submissions, slider_order)
-        statistics["coverage"] = annotator_stats.coverage(tables.submissions, tables.assignments)
+        statistics["coverage"] = annotator_stats.coverage(
+            tables.submissions, tables.assignments, redo.statuses(campaign.dir)
+        )
 
     tabs = ["spans"]
     if statistics.get("sliders"):

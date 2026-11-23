@@ -53,13 +53,16 @@ test('cells read done, skipped, assigned, a dash, and nothing marked is done wit
     if (!html('none').includes('cov-none')) throw new Error('no grey class');
 });
 
-test('the tooltip names the batch times, and a badge function can add to a cell', () => {
-    const cell = { state: 'done', start: 1700000000, end: 1700000100 };
-    const html = Analyze.coverageCell('', row, annotators[0], cell);
+test('the tooltip names the batch times', () => {
+    const html = Analyze.coverageCell('', row, annotators[0], { state: 'done', start: 1700000000, end: 1700000100 });
     if (!html.includes('Batch started') || !html.includes('Batch finished')) throw new Error(html);
-    Analyze.cellBadges.push((c, r, column) => `<i class="badge-${column.key}"></i>`);
-    if (!Analyze.coverageCell('', row, annotators[0], cell).includes('badge-a1')) throw new Error('badge missing');
-    Analyze.cellBadges.length = 0;
+});
+
+test('a cell in redo has a badge and says so in the tooltip; a cancelled redo shows nothing', () => {
+    const html = redo => Analyze.coverageCell('', row, annotators[0], { state: 'done', redo });
+    if (!html('pending').includes('>redo</small>') || !html('pending').includes('In redo, not saved yet')) throw new Error(html('pending'));
+    if (!html('completed').includes('>redone</small>') || !html('completed').includes('Redone')) throw new Error(html('completed'));
+    if (html(undefined).includes('cov-redo') || html('cancelled').includes('cov-redo')) throw new Error('badge without redo');
 });
 
 test('the saved setup choice keeps the setups that exist, else all', () => {

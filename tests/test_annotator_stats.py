@@ -110,3 +110,28 @@ def test_coverage_is_none_without_assignments(tmp_path):
     annotation_tables.drop(campaign.dir)
     tables = tables_of(campaign)
     assert annotator_stats.coverage(tables.submissions, tables.assignments) is None
+
+
+def test_coverage_cells_carry_the_redo_status(campaign):
+    from factgenie.annotation_store import Unit
+
+    tables = tables_of(campaign)
+    rows = tables.assignments.to_dict("records")
+    keys = {r["annotator_id"]: r["annotator_key"] for r in rows}
+    group = {(r["annotator_id"], r["example_idx"]): r["annotator_group"] for r in rows}
+    statuses = {
+        (Unit(group["ann-a", 0], "d", "test", "s1", 0), "ANN-A"): "pending",  # the case of the ID does not matter
+        (Unit(group["ann-b", 0], "d", "test", "s1", 0), "ann-b"): "completed",
+        (Unit(group["ann-a", 2], "d", "test", "s1", 2), "ann-a"): "cancelled",
+        (Unit(0, "d", "test", "s1", 2), "ann-b"): "pending",  # ann-b never had output 2: no cell
+        (Unit(group["ann-b", 0], "d", "test", "s1", 0), "ann-a"): "pending",  # ann-a's unit is another group
+    }
+    rows = {
+        (r["example_idx"], r["setup_id"]): r
+        for r in annotator_stats.coverage(tables.submissions, tables.assignments, statuses)["rows"]
+    }
+    cells = rows[(0, "s1")]["cells"]
+    assert cells[keys["ann-a"]]["redo"] == "pending" and cells[keys["ann-b"]]["redo"] == "completed"
+    assert "redo" not in rows[(2, "s1")]["cells"][keys["ann-a"]]
+    assert keys["ann-b"] not in rows[(2, "s1")]["cells"]
+    assert "redo" not in rows[(1, "s1")]["cells"][keys["ann-a"]]
