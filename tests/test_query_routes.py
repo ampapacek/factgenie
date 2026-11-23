@@ -11,7 +11,7 @@ from factgenie import annotation_tables
 from factgenie.annotators import Registry
 from factgenie.app import app
 
-DATASETS = {"demo": {"enabled": True}, "secret": {"enabled": True, "hidden_from_regular_users": True}}
+DATASETS = {"demo": {"enabled": True}, "ext": {"enabled": True}, "secret": {"enabled": True, "hidden_from_regular_users": True}}
 REAL_IDS = ("real.person.one", "Zoë.real")
 
 
@@ -93,11 +93,12 @@ def setup(tmp_path, monkeypatch):
         "open-names": write_campaign(tmp_path / "open", "open-names", "crowdsourcing", "demo", pseudonymize=False),
         "llm": write_campaign(tmp_path / "llm", "llm", "llm_eval", "demo"),
         "secret-camp": write_campaign(tmp_path / "secret", "secret-camp", "crowdsourcing", "secret"),
+        "ext-camp": write_campaign(tmp_path / "ext", "ext-camp", "external", "ext"),
     }
     outputs = pd.DataFrame(
         [
             {"dataset": d, "split": "test", "setup_id": "s1", "example_idx": i, "output": f"Output text {i}"}
-            for d in ("demo", "secret")
+            for d in ("demo", "secret", "ext")
             for i in range(2)
         ]
     )
@@ -217,3 +218,12 @@ def test_regex_error_is_success_false(setup):
     assert response.status_code == 400
     body = response.get_json()
     assert body["success"] is False and "Invalid regex" in body["error"]
+
+
+def test_external_campaigns_are_queried(setup):
+    # campaigns imported with mode "external" (e.g. upstream's quintd1 annotations) count like the others
+    fields = schema(setup, dataset="ext").get_json()["schema"]["fields"]
+    category = next(f for f in fields if f["name"] == "span_category")
+    assert [o["label"] for o in category["options"]] == ["Incorrect"]
+    response = run(setup, [{"field": "span_reason", "op": "contains", "value": "reason"}], dataset="ext")
+    assert response.get_json()["count"] == 2
