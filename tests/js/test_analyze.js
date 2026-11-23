@@ -80,7 +80,8 @@ test('slider rows hide the ID and preview columns when no row has them', () => {
 });
 
 function mountPage() {
-    $('body').html('<div id="analyze-page"><div id="annotator-table"></div><div id="coverage-matrix"></div><div id="coverage-setups"></div></div>');
+    $('body').html('<div id="analyze-page"><div id="annotator-table"></div><div id="coverage-matrix"></div><div id="coverage-setups"></div>' +
+        '<label class="annotator-label" data-key="a1"></label></div>');
     window.page = { annotators: annotators, example_label: 'story' };
     window.url_prefix = '';
     window.statistics = {
@@ -98,17 +99,19 @@ function mountPage() {
     Analyze.state = { transposed: false, setups: null };
 }
 
-test('annotator labels in the table and the matrix follow the names toggle', () => {
+test('annotator labels in the filter, the table and the matrix follow the names toggle', () => {
     mountPage();
     Analyze.renderNames();
-    const read = () => [$('#annotator-table tbody td:first').text(), $('#coverage-table thead th').slice(2).map((_, el) => $(el).text()).get().join('|')];
+    const read = () => [$('.annotator-label').text(), $('#annotator-table tbody td:first').text(), $('#coverage-table thead th').slice(2).map((_, el) => $(el).text()).get().join('|')];
     assertEqual(read()[0], 'Annotator 1');
-    if (!read()[1].startsWith('Annotator 1') || !read()[1].includes('Annotator 2')) throw new Error(read()[1]);
+    assertEqual(read()[1], 'Annotator 1');
+    if (!read()[2].startsWith('Annotator 1') || !read()[2].includes('Annotator 2')) throw new Error(read()[2]);
     if ($('body').html().includes('real.')) throw new Error('a real ID is on the page by default');
     $('body').append('<a id="toggle-names-btn"><small></small></a>');
     Analyze.toggleNames();
     assertEqual(read()[0], 'real.one');
-    if (!read()[1].includes('real.two')) throw new Error(read()[1]);
+    assertEqual(read()[1], 'real.one');
+    if (!read()[2].includes('real.two')) throw new Error(read()[2]);
 });
 
 test('the matrix has a row per output, a dash for an output never given, and honours the setup choice', () => {

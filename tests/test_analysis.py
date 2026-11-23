@@ -118,6 +118,16 @@ def test_skipped_records_are_left_out_and_empty_ones_count(tmp_path):
     assert statistics["extra_fields"]["x"] == {True: 1}
 
 
+def test_the_annotator_filter_takes_keys_and_ignores_others(three):
+    tables = analysis.campaign_tables(APP, three)
+    keys = sorted(set(tables.submissions["annotator_key"]))
+    assert len(keys) == 3 and all(keys)
+    one = stats_of(three, selected_keys=[keys[1]])
+    assert row_of(one)["ann_count"] == 2 and row_of(one)["annotation_count"] == 1
+    for unknown in (["ann-b"], ["nobody"], [""], []):  # a real ID, an alias-like value, nothing
+        assert row_of(stats_of(three, selected_keys=unknown))["ann_count"] == 6
+
+
 def test_a_campaign_without_records_has_no_statistics(tmp_path):
     campaign = make_campaign(tmp_path / "c", [], assigned=[(0, "ann-a", "assigned")])
     assert stats_of(campaign) == {}
@@ -178,9 +188,12 @@ def test_slider_stats_none_without_values(tmp_path):
     assert "sliders" not in stats_of(campaign)
 
 
-def test_compute_statistics_has_sliders(tmp_path):
-    statistics = stats_of(slider_campaign(tmp_path))
-    assert by_label(statistics["sliders"]["overall"])["Quality"]["annotators"] == 2
+def test_compute_statistics_has_sliders_and_the_annotator_filter_applies(tmp_path):
+    campaign = slider_campaign(tmp_path)
+    assert by_label(stats_of(campaign)["sliders"]["overall"])["Quality"]["annotators"] == 2
+    key = sorted(set(analysis.campaign_tables(APP, campaign).submissions["annotator_key"]))[0]
+    one = stats_of(campaign, selected_keys=[key])
+    assert by_label(one["sliders"]["overall"])["Quality"]["annotators"] == 1
 
 
 # -------- previews --------

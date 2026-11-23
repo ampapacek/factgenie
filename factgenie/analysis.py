@@ -99,6 +99,20 @@ def not_skipped(submissions):
     return submissions[submissions["state"] != annotation_record.SKIPPED]
 
 
+def select_annotators(tables, keys):
+    """The tables of the annotators with these keys. A key that no annotator of the campaign has is ignored; with
+    no known key left, everybody stays."""
+    known = set(tables.submissions["annotator_key"].astype(str)) - {""}
+    keys = {str(k) for k in keys or []} & known
+    if not keys:
+        return tables
+    return annotation_tables.Tables(
+        submissions=tables.submissions[tables.submissions["annotator_key"].isin(keys)],
+        spans=tables.spans[tables.spans["annotator_key"].isin(keys)],
+        assignments=tables.assignments[tables.assignments["annotator_key"].isin(keys)],
+    )
+
+
 def compute_averages(ann_counts, example_index):
     """Add `example_count` (distinct outputs), `annotation_count` (their non-skipped records), `avg_count` and
     `prevalence` to the counts of every (dataset, split, setup, category). Each non-skipped record counts once (an
@@ -312,12 +326,14 @@ def attach_previews(sliders, previews):
         row["preview"] = previews.get((row["dataset"], row["split"], row["example_idx"]), {"id": None, "text": ""})
 
 
-def compute_statistics(tables, categories, slider_order=()):
+def compute_statistics(tables, categories, selected_keys=None, slider_order=()):
     """The statistics of the Spans and Sliders tabs: `{"ann_counts", "extra_fields", "sliders"}` (a key is missing when
     there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
-    `slider_order` the slider labels of the campaign config. No Flask."""
+    `selected_keys` the annotator keys to keep (None: everybody), `slider_order` the slider labels of the campaign
+    config. No Flask."""
     statistics = {}
 
+    tables = select_annotators(tables, selected_keys)
     span_index = span_index_of(tables, categories)
     example_index = example_index_of(tables.submissions, categories)
 

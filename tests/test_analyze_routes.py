@@ -136,14 +136,32 @@ def test_tabs_follow_the_data_and_tab_opens_one(setup):
     assert page["tabs"] == ["spans", "sliders", "annotators", "coverage"] and page["tab"] == "coverage"
     assert re.search(r'class="nav-link active" id="tab-coverage"', html)
     assert page_of(setup.get("/analyze/detail/human?tab=nonsense").get_data(as_text=True))["tab"] == "spans"
+    assert page["can_filter"] is True
 
 
 def test_llm_campaign_has_no_annotator_tabs_and_no_controls(setup):
     html = setup.get("/analyze/detail/llm?tab=coverage").get_data(as_text=True)
     page = page_of(html)
-    assert page["tabs"] == ["spans"] and page["tab"] == "spans"
+    assert page["tabs"] == ["spans"] and page["tab"] == "spans" and page["can_filter"] is False
+    assert "analyze-filter" not in html
     assert page["annotators"] == [{"id": "llm", "key": "", "kind": "llm", "label": "model-x"}]
     assert page["can_show_names"] is False
+
+
+def test_annotator_filter_is_read_from_the_url(setup):
+    login(setup)
+    html = setup.get("/analyze/detail/human?annotator=a2&annotator=bogus&averaging=annotator").get_data(as_text=True)
+    page = page_of(html)
+    assert page["selected"] == ["a2"]
+    assert "averaging" not in page and "Average over" not in html
+    statistics = re.search(r"window\.statistics = (\{.*\});", html).group(1)
+    import json
+
+    full = json.loads(statistics)["ann_counts"]["full"]
+    assert [r["ann_count"] for r in full if r["annotation_type"] == 0] == [1]  # a2 is real.person.one: one span
+    # an old link with a real ID shows everybody
+    page = page_of(setup.get(f"/analyze/detail/human?annotator={REAL_IDS[0]}").get_data(as_text=True))
+    assert page["selected"] == []
 
 
 def test_slider_rows_carry_previews_and_coverage_has_no_annotator_id(setup):
