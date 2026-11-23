@@ -102,16 +102,6 @@ def test_one_annotator_per_output_gives_upstream_numbers(tmp_path):
     assert row["avg_count"] == 0.75 and row["prevalence"] == 0.5  # 3 spans / 4 outputs, 2 of 4 outputs affected
 
 
-def test_each_annotator_equally_weighs_annotators_equally(tmp_path):
-    records = [record(i, "ann-a", [0]) for i in range(10)] + [record(10, "ann-b", [])]
-    campaign = make_campaign(tmp_path / "c", records)
-    each_annotation = row_of(stats_of(campaign))
-    each_annotator = row_of(stats_of(campaign, averaging="annotator"))
-    assert each_annotation["avg_count"] == round(10 / 11, 3)
-    assert each_annotator["avg_count"] == 0.5 and each_annotator["prevalence"] == 0.5
-    assert each_annotator["ann_count"] == 10
-
-
 def test_skipped_records_are_left_out_and_empty_ones_count(tmp_path):
     records = [
         record(0, "ann-a", [0]),
@@ -126,21 +116,6 @@ def test_skipped_records_are_left_out_and_empty_ones_count(tmp_path):
     assert row["avg_count"] == round(1 / 3, 3)
     # the skipped record is left out of the extra fields too
     assert statistics["extra_fields"]["x"] == {True: 1}
-
-
-def test_an_old_averaging_value_is_the_default(three):
-    assert stats_of(three, averaging="pooled") == stats_of(three)
-    assert analysis.averaging_of("annotator") == "annotator" and analysis.averaging_of(None) == "annotation"
-
-
-def test_the_annotator_filter_takes_keys_and_ignores_others(three):
-    tables = analysis.campaign_tables(APP, three)
-    keys = sorted(set(tables.submissions["annotator_key"]))
-    assert len(keys) == 3 and all(keys)
-    one = stats_of(three, selected_keys=[keys[1]])
-    assert row_of(one)["ann_count"] == 2 and row_of(one)["annotation_count"] == 1
-    for unknown in (["ann-b"], ["nobody"], [""], []):  # a real ID, an alias-like value, nothing
-        assert row_of(stats_of(three, selected_keys=unknown))["ann_count"] == 6
 
 
 def test_a_campaign_without_records_has_no_statistics(tmp_path):
@@ -188,14 +163,6 @@ def test_slider_stats_overall_per_annotation(tmp_path):
     assert fluency["count"] == 1 and fluency["spread"] == 0  # "n/a" is not a number
 
 
-def test_slider_stats_each_annotator_equally(tmp_path):
-    out = slider_stats_of(slider_campaign(tmp_path), averaging="annotator")
-    quality = by_label(out["overall"])["Quality"]
-    assert quality["avg"] == 5.5  # mean of 3 (a) and 8 (b)
-    assert quality["spread"] == 2.5  # spread between the two annotator means
-    assert (quality["min"], quality["max"], quality["count"]) == (2, 8, 3)
-
-
 def test_slider_stats_order_by_setup_and_by_example(tmp_path):
     out = slider_stats_of(slider_campaign(tmp_path), slider_order=["Quality"])
     assert out["labels"] == ["Quality", "Fluency"]  # the config order, then the others sorted
@@ -211,11 +178,9 @@ def test_slider_stats_none_without_values(tmp_path):
     assert "sliders" not in stats_of(campaign)
 
 
-def test_compute_statistics_has_sliders_and_the_annotator_filter_applies(tmp_path):
-    campaign = slider_campaign(tmp_path)
-    key = sorted(set(analysis.campaign_tables(APP, campaign).submissions["annotator_key"]))[0]
-    one = stats_of(campaign, selected_keys=[key])
-    assert by_label(one["sliders"]["overall"])["Quality"]["annotators"] == 1
+def test_compute_statistics_has_sliders(tmp_path):
+    statistics = stats_of(slider_campaign(tmp_path))
+    assert by_label(statistics["sliders"]["overall"])["Quality"]["annotators"] == 2
 
 
 # -------- previews --------

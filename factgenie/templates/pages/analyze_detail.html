@@ -27,39 +27,6 @@
 <body>
   {% include 'pages/navbar.html' %}
 
-  {# The annotator filter and "Average over": one block, shown inside Spans and Sliders (open by default). #}
-  {% macro filter_block(tab) %}
-  {% if page.can_filter %}
-  <details class="analyze-filter mb-4" open>
-    <summary>Annotators and averaging</summary>
-    <form method="get" class="analyze-filter-form mt-2" data-tab="{{ tab }}">
-      <input type="hidden" name="tab" value="{{ tab }}">
-      <div class="mb-2">
-        {% for a in page.annotators %}
-        <div class="form-check form-check-inline">
-          <input class="form-check-input" type="checkbox" name="annotator" value="{{ a.key }}"
-            id="{{ tab }}-annotator-{{ a.key }}" {% if a.key in page.selected %}checked{% endif %}>
-          <label class="form-check-label annotator-label" data-key="{{ a.key }}"
-            for="{{ tab }}-annotator-{{ a.key }}">{{ a.alias or a.label }}</label>
-        </div>
-        {% endfor %}
-      </div>
-      <div class="d-flex align-items-center gap-2">
-        <label for="{{ tab }}-averaging" class="mb-0">Average over</label>
-        <select class="form-select form-select-sm w-auto" name="averaging" id="{{ tab }}-averaging">
-          <option value="annotation" {% if page.averaging == 'annotation' %}selected{% endif %}>Each annotation</option>
-          <option value="annotator" {% if page.averaging == 'annotator' %}selected{% endif %}>Each annotator equally
-          </option>
-        </select>
-        <button type="submit" class="btn btn-sm btn-outline-secondary">Apply</button>
-      </div>
-      <div class="small text-muted mt-1">With no annotator ticked, everybody is included. The By annotator and Coverage
-        tabs always show everybody.</div>
-    </form>
-  </details>
-  {% endif %}
-  {% endmacro %}
-
   <div class="container w-75 mt-5" id="analyze-page">
 
     <a href="{{ host_prefix }}/analyze" class="btn btn-outline-secondary">← Statistics</a>
@@ -124,11 +91,9 @@
 
       <div class="tab-pane mb-5 fade {% if page.tab == 'spans' %}show active{% endif %}" id="pane-spans"
         role="tabpanel" aria-labelledby="tab-spans">
-        {{ filter_block('spans') }}
         {% if not statistics.ann_counts %}
         <div class="alert alert-info" role="alert">
-          {% if page.selected %}No span annotations from the selected annotators.{% else %}No span annotations were
-          collected in this campaign yet.{% endif %}
+          No span annotations were collected in this campaign yet.
         </div>
         {% else %}
         {% for table_id, heading, columns in [('full-table', 'Full results', ['dataset', 'split', 'setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence']), ('span-table', 'By span categories', ['example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence']), ('setup-table', 'By setups', ['setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence']), ('dataset-table', 'By datasets', ['dataset', 'split', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'])] %}
@@ -194,11 +159,8 @@
       {% if 'sliders' in page.tabs %}
       <div class="tab-pane mb-5 fade {% if page.tab == 'sliders' %}show active{% endif %}" id="pane-sliders"
         role="tabpanel" aria-labelledby="tab-sliders">
-        {{ filter_block('sliders') }}
         <div class="small text-muted mb-3">
-          {% if page.averaging == 'annotator' %}Average and spread are taken over the annotators' own averages; min, max
-          and count over all values.{% else %}Average and spread (standard deviation) are taken over all values.{% endif %}
-          Skipped records are left out.
+          Average and spread (standard deviation) are taken over all values. Skipped records are left out.
         </div>
         <h5>All outputs</h5>
         <div id="slider-overall"></div>
