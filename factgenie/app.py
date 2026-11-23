@@ -342,9 +342,26 @@ def analyze():
         datasets = _filter_datasets_for_viewer(datasets, is_authenticated=is_authenticated)
         campaigns = _filter_campaigns_for_viewer(campaigns, visible_dataset_ids=set(datasets.keys()))
 
+    # the page script needs only these fields; never send annotator IDs or times to the browser
+    client_fields = ("annotator_group", "dataset", "split", "setup_id", "status")
+    client_campaigns = {
+        campaign_id: {
+            "metadata": {
+                "config": {
+                    "annotation_span_categories": campaign["metadata"]
+                    .get("config", {})
+                    .get("annotation_span_categories", [])
+                }
+            },
+            "data": [{k: row.get(k) for k in client_fields} for row in campaign["data"]],
+        }
+        for campaign_id, campaign in campaigns.items()
+    }
+
     return render_template(
         "pages/analyze.html",
         campaigns=campaigns,
+        client_campaigns=client_campaigns,
         is_authenticated=is_authenticated,
         host_prefix=app.config["host_prefix"],
     )

@@ -85,7 +85,7 @@
 </body>
 <script>
   window.url_prefix = "{{ host_prefix }}";
-  window.campaigns = {{ campaigns | tojson | safe }};
+  window.campaigns = {{ client_campaigns | tojson | safe }};
   window.mode = "analyze";
 </script>
 <script src="{{ host_prefix }}/static/js/utils.js"></script>
