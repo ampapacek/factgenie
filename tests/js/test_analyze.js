@@ -114,6 +114,20 @@ test('annotator labels in the filter, the table and the matrix follow the names 
     if (!read()[2].includes('real.two')) throw new Error(read()[2]);
 });
 
+test('a viewer who may see names gets them by default; others keep the aliases', () => {
+    mountPage();
+    $('body').append('<a id="toggle-names-btn"><small>Show annotator IDs</small></a>');
+    Analyze.renderNames();
+    Analyze.showNamesByDefault();
+    assertEqual($('.annotator-label').text(), 'Annotator 1');
+    assertEqual(AnnotatorColumns.showNames(), false);
+    window.page.can_show_names = true;
+    Analyze.showNamesByDefault();
+    assertEqual($('.annotator-label').text(), 'real.one');
+    assertEqual($('#toggle-names-btn small').text(), 'Show aliases');
+    AnnotatorColumns.setShowNames(false);
+});
+
 test('the matrix has a row per output, a dash for an output never given, and honours the setup choice', () => {
     mountPage();
     Analyze.renderCoverage();

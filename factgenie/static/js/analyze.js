@@ -334,6 +334,14 @@ const Analyze = {
         this.renderNames();
     },
 
+    // Whoever may see the real IDs gets them by default; the button switches to the aliases.
+    showNamesByDefault() {
+        if (!AnnotatorColumns.canShowNames(window.page)) return;
+        AnnotatorColumns.setShowNames(true);
+        $('#toggle-names-btn small').text('Show aliases');
+        $('.annotator-label').each((_, el) => $(el).text(this.nameOf(el.getAttribute('data-key'))));
+    },
+
     nameOf(key) {
         return AnnotatorColumns.text(this.columnOf(window.page.annotators, key));
     },
@@ -448,6 +456,7 @@ $(document).ready(function () {
     }
 
     if (window.page && $('#analyze-page').length > 0) {
+        Analyze.showNamesByDefault();
         Analyze.renderSliders();
         Analyze.renderAnnotators();
         Analyze.renderCoverage();
