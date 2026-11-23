@@ -152,7 +152,7 @@ def test_annotator_filter_is_read_from_the_url(setup):
     login(setup)
     html = setup.get("/analyze/detail/human?annotator=a2&annotator=bogus&averaging=annotator").get_data(as_text=True)
     page = page_of(html)
-    assert page["selected"] == ["a2"]
+    assert page["selected"] == ["a2"] and page["filtered"] is True
     assert "averaging" not in page and "Average over" not in html
     statistics = re.search(r"window\.statistics = (\{.*\});", html).group(1)
     import json
@@ -161,7 +161,22 @@ def test_annotator_filter_is_read_from_the_url(setup):
     assert [r["ann_count"] for r in full if r["annotation_type"] == 0] == [1]  # a2 is real.person.one: one span
     # an old link with a real ID shows everybody
     page = page_of(setup.get(f"/analyze/detail/human?annotator={REAL_IDS[0]}").get_data(as_text=True))
-    assert page["selected"] == []
+    assert page["selected"] == ["a1", "a2", "a3"] and page["filtered"] is False
+
+
+def test_all_annotators_are_ticked_by_default_and_none_ticked_shows_a_message(setup):
+    login(setup)
+    html = setup.get("/analyze/detail/human").get_data(as_text=True)
+    page = page_of(html)
+    assert page["selected"] == ["a1", "a2", "a3"] and not page["filtered"] and not page["none_selected"]
+    assert len(re.findall(r'name="annotator" value="a\d"\s+id="spans-annotator-a\d" checked', html)) == 3
+    assert "No annotator selected" not in html
+    # the form sends filter=1; with nothing ticked the tabs stay and say so
+    html = setup.get("/analyze/detail/human?filter=1&tab=sliders").get_data(as_text=True)
+    page = page_of(html)
+    assert page["none_selected"] is True and page["selected"] == []
+    assert "sliders" in page["tabs"] and html.count("No annotator selected.") == 2
+    assert "full-table" not in html and 'id="slider-overall"' not in html
 
 
 def test_slider_rows_carry_previews_and_coverage_has_no_annotator_id(setup):

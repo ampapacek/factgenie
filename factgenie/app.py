@@ -209,7 +209,11 @@ def analyze_detail(campaign_id):
     tables = campaign_tables(campaign)
     annotators_here = analyze_annotators(viewer, campaign, tables)
     keys = [a["key"] for a in annotators_here if a["key"]]
+    # all annotators are ticked by default; a submitted form (`filter=1`) may untick all of them
     selected = [k for k in request.args.getlist("annotator") if k in keys]
+    if not selected and request.args.get("filter") != "1":
+        selected = keys
+    none_selected = len(keys) >= 2 and not selected
     tab = request.args.get("tab")
     slider_order = [s["label"] for s in config.get("sliders") or [] if isinstance(s, dict) and "label" in s]
 
@@ -227,8 +231,10 @@ def analyze_detail(campaign_id):
             tables.submissions, tables.assignments, redo.statuses(campaign.dir)
         )
 
+    filtered = len(selected) < len(keys)
     tabs = ["spans"]
-    if statistics.get("sliders"):
+    # the Sliders tab stays when the selected annotators have no slider value but others do
+    if statistics.get("sliders") or (filtered and analysis.slider_stats(tables.submissions) is not None):
         tabs.append("sliders")
     if statistics.get("by_annotator"):
         tabs.append("annotators")
@@ -247,6 +253,8 @@ def analyze_detail(campaign_id):
             "can_show_names": viewer.logged_in and any(a["kind"] == "human" for a in annotators_here),
             "can_filter": len(keys) >= 2,
             "selected": selected,
+            "filtered": filtered,
+            "none_selected": none_selected,
             "example_label": labels.pop() if len(labels) == 1 else example_parts.DEFAULT_LABEL,
         },
         host_prefix=app.config["host_prefix"],
