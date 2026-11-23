@@ -34,9 +34,11 @@ import factgenie.example_parts as example_parts
 import factgenie.llm_campaign as llm_campaign
 import factgenie.llm_runs as llm_runs
 import factgenie.querying as querying
+import factgenie.redo as redo
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, INPUT_DIR, PACKAGE_DIR, STATIC_DIR, TEMPLATES_DIR
+from factgenie.annotation_store import StoreError, Unit
 from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
 from factgenie.models import ModelFactory
 from factgenie.prompting import extra_fields
@@ -846,6 +848,11 @@ def browse_query_schema():
     if scope is None:
         return jsonify(success=False, error="This dataset is not available."), 404
 
+    return jsonify(success=True, schema=_labelled_schema(viewer, scope, context))
+
+
+def _labelled_schema(viewer, scope, context):
+    """`querying.schema` with the annotator options labelled for this viewer."""
     schema = querying.schema(scope)
     for field in schema["fields"]:
         if field["name"] == "annotator":
@@ -856,7 +863,16 @@ def browse_query_schema():
                 }
                 for o in field["options"]
             ]
-    return jsonify(success=True, schema=schema)
+    return schema
+
+
+def _label_details(viewer, context, details):
+    for detail in details:
+        if "annotator" in detail:
+            annotator = detail["annotator"]
+            detail["annotator"] = _annotator_label(
+                viewer, context, annotator["campaign_id"], annotator["key"], annotator.get("annotator_group")
+            )
 
 
 @app.route("/browse/query/filter", methods=["POST"])
@@ -874,13 +890,169 @@ def browse_query_filter():
         return jsonify(success=False, error=str(e)), 400
 
     for row in result["rows"]:
-        for detail in row["matches"]:
-            if "annotator" in detail:
-                annotator = detail["annotator"]
-                detail["annotator"] = _annotator_label(
-                    viewer, context, annotator["campaign_id"], annotator["key"], annotator.get("annotator_group")
-                )
+        _label_details(viewer, context, row["matches"])
     return jsonify(success=True, rows=sanitize_json(result["rows"]), count=result["count"])
+
+
+# -----------------
+# Redo (admin)
+# -----------------
+
+
+def _redo_campaign(campaign_id):
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if (
+        campaign is None
+        or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING
+        or not campaign_visible_to(access.viewer(app, request), campaign)
+    ):
+        abort(404)
+    return campaign
+
+
+def _redo_units(viewer, campaign, data):
+    """`(rows, context)`: the campaign's finished units with a record that match the filter in `data`, one row per
+    unit with its matches (keys only), the dataset and the datasets to choose from. Raises QueryError."""
+    campaign.load_db()
+    datasets = workflows.campaign_dataset_ids(campaign)
+    dataset_id = data.get("dataset") if data.get("dataset") in datasets else (datasets[0] if datasets else "")
+    db = campaign.db
+    splits = sorted({str(s) for s in db.loc[db["dataset"].astype(str) == dataset_id, "split"]}) if len(db) else []
+    scope, context = _query_scope(viewer, dataset_id, splits, {campaign.campaign_id})
+    context.update(dataset=dataset_id, datasets=datasets, scope=scope)
+    if scope is None:
+        return [], context
+    result = querying.run(scope, data.get("conditions") or [], data.get("mode") or querying.ALL, per="unit")
+
+    finished = {}
+    for a in scope.tables.assignments.to_dict(orient="records"):
+        if a["campaign_id"] == campaign.campaign_id and a["status"] == ExampleStatus.FINISHED:
+            key = (int(a["annotator_group"]), str(a["split"]), str(a["setup_id"]), int(a["example_idx"]))
+            finished[key] = a
+    rows = []
+    for found in result["rows"]:
+        sub = found["submission"]
+        if sub["campaign_id"] != campaign.campaign_id or sub["kind"] != annotation_tables.HUMAN:
+            continue
+        group = int(sub["annotator_group"])
+        assignment = finished.get((group, found["split"], sub["setup_id"], int(found["example_idx"])))
+        if assignment is None:
+            continue
+        unit = Unit(group, dataset_id, found["split"], sub["setup_id"], int(found["example_idx"]))
+        rows.append({"unit": unit, "assignment": assignment, "submission": sub, "matches": found["matches"]})
+    return rows, context
+
+
+@app.route("/redo/<campaign_id>/rows", methods=["POST"])
+@login_required
+def redo_rows(campaign_id):
+    viewer = access.viewer(app, request)
+    campaign = _redo_campaign(campaign_id)
+    data = request.get_json(silent=True) or {}
+    try:
+        found, context = _redo_units(viewer, campaign, data)
+    except querying.QueryError as e:
+        return jsonify(success=False, error=str(e)), 400
+    if context["scope"] is None:
+        return jsonify(success=False, error="The campaign's dataset is not available."), 404
+
+    statuses = redo.unit_statuses(redo.read(campaign.dir))
+    rows = []
+    for f in found:
+        item = statuses.get(f["unit"])
+        if item is not None and not annotators.same_id(item.get("annotator_id"), f["assignment"]["annotator_id"]):
+            item = None  # an item of an earlier annotator of a freed row
+        _label_details(viewer, context, f["matches"])
+        sub = f["submission"]
+        rows.append(
+            {
+                **f["unit"]._asdict(),
+                "batch_idx": f["assignment"]["batch_idx"],
+                "annotator": _annotator_label(viewer, context, campaign.campaign_id, sub["annotator_key"]),
+                "state": sub["state"],
+                "redo": {"redo_id": item["redo_id"], "status": item["status"]} if item else None,
+                "matches": f["matches"],
+            }
+        )
+    counts = []
+    registry = annotator_registry(campaign)
+    for annotator_id, count in redo.counts(redo.read(campaign.dir)).items():
+        entry = registry.get(annotator_id)
+        annotator = (
+            {"campaign_id": campaign.campaign_id, **access.annotator_for(viewer, campaign.metadata, entry)}
+            if entry
+            else {"label": annotator_id}
+        )
+        counts.append({"annotator": annotator, **count})
+    return jsonify(
+        success=True,
+        rows=sanitize_json(rows),
+        counts=counts,
+        schema=_labelled_schema(viewer, context["scope"], context),
+        dataset=context["dataset"],
+        datasets=context["datasets"],
+    )
+
+
+@app.route("/redo/<campaign_id>/items", methods=["POST"])
+@login_required
+def redo_add_items(campaign_id):
+    viewer = access.viewer(app, request)
+    campaign = _redo_campaign(campaign_id)
+    data = request.get_json(silent=True) or {}
+    try:
+        units = [redo.as_unit(u) for u in data.get("units") or []]
+        # the matches are computed here again, so nothing the browser sends is stored as a match
+        found, _ = _redo_units(viewer, campaign, data)
+    except (redo.RedoError, querying.QueryError) as e:
+        return jsonify(success=False, error=str(e)), 400
+    if not units:
+        return jsonify(success=False, error="No examples were selected."), 400
+    matches = {f["unit"]: [{k: v for k, v in d.items() if k != "annotator"} for d in f["matches"]] for f in found}
+    try:
+        with campaign.store(lock=app.db["lock"]).transaction() as tx:
+            result = redo.add(tx, units, data.get("instruction") or "", matches)
+    except (redo.RedoError, StoreError) as e:
+        return jsonify(success=False, error=str(e)), 400
+    return jsonify(success=True, **sanitize_json(result))
+
+
+@app.route("/redo/<campaign_id>/cancel", methods=["POST"])
+@login_required
+def redo_cancel(campaign_id):
+    campaign = _redo_campaign(campaign_id)
+    data = request.get_json(silent=True) or {}
+    try:
+        with campaign.store(lock=app.db["lock"]).transaction() as tx:
+            cancelled = redo.cancel(tx, [str(i) for i in data.get("redo_ids") or []])
+    except (redo.RedoError, StoreError) as e:
+        return jsonify(success=False, error=str(e)), 400
+    return jsonify(success=True, cancelled=cancelled)
+
+
+def _json_download(payload, name):
+    response = app.response_class(json.dumps(payload, indent=2, ensure_ascii=False), mimetype="application/json")
+    response.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    return response
+
+
+@app.route("/redo/<campaign_id>/queue.json", methods=["GET"])
+@login_required
+def redo_queue_json(campaign_id):
+    campaign = _redo_campaign(campaign_id)
+    return _json_download(redo.read(campaign.dir), f"{campaign.campaign_id}-redo-queue.json")
+
+
+@app.route("/redo/<campaign_id>/revisions.json", methods=["GET"])
+@login_required
+def redo_revisions_json(campaign_id):
+    campaign = _redo_campaign(campaign_id)
+    try:
+        with open(os.path.join(campaign.dir, *redo.LOG.split("/")), encoding="utf-8") as f:
+            entries = redo.revisions(f.read())
+    except FileNotFoundError:
+        entries = []
+    return _json_download(entries, f"{campaign.campaign_id}-revisions.json")
 
 
 @app.route("/export_campaign_outputs/<campaign_id>", methods=["GET", "POST"])

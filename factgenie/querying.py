@@ -771,11 +771,15 @@ def match_row(row, conditions, mode=ALL, matcher=None):
     return details
 
 
-def run(scope, conditions, mode=ALL):
-    """The matching rows of the scope and their count. No conditions: every row, with no matches."""
+def run(scope, conditions, mode=ALL, per="example"):
+    """The matching rows of the scope and their count. No conditions: every row, with no matches.
+
+    `per="unit"`: one result per submission, with its `submission` (`campaign_id`, `setup_id`, `annotator_group`,
+    `annotator_key`, `kind`, `state`; keys only).
+    """
     if mode not in MODES:
         mode = ALL
-    rows = example_rows(scope)
+    rows = example_rows(scope, per=per)
     # not against the schema: a condition on a field without data in scope matches nothing instead of vanishing
     conditions = normalize_conditions(conditions)
     m = _Matcher()
@@ -786,6 +790,12 @@ def run(scope, conditions, mode=ALL):
     result = []
     for row in rows:
         matches = match_row(row, conditions, mode, m)
-        if matches is not None:
-            result.append({"split": row["split"], "example_idx": row["example_idx"], "matches": matches})
+        if matches is None:
+            continue
+        found = {"split": row["split"], "example_idx": row["example_idx"], "matches": matches}
+        if per == "unit":
+            sub = row["submissions"][0]
+            keys = ("campaign_id", "setup_id", "annotator_group", "annotator_key", "kind", "state")
+            found["submission"] = {key: sub[key] for key in keys}
+        result.append(found)
     return {"rows": result, "count": len(result)}

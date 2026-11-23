@@ -256,3 +256,109 @@ def test_the_redo_page_carries_the_label_schema_and_the_match_highlights(client,
     schema = json.loads(html.split("window.redo_label_schema = ")[1].split(";\n")[0])
     assert "part:question" in {f["name"] for f in schema["fields"]}
     assert "match-highlights.js" in html
+
+
+# -- admin routes
+
+
+class FakeDataset:
+    part_config = {"example_label": "example"}
+
+    def get_parts(self, example):
+        return {"id": None, "texts": {}}
+
+    def get_example(self, split, example_idx):
+        return f"Input {example_idx}"
+
+    def render(self, example):
+        return f"<div>{example}</div>"
+
+
+@pytest.fixture
+def admin(client, campaign, monkeypatch):
+    import factgenie.utils as utils
+    from factgenie import annotation_tables
+
+    annotation_tables.drop(CAMPAIGN_DIR_TMP)
+    outputs = pd.DataFrame(
+        [{"dataset": "d", "split": "s", "setup_id": "x", "example_idx": i, "output": f"Output {i}"} for i in range(5)]
+    )
+    monkeypatch.setattr(utils, "load_dataset_config", lambda: {"d": {"enabled": True}})
+    monkeypatch.setattr(workflows, "generate_campaign_index", lambda app, force_reload=False: {TMP_CAMPAIGN: campaign})
+    monkeypatch.setattr(workflows, "get_output_index", lambda app, force_reload=False: outputs)
+    monkeypatch.setattr(workflows, "get_dataset", lambda app, dataset_id: FakeDataset())
+    app.config["login"] = {"active": True, "username": "u", "password": "p"}
+    client.set_cookie("auth", "u:p")
+    yield client
+    app.config["login"] = {"active": False}
+
+
+def rows(client, conditions=()):
+    return client.post(f"/redo/{TMP_CAMPAIGN}/rows", json={"conditions": list(conditions)}).get_json()
+
+
+def test_admin_routes_need_login(client, campaign):
+    app.config["login"] = {"active": True, "username": "u", "password": "p"}
+    try:
+        for method, url in (
+            ("post", "rows"),
+            ("post", "items"),
+            ("post", "cancel"),
+            ("get", "queue.json"),
+            ("get", "revisions.json"),
+        ):
+            response = getattr(client, method)(f"/redo/{TMP_CAMPAIGN}/{url}", json={})
+            assert response.status_code == 302 and response.location.endswith("/login"), url
+    finally:
+        app.config["login"] = {"active": False}
+
+
+def test_rows_list_only_finished_units_with_records_and_mark_queued_ones(admin, campaign):
+    queue_units(campaign, [unit(1)])
+    answer = rows(admin)
+    assert answer["success"] is True
+    assert [(r["example_idx"], r["state"]) for r in answer["rows"]] == [(0, "done"), (1, "done"), (2, "done")]
+    by_idx = {r["example_idx"]: r for r in answer["rows"]}
+    assert by_idx[1]["redo"]["status"] == "pending" and by_idx[0]["redo"] is None
+    assert by_idx[2]["annotator"]["key"] == "a2" and by_idx[2]["batch_idx"] == 1
+    assert {f["name"] for f in answer["schema"]["fields"]} >= {"span_text", "annotation_state"}
+    assert [c["pending"] for c in answer["counts"]] == [1]
+
+
+def test_rows_follow_the_filter(admin, campaign):
+    answer = rows(admin, [{"field": "text_field", "op": "contains", "value": "x"}])
+    assert answer["success"] is True  # an unknown field is dropped
+    answer = rows(admin, [{"field": "annotator", "op": "eq", "value": f"{TMP_CAMPAIGN}/a2"}])
+    assert [r["example_idx"] for r in answer["rows"]] == [2]
+    assert answer["rows"][0]["matches"][0]["annotator"]["key"] == "a2"
+
+
+def test_items_store_server_side_matches_and_refuse_unfinished_rows(admin, campaign):
+    sent = [
+        {**unit(0)._asdict(), "matches": [{"field": "invented"}]},
+        unit(3)._asdict(),
+    ]
+    conditions = [{"field": "span_text", "op": "contains", "value": "Stored"}]
+    data = {"units": sent, "conditions": conditions, "instruction": "again", "matches": {"x": 1}}
+    answer = admin.post(f"/redo/{TMP_CAMPAIGN}/items", json=data).get_json()
+    assert answer["success"] is True and answer["added"] == 1
+    assert answer["refused"][0]["unit"]["example_idx"] == 3
+    (item,) = queue()["items"]
+    assert item["annotator_id"] == "ann-1" and item["instruction"] == "again"
+    assert [m["field"] for m in item["matches"]] == ["span_text"]
+    assert "annotator" not in item["matches"][0] and item["matches"][0]["matched_text"] == "Stored"
+
+
+def test_cancel_and_downloads(admin, campaign):
+    queue_units(campaign, [unit(0), unit(1)])
+    with campaign.store().transaction() as tx:
+        redo.save(tx, queue()["items"][1]["redo_id"], "ann-1", None)
+    ids = [i["redo_id"] for i in queue()["items"]]
+    assert admin.post(f"/redo/{TMP_CAMPAIGN}/cancel", json={"redo_ids": ids}).get_json() == {
+        "success": True,
+        "cancelled": 1,
+    }
+    downloaded = admin.get(f"/redo/{TMP_CAMPAIGN}/queue.json")
+    assert "attachment" in downloaded.headers["Content-Disposition"]
+    assert [i["status"] for i in downloaded.get_json()["items"]] == ["cancelled", "completed"]
+    assert admin.get(f"/redo/{TMP_CAMPAIGN}/revisions.json").get_json() == []
