@@ -247,3 +247,26 @@ def test_preset_of_a_span_with_an_unknown_category_is_a_problem():
     record = ar.from_submission(entry, "o", PRESET_CONFIG, problems)
     assert record["annotations"][0]["reason_presets"] == ["num"]
     assert problems == ["annotations[0].reason_presets: code 'num' is not a preset of the category"]
+
+
+def test_has_text_needs_a_filled_field():
+    assert ar.has_text({"text_fields": [FIELD_FILLED]})
+    assert not ar.has_text({"text_fields": [FIELD_EMPTY]})
+    assert not ar.has_text({"text_fields": []}) and not ar.has_text({})
+
+
+def test_slider_values_keep_numbers_only():
+    record = {
+        "sliders": [
+            SLIDER,
+            {"label": "A", "value": 3.5},
+            {"label": "B", "value": ""},
+            {"label": "C", "value": None},
+            {"label": "D", "value": "n/a"},
+            {"label": "E", "value": True},
+            {"label": "F", "value": float("nan")},
+            "junk",
+        ]
+    }
+    assert ar.slider_values(record) == {"Quality": 7.0, "A": 3.5}
+    assert ar.slider_values({}) == {}

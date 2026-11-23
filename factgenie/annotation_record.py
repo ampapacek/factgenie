@@ -7,6 +7,8 @@ Plain functions on plain dicts; no Flask.
 - `from_submission(submission, output, config, problems=None)`: the saved content of one example.
 - `state(record)`: SKIPPED, EMPTY or DONE for a saved record (a JSONL line or an annotation index row).
 - `spans_with_text(annotations)`: the spans that have text.
+- `has_text(record)`: whether a text field of the record is filled in.
+- `slider_values(record)`: `{label: float}` of the numeric slider values of the record.
 """
 
 from factgenie import campaign_config
@@ -118,3 +120,27 @@ def state(record):
     ):
         return DONE
     return EMPTY
+
+
+def has_text(record):
+    """Whether the record has a filled text field (whitespace only does not count)."""
+    return bool(_filled_text_fields(record.get("text_fields")))
+
+
+def slider_values(record):
+    """`{label: value}` of the sliders of a record. A value that is not a finite number (None, "", text) is left out."""
+    values = {}
+    for slider in record.get("sliders") or []:
+        if not isinstance(slider, dict) or slider.get("label") is None:
+            continue
+        value = slider.get("value")
+        if isinstance(value, bool) or value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number != number or number in (float("inf"), float("-inf")):
+            continue
+        values[str(slider["label"])] = number
+    return values
