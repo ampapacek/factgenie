@@ -767,7 +767,7 @@ def render_example():
 # -----------------
 # Browse condition filters
 # -----------------
-QUERY_MODES = (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL)
+QUERY_MODES = (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL, CampaignMode.EXTERNAL)
 
 
 def campaign_tables(campaign):
