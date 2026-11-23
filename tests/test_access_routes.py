@@ -60,6 +60,7 @@ def test_old_key_is_ignored_and_pages_stay_closed(client):
 import pandas as pd
 
 import factgenie.analysis as analysis
+import factgenie.annotation_tables as annotation_tables
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 
@@ -72,7 +73,7 @@ DATASETS = {
 class FakeCampaign:
     def __init__(self, campaign_id, datasets, hidden=False):
         self.campaign_id = campaign_id
-        self.metadata = {"id": campaign_id, "mode": "crowdsourcing", "hidden_from_regular_users": hidden, "config": {}}
+        self.metadata = {"id": campaign_id, "mode": "crowdsourcing", "hidden_from_regular_users": hidden, "config": {"annotation_span_categories": []}}
         self.db = pd.DataFrame({"dataset": datasets})
 
 
@@ -93,7 +94,8 @@ def hidden_setup(client, monkeypatch):
     monkeypatch.setattr(workflows, "get_local_dataset_overview", lambda app: overview)
     monkeypatch.setattr(utils, "load_dataset_config", lambda: DATASETS)
     monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
-    monkeypatch.setattr(analysis, "compute_statistics", lambda app, campaign: {})
+    empty = annotation_tables.join([])
+    monkeypatch.setattr(analysis, "campaign_tables", lambda app, campaign: empty)
     return client
 
 
