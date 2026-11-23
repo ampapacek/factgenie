@@ -61,6 +61,11 @@
                 </div>
               </div>
             </div>
+            <div id="redo-box" class="alert alert-warning small py-2 mt-2" style="display: none;">
+              <div><b>Please look at this annotation again.</b></div>
+              <div id="redo-instruction" class="mt-1" style="display: none;"></div>
+              <ul id="redo-matches" class="mb-0 mt-1" style="display: none;"></ul>
+            </div>
             <div id='output-content'>
               <div class="annotation-categories-sticky">
                 <div class="py-2 mb-2 d-flex flex-wrap gap-1 align-items-center" role="group"
@@ -106,10 +111,11 @@
               {{ text_fields | safe }}
               <div class="d-flex align-items-center justify-content-center" id="submit-annotation-box">
                 <div class="btn-group" role="group">
-                  <button type="button" class="btn btn-sm btn-success" onclick="markAnnotationAsComplete();">✅ Mark
-                    example as
-                    complete</button>
+                  <button type="button" class="btn btn-sm btn-success" id="mark-complete-btn"
+                    onclick="markAnnotationAsComplete();">✅ Mark example as complete</button>
                 </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="redo-keep-btn"
+                  onclick="keepRedoItem();" style="display: none;">Keep</button>
               </div>
               <div id="per-example-hint" class="small text-muted text-center mt-1" style="display: none;">
                 Saved when you mark it complete. You can come back and change it.</div>
@@ -160,6 +166,10 @@
       <h1>Thank you!</h1>
 
       <div id="final-message">
+      </div>
+      <div id="redo-done-box" style="display: none">
+        <p class="mt-4">No redo items remain.</p>
+        <a id="redo-continue-link" class="btn btn-outline-primary mt-2" href="#">Continue with new examples</a>
       </div>
       <div id="review-saved-box" style="display: none">
         <p class="mt-4">Your annotations are saved. You can close this page, or review the saved examples if you

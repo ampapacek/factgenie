@@ -637,6 +637,8 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
 
     try:
         annotation_store.check_annotator(annotator_id)
+        if any(isinstance(item, dict) and "redo" in item for item in annotation_set or []):
+            raise StoreError("Redo items are saved one by one with Save or Keep.")
         registry = annotators.Registry(campaign.dir, app.config.get("annotator_aliases") or [])
         if is_backup_import:
             annotator_id = registry.resolve(annotator_id)
@@ -698,3 +700,46 @@ def save_annotation_item(app, campaign_id, item, annotator_id):
         return answer
 
     return jsonify(success=True, item=item_of_row(item), message="Annotation saved.", final_message=payload["message"])
+
+
+def save_redo_item(app, campaign, redo_id, item, annotator_id, keep=False):
+    """Save one redo item: the record, `db.csv`, the queue and the revision log in one transaction.
+
+    The new record is built as a normal save builds it, on the old record's stored output (what the spans were made
+    on); the row keeps its `end`. With `keep`, only the item is marked done.
+    """
+    if annotators.is_reserved(annotator_id):
+        return utils.error("Annotations cannot be saved under this annotator ID.")
+    if not keep and not isinstance(item, dict):
+        return utils.error("No annotation was sent.")
+    try:
+        with campaign.store(lock=app.db["lock"]).transaction() as tx:
+            entry = redo.item_by_id(redo.read_queue(tx), redo_id)
+            if entry is None:
+                raise redo.RedoError("This redo item does not exist.")
+            unit = unit_of(entry)
+            new_record = None
+            if not keep:
+                if redo.as_unit(item) != unit:
+                    raise redo.RedoError("The annotation does not belong to this redo item.")
+                old_record = tx.record(unit)
+                if old_record is None:
+                    raise redo.RedoError("The example has no saved annotation.")
+                row = tx.db.loc[tx.row(unit)]
+                problems = []
+                content = annotation_record.from_submission(
+                    item, old_record.get("output"), campaign.metadata["config"], problems
+                )
+                for problem in problems:
+                    logger.warning(f"Redo annotation with a problem: {campaign.campaign_id}, {redo_id}: {problem}")
+                new_record = workflows.build_record(CampaignMode.CROWDSOURCING, campaign, row, content)
+            redo.save(tx, redo_id, annotator_id, new_record)
+            remaining = len(redo.items_for(redo.read_queue(tx), annotator_id))
+            row = tx.db.loc[tx.row(unit)]
+    except (redo.RedoError, StoreError) as e:
+        logger.info(f"Redo item {redo_id} of {campaign.campaign_id} by {annotator_id} refused: {e}")
+        return utils.error(str(e))
+
+    campaign.db = tx.db
+    logger.info(f"Redo item {redo_id} of {campaign.campaign_id} {'kept' if keep else 'saved'} by {annotator_id}.")
+    return jsonify(success=True, item=item_of_row(row), remaining=remaining)

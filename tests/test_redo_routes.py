@@ -174,3 +174,76 @@ def test_the_preview_never_gets_redo_items(client, campaign):
     html = client.get(f"/annotate/{TMP_CAMPAIGN}?batch_idx=0").get_data(as_text=True)
     assert page_redo_mode(html) is False
     assert not any("redo" in i for i in page_set(html))
+
+
+# -- the redo save
+
+
+def page_item(example_idx, comment="new"):
+    return {
+        "dataset": "d",
+        "split": "s",
+        "setup_id": "x",
+        "example_idx": example_idx,
+        "batch_idx": 0,
+        "annotator_group": 0,
+        "annotations": [{"type": 0, "start": 0, "text": "Stored"}],
+        "flags": [],
+        "options": [],
+        "sliders": [],
+        "textFields": [{"label": "Comment", "value": comment}],
+        "redo": {"id": "ignored"},
+    }
+
+
+def save(client, redo_id, annotator_id="ann-1", item=None, keep=False):
+    data = {"campaign_id": TMP_CAMPAIGN, "annotator_id": annotator_id, "redo_id": redo_id, "item": item, "keep": keep}
+    return client.post("/redo/save_item", json=data).get_json()
+
+
+def stored(human, example_idx):
+    return human.store().record(unit(example_idx))
+
+
+def test_save_replaces_the_record_on_the_stored_output_and_keeps_end(client, campaign):
+    queue_units(campaign, [unit(0), unit(1)])
+    redo_id = queue()["items"][0]["redo_id"]
+    answer = save(client, redo_id, "ANN-1", page_item(0))
+    assert answer["success"] is True and answer["remaining"] == 1 and answer["item"]["example_idx"] == 0
+    record = stored(campaign, 0)
+    assert record["text_fields"] == [{"label": "Comment", "value": "new"}]
+    assert record["output"] == "Stored output 0."
+    assert record["metadata"]["annotator_id"] == "ann-1"
+    db = pd.read_csv(os.path.join(CAMPAIGN_DIR_TMP, "db.csv"))
+    assert db.loc[0, "end"] == 200 and db.loc[0, "status"] == ExampleStatus.FINISHED
+    (entry,) = redo.revisions(open(os.path.join(CAMPAIGN_DIR_TMP, redo.LOG)).read())
+    assert entry["record"]["text_fields"] == [{"label": "Comment", "value": "old 0"}]
+    assert queue()["items"][0]["status"] == redo.COMPLETED
+
+
+def test_keep_marks_the_item_done_without_a_record_change(client, campaign):
+    queue_units(campaign, [unit(0)])
+    before = stored(campaign, 0)
+    answer = save(client, queue()["items"][0]["redo_id"], keep=True)
+    assert answer["success"] is True and answer["remaining"] == 0
+    assert stored(campaign, 0) == before
+    assert not os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, redo.LOG))
+
+
+def test_refused_redo_saves_write_nothing(client, campaign):
+    queue_units(campaign, [unit(0)])
+    redo_id = queue()["items"][0]["redo_id"]
+    before = snapshot()
+    assert save(client, redo_id, "ann-2", page_item(0))["success"] is False
+    assert save(client, redo_id, "ann-1", page_item(1))["success"] is False  # another example than the item
+    assert save(client, "redo_unknown", "ann-1", page_item(0))["success"] is False
+    assert snapshot() == before
+
+
+def test_normal_saves_refuse_redo_items(client, campaign):
+    queue_units(campaign, [unit(0)])
+    before = snapshot()
+    data = {"campaign_id": TMP_CAMPAIGN, "annotator_id": "ann-1", "annotation_set": [page_item(0), page_item(1)]}
+    answer = client.post("/submit_annotations", json=data).get_json()
+    assert answer["success"] is False and "one by one" in answer["error"]
+    assert snapshot() == before

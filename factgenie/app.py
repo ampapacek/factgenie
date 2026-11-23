@@ -1282,6 +1282,18 @@ def save_annotation_item():
     return crowdsourcing.save_annotation_item(app, campaign.campaign_id, data.get("annotation"), annotator_id)
 
 
+@app.route("/redo/save_item", methods=["POST"])
+def redo_save_item():
+    data = request.get_json() or {}
+    campaign = workflows.load_campaign(app, campaign_id=data.get("campaign_id"))
+    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        return utils.error(f"Unknown campaign {data.get('campaign_id')}")
+    annotator_id = annotator_registry(campaign).resolve(data.get("annotator_id"))
+    return crowdsourcing.save_redo_item(
+        app, campaign, data.get("redo_id"), data.get("item"), annotator_id, keep=data.get("keep") is True
+    )
+
+
 @app.route("/set_dataset_enabled", methods=["POST"])
 @login_required
 def set_dataset_enabled():
