@@ -610,13 +610,26 @@ function showRedoItem(idx) {
         return;
     }
     $("#redo-instruction").text(item.instruction || "").toggle(!!item.instruction);
+    // only matches that point at something on this page; conditions on the record itself (state, annotator,
+    // setup, split) mark nothing and would read like noise to the annotator
+    const shown = (item.matches || []).filter(isRedoContentMatch);
     const list = $("#redo-matches").empty();
-    (item.matches || []).forEach((detail) => {
-        list.append($("<li>").text(MatchHighlights.label(detail, window.redo_label_schema)));
+    shown.forEach((detail) => {
+        list.append($("<li>").text(MatchHighlights.label(detail, window.redo_label_schema, { recordOnly: true })));
         markRedoDetail(idx, detail);
     });
-    list.toggle((item.matches || []).length > 0);
+    list.toggle(shown.length > 0);
+    $("#redo-matches-title").toggle(shown.length > 0);
     $("#redo-box").show();
+}
+
+const REDO_RECORD_FIELDS = ["annotation_state", "annotator"];
+
+function isRedoContentMatch(detail) {
+    if (detail.target === "setup" || detail.target === "example") {
+        return false;
+    }
+    return !REDO_RECORD_FIELDS.includes(detail.field);
 }
 
 function markRedoDetail(idx, detail) {
@@ -661,7 +674,7 @@ function initPerExampleControls() {
         // redo items are saved one by one; there is no batch to finish
         $("#mark-complete-btn").text("Save");
         $("#redo-keep-btn").show();
-        $("#per-example-hint").text("Saving makes this the current annotation, not a draft. Keep leaves it as it is.").show();
+        $("#per-example-hint").text("Save replaces your earlier annotation with this version. Keep leaves your earlier annotation as it is.").show();
         return;
     }
     $("#submit-annotations-btn").show().text(submitButtonText());

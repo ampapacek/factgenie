@@ -7,7 +7,7 @@
 //     pieces from piecesFromAtoms (the element gets the class) or from
 //     piecesFromSegments (the [from, to) part of the element is wrapped in <mark>)
 // MatchHighlights.clear(container)
-// MatchHighlights.label(detail, schema, { annotatorLabel }) -> string
+// MatchHighlights.label(detail, schema, { annotatorLabel, recordOnly }) -> string
 //
 // Needs SpanRenderers (output-renderers.js) for findText when a source is given.
 const MatchHighlights = {
@@ -285,6 +285,10 @@ const MatchHighlights = {
             if (where) {
                 parts.push(where);
             }
+        }
+        if (options.recordOnly) {
+            // shown on the record itself: its setup and annotator go without saying
+            return parts.join(' · ');
         }
         if (detail.setup_id) {
             parts.push(String(detail.setup_id));
