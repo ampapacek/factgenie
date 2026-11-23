@@ -220,7 +220,7 @@ const Analyze = {
     coverageCell(prefix, row, column, cell) {
         const state = cell ? cell.state : 'none';
         const target = this.browseUrl(prefix, row, this.SAVED.includes(state) ? column : null);
-        const titles = { done: 'Done', empty: 'Done, nothing marked', skipped: 'Skipped', assigned: 'Assigned, not saved', none: 'Never given to this annotator' };
+        const titles = { done: 'Done', empty: 'Done, nothing marked: saved without spans, flags or text', skipped: 'Skipped', assigned: 'Assigned, not saved', none: 'Never given to this annotator' };
         let title = titles[state];
         if (cell && cell.start) title += `. Batch started ${this.formatTime(cell.start)}`;
         if (cell && cell.end) title += `. Batch finished ${this.formatTime(cell.end)}`;
