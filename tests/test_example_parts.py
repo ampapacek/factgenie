@@ -63,13 +63,13 @@ def test_field_parts_missing_field_and_no_id_field():
 
 
 def test_config_defaults():
-    assert ep.config({}) == {"parts": [], "id_field": None, "example_label": "example"}
+    assert ep.config({}) == {"parts": [], "id_field": None, "example_label": "example", "preview_part": None}
     assert ep.config(None)["example_label"] == "example"
 
 
 def test_config_reads_the_keys():
-    out = ep.config({"parts": ["a", "b"], "id_field": "id", "example_label": "item"})
-    assert out == {"parts": ["a", "b"], "id_field": "id", "example_label": "item"}
+    out = ep.config({"parts": ["a", "b"], "id_field": "id", "example_label": "item", "preview_part": "b"})
+    assert out == {"parts": ["a", "b"], "id_field": "id", "example_label": "item", "preview_part": "b"}
 
 
 @pytest.mark.parametrize(
@@ -79,6 +79,7 @@ def test_config_reads_the_keys():
         ({"parts": [1]}, "parts"),
         ({"id_field": 3}, "id_field"),
         ({"example_label": ""}, "example_label"),
+        ({"preview_part": 3}, "preview_part"),
     ],
 )
 def test_config_wrong_type_warns_and_keeps_the_default(cfg, key):
@@ -91,8 +92,24 @@ def test_config_wrong_type_warns_and_keeps_the_default(cfg, key):
 def test_config_fields_are_ignored_with_a_warning_when_the_class_has_none():
     warnings = []
     out = ep.config({"parts": ["a"], "id_field": "id", "example_label": "item"}, warnings, has_fields=False)
-    assert out == {"parts": [], "id_field": None, "example_label": "item"}
+    assert out == {"parts": [], "id_field": None, "example_label": "item", "preview_part": None}
     assert len(warnings) == 2
+
+
+def test_preview_part_is_read_by_classes_without_part_fields():
+    warnings = []
+    out = ep.config({"preview_part": " Intro "}, warnings, has_fields=False)
+    assert out["preview_part"] == "Intro" and warnings == []
+
+
+def test_preview_text_prefers_the_named_part_then_the_first_then_the_input():
+    texts = {"a": "first", "b": "second"}
+    assert ep.preview_text(texts, "b", "input") == "second"
+    assert ep.preview_text(texts, "gone", "input") == "first"
+    assert ep.preview_text(texts, None, "input") == "first"
+    assert ep.preview_text({}, "b", "  some   input ") == "some input"
+    assert ep.preview_text({"a": ""}, None, "") == ""
+    assert ep.preview_text({}, None, "x" * 1000, limit=10) == "x" * 10
 
 
 def test_old_marker_name_is_not_in_the_code():
