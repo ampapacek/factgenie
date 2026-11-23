@@ -78,6 +78,17 @@ const RedoAdmin = {
         return `${prefix}/browse?${params.toString()}`;
     },
 
+    // The rows the "Show" select lets through: all, by redo status (pending, completed), or never queued / cancelled.
+    visibleRows(rows, show) {
+        if (!show || show === 'all') {
+            return rows;
+        }
+        if (show === 'none') {
+            return rows.filter(row => !row.redo || row.redo.status === 'cancelled');
+        }
+        return rows.filter(row => row.redo?.status === show);
+    },
+
     hasSeveralSplits(rows) {
         return new Set(rows.map(row => row.split)).size > 1;
     },
@@ -86,7 +97,13 @@ const RedoAdmin = {
 
     init(root, { campaignId, prefix }) {
         const $root = $(root);
-        const state = { rows: [], selected: new Set(), filter: null, applied: { conditions: [], mode: 'all' }, loaded: false };
+        const state = { rows: [], selected: new Set(), filter: null, applied: { conditions: [], mode: 'all' }, show: 'all', loaded: false };
+        const visible = () => this.visibleRows(state.rows, state.show);
+        // only shown rows stay selected, so Add and Cancel never act on a row the admin cannot see
+        const keepVisibleSelection = () => {
+            const shown = new Set(visible().map(row => this.unitKey(row)));
+            state.selected = new Set([...state.selected].filter(key => shown.has(key)));
+        };
         const url = path => `${prefix}/redo/${encodeURIComponent(campaignId)}/${path}`;
         const status = (text, level = 'muted') =>
             $root.find('.redo-status').removeClass('text-muted text-danger text-success').addClass(`text-${level}`).text(text);
@@ -99,7 +116,7 @@ const RedoAdmin = {
             const showSplit = this.hasSeveralSplits(state.rows);
             $root.find('.redo-split-col').toggle(showSplit);
             const body = $root.find('.redo-table tbody').empty();
-            state.rows.forEach(row => {
+            visible().forEach(row => {
                 const key = this.unitKey(row);
                 const box = $('<input>', { type: 'checkbox', class: 'form-check-input' })
                     .prop('checked', state.selected.has(key))
@@ -126,7 +143,7 @@ const RedoAdmin = {
         };
 
         const updateSelection = () => {
-            $root.find('.redo-selection').text(`${state.selected.size} selected of ${state.rows.length} shown`);
+            $root.find('.redo-selection').text(`${state.selected.size} selected of ${visible().length} shown`);
         };
 
         const load = () => {
@@ -145,11 +162,10 @@ const RedoAdmin = {
                     state.filter.setSchema(answer.schema);
                 }
                 state.rows = answer.rows;
-                const shown = new Set(state.rows.map(row => this.unitKey(row)));
-                state.selected = new Set([...state.selected].filter(key => shown.has(key)));
+                keepVisibleSelection();
                 $root.find('.redo-summary').empty().append(this.summary(answer.counts).map(line => $('<div>').text(line)));
                 render();
-                status(`${state.rows.length} annotations shown.`);
+                status(`${visible().length} annotations shown.`);
             });
         };
 
@@ -159,8 +175,22 @@ const RedoAdmin = {
             state.applied = { conditions: state.filter ? state.filter.getConditions() : [], mode: $root.find('.redo-mode').val() };
             load();
         });
+        $root.find('.redo-clear-filters').on('click', () => {
+            if (state.filter) {
+                state.filter.clear();
+            }
+            $root.find('.redo-mode').val('all');
+            state.applied = { conditions: [], mode: 'all' };
+            load();
+        });
+        $root.find('.redo-show').on('change', event => {
+            state.show = event.target.value;
+            keepVisibleSelection();
+            render();
+            status(`${visible().length} annotations shown.`);
+        });
         $root.find('.redo-select-all').on('click', () => {
-            state.rows.forEach(row => state.selected.add(this.unitKey(row)));
+            visible().forEach(row => state.selected.add(this.unitKey(row)));
             render();
         });
         $root.find('.redo-clear-selection').on('click', () => {

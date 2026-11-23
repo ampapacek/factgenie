@@ -65,4 +65,11 @@ assert.deepStrictEqual(JSON.parse(anyUrl.searchParams.get("filters")).conditions
 assert.strictEqual(RedoAdmin.hasSeveralSplits(rows), false);
 assert.strictEqual(RedoAdmin.hasSeveralSplits([row(0), row(1, { split: "t" })]), true);
 
+// the "Show" select: all, by redo status, or not in redo (never queued or cancelled)
+const shownIdx = (show) => RedoAdmin.visibleRows([...rows, row(4, { redo: { redo_id: "r4", status: "cancelled" } })], show).map(r => r.example_idx);
+assert.deepStrictEqual(shownIdx("all"), [0, 1, 2, 3, 4]);
+assert.deepStrictEqual(shownIdx("pending"), [1]);
+assert.deepStrictEqual(shownIdx("completed"), [0, 3]);
+assert.deepStrictEqual(shownIdx("none"), [2, 4]);
+
 console.log("redo admin: ok");
