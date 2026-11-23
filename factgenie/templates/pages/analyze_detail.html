@@ -34,6 +34,7 @@
     <summary>Annotators</summary>
     <form method="get" class="analyze-filter-form mt-2" data-tab="{{ tab }}">
       <input type="hidden" name="tab" value="{{ tab }}">
+      <input type="hidden" name="filter" value="1">
       <div class="mb-2">
         {% for a in page.annotators %}
         <div class="form-check form-check-inline">
@@ -45,8 +46,6 @@
         {% endfor %}
         <button type="submit" class="btn btn-sm btn-outline-secondary">Apply</button>
       </div>
-      <div class="small text-muted mt-1">With no annotator ticked, everybody is included. The By annotator and Coverage
-        tabs always show everybody.</div>
     </form>
   </details>
   {% endif %}
@@ -90,7 +89,7 @@
         </div>
       </div>
 
-      {% if not statistics.ann_counts and not statistics.sliders and not statistics.by_annotator %}
+      {% if not page.filtered and not statistics.ann_counts and not statistics.sliders and not statistics.by_annotator %}
       <div class="alert alert-info mt-3" role="alert">
         <i class="fa fa-info"></i>
         <span>No annotations were yet collected in this campaign.</span>
@@ -117,9 +116,11 @@
       <div class="tab-pane mb-5 fade {% if page.tab == 'spans' %}show active{% endif %}" id="pane-spans"
         role="tabpanel" aria-labelledby="tab-spans">
         {{ filter_block('spans') }}
-        {% if not statistics.ann_counts %}
+        {% if page.none_selected %}
+        <div class="alert alert-info" role="alert">No annotator selected.</div>
+        {% elif not statistics.ann_counts %}
         <div class="alert alert-info" role="alert">
-          {% if page.selected %}No span annotations from the selected annotators.{% else %}No span annotations were
+          {% if page.filtered %}No span annotations from the selected annotators.{% else %}No span annotations were
           collected in this campaign yet.{% endif %}
         </div>
         {% else %}
@@ -187,21 +188,25 @@
       <div class="tab-pane mb-5 fade {% if page.tab == 'sliders' %}show active{% endif %}" id="pane-sliders"
         role="tabpanel" aria-labelledby="tab-sliders">
         {{ filter_block('sliders') }}
+        {% if page.none_selected %}
+        <div class="alert alert-info" role="alert">No annotator selected.</div>
+        {% elif not statistics.sliders %}
+        <div class="alert alert-info" role="alert">No slider values from the selected annotators.</div>
+        {% else %}
         <h5>All outputs</h5>
         <div id="slider-overall"></div>
         <h5 class="mt-4">By setup</h5>
         <div id="slider-setup"></div>
         <h5 class="mt-4">By {{ page.example_label }} and setup</h5>
-        <div class="small text-muted mb-2">Always over all annotations of the output: the average; hover for the count, min and max.</div>
+        <div class="small text-muted mb-2">The average; hover for the count, min and max.</div>
         <div id="slider-example"></div>
+        {% endif %}
       </div>
       {% endif %}
 
       {% if 'annotators' in page.tabs %}
       <div class="tab-pane mb-5 fade {% if page.tab == 'annotators' %}show active{% endif %}" id="pane-annotators"
         role="tabpanel" aria-labelledby="tab-annotators">
-        <div class="small text-muted mb-3">Everybody is shown, whatever the filter says. Skipped records are not counted
-          as outputs.</div>
         <div id="annotator-table"></div>
       </div>
       {% endif %}
