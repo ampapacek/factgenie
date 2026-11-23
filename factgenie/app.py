@@ -235,9 +235,18 @@ def annotate(campaign_id):
 
     metadata = campaign.metadata
     show_saved_items = request.args.get("show_saved_items") == "1"
-    annotation_set = crowdsourcing.get_annotator_batch(
-        app, campaign, service_ids, batch_idx=batch_idx, show_saved_items=show_saved_items
-    )
+    annotation_set = []
+    redo_mode = False
+    if batch_idx is None and service_ids["annotator_id"] != annotators.PREVIEW_ID:
+        # pending redo items come before new work; `redo=1` ("Show saved items" in redo) adds the redone ones
+        annotation_set = crowdsourcing.get_redo_items(
+            app, campaign, service_ids["annotator_id"], include_completed=request.args.get("redo") == "1"
+        )
+        redo_mode = bool(annotation_set)
+    if not redo_mode:
+        annotation_set = crowdsourcing.get_annotator_batch(
+            app, campaign, service_ids, batch_idx=batch_idx, show_saved_items=show_saved_items
+        )
 
     if not annotation_set:
         # no more available examples
@@ -253,7 +262,8 @@ def annotate(campaign_id):
         annotation_set=annotation_set,
         annotator_id=service_ids["annotator_id"],
         is_preview=service_ids["annotator_id"] == annotators.PREVIEW_ID,
-        show_saved_items=show_saved_items,
+        show_saved_items=show_saved_items or request.args.get("redo") == "1",
+        redo_mode=redo_mode,
         annotator_preferences=preferences,
         metadata=metadata,
     )

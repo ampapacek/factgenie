@@ -19,6 +19,7 @@ import factgenie.annotation_record as annotation_record
 import factgenie.annotation_store as annotation_store
 import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
+import factgenie.redo as redo
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR, PREVIEW_STUDY_ID, TEMPLATES_DIR
@@ -352,21 +353,34 @@ def is_per_example(campaign):
 
 def item_of_row(row):
     return {
-        "dataset": row["dataset"],
-        "split": row["split"],
-        "setup_id": row["setup_id"],
-        "example_idx": row["example_idx"],
-        "batch_idx": row["batch_idx"],
-        "annotator_group": row["annotator_group"],
+        "dataset": str(row["dataset"]),
+        "split": str(row["split"]),
+        "setup_id": str(row["setup_id"]),
+        "example_idx": int(row["example_idx"]),
+        "batch_idx": int(row["batch_idx"]),
+        "annotator_group": int(row["annotator_group"]),
     }
 
 
-def saved_item_of_row(row, record):
-    """The page item of a saved example: the unit, `saved`, and what the annotator saved (for "Show saved items")."""
+def form_item(row, record, categories=None):
+    """The page item of a row with a saved record: the unit, `saved`, and the record's content for the form.
+
+    Takes whatever record it is given (7c's saved items, redo). With `categories` (the campaign's span
+    categories), spans of an unknown category are dropped with one log line.
+    """
     item = item_of_row(row)
     item["saved"] = True
     if record:
-        item["annotations"] = record.get("annotations", [])
+        spans = record.get("annotations", [])
+        if categories is not None and isinstance(spans, list):
+            kept = [span for span in spans if _known_category(span, len(categories))]
+            if len(kept) != len(spans):
+                logger.warning(
+                    f"Dropped {len(spans) - len(kept)} span(s) of an unknown category from the form of "
+                    f"{row['dataset']}/{row['split']}/{row['setup_id']}/{row['example_idx']}"
+                )
+            spans = kept
+        item["annotations"] = spans
         item["flags"] = record.get("flags", [])
         item["options"] = record.get("options", [])
         item["sliders"] = record.get("sliders", [])
@@ -378,9 +392,16 @@ def saved_item_of_row(row, record):
     return item
 
 
+def _known_category(span, count):
+    try:
+        return 0 <= int(span.get("type")) < count
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def get_examples_for_batch(db, batch_idx, per_example_of=None):
-    """The page items of a batch. In per-example mode `per_example_of` is (annotator_id, {unit: record}): only the
-    annotator's own rows are sent, a finished one with its record."""
+    """The page items of a batch. In per-example mode `per_example_of` is (annotator_id, {unit: record}, span
+    categories): only the annotator's own rows are sent, a finished one with its record."""
     annotator_batch = []
 
     # find all examples for this batch and annotator group
@@ -391,11 +412,11 @@ def get_examples_for_batch(db, batch_idx, per_example_of=None):
             annotator_batch.append(item_of_row(row))
             continue
 
-        annotator_id, records = per_example_of
+        annotator_id, records, categories = per_example_of
         if not annotators.same_id(row["annotator_id"], annotator_id):
             continue
         if row["status"] == ExampleStatus.FINISHED:
-            annotator_batch.append(saved_item_of_row(row, records.get(unit_of(row))))
+            annotator_batch.append(form_item(row, records.get(unit_of(row)), categories))
         else:
             annotator_batch.append(item_of_row(row))
 
@@ -412,6 +433,44 @@ def select_batch_with_saved_items(db, annotator_id):
     finished = db.loc[own_finished]
     latest = finished.sort_values(["end", "batch_idx"], na_position="first").iloc[-1]
     return latest["batch_idx"]
+
+
+def get_redo_items(app, campaign, annotator_id, include_completed=False):
+    """The annotator's redo items as page items, each filled from the unit's record, or [] when there are none.
+
+    An item is served only while its row is finished and its record belongs to the annotator. Nothing is assigned
+    or changed. `include_completed` adds the items already redone (for "Show saved items").
+    """
+    if annotators.is_reserved(annotator_id):
+        return []
+    categories = campaign.metadata.get("config", {}).get("annotation_span_categories") or []
+    out = []
+    # a transaction without changes writes nothing; it gives one consistent view of queue, rows and records
+    with campaign.store(lock=app.db["lock"]).transaction() as tx:
+        queue = redo.load(tx.read_file(redo.QUEUE))
+        for entry in redo.items_for(queue, annotator_id, include_completed):
+            unit = unit_of(entry)
+            try:
+                row = tx.db.loc[tx.row(unit)]
+            except StoreError:
+                row = None
+            record = tx.record(unit)
+            owner = (record or {}).get("metadata", {}).get("annotator_id")
+            if row is None or row["status"] != ExampleStatus.FINISHED or not annotators.same_id(owner, annotator_id):
+                logger.warning(f"Redo item {entry['redo_id']} of {campaign.campaign_id} cannot be served")
+                continue
+            item = form_item(row, record, categories)
+            item["saved"] = entry["status"] == redo.COMPLETED
+            # the spans were made on the stored output; the page shows that one
+            item["output"] = record.get("output")
+            item["redo"] = {
+                "id": entry["redo_id"],
+                "status": entry["status"],
+                "instruction": entry.get("instruction") or "",
+                "matches": entry.get("matches") or [],
+            }
+            out.append(item)
+    return out
 
 
 def make_seed(start, service_ids):
@@ -477,7 +536,8 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None, show_saved_i
         per_example_of = None
         if per_example:
             records = {unit: record for unit, record in campaign.store(lock=app.db["lock"]).records()}
-            per_example_of = (annotator_id, records)
+            categories = campaign.metadata["config"].get("annotation_span_categories") or []
+            per_example_of = (annotator_id, records, categories)
         annotator_batch = get_examples_for_batch(db, batch_idx, per_example_of)
         logging.info(f"Releasing lock for {annotator_id}")
 
