@@ -111,16 +111,25 @@
                 <option value="any">Match any</option>
               </select>
               <button type="button" class="btn btn-sm btn-primary redo-apply">Apply</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary redo-clear-filters">Clear filters</button>
             </div>
             <div class="mt-2 redo-conditions"></div>
           </div>
-          <input type="text" class="form-control form-control-sm mb-2 redo-instruction"
-            placeholder="Instruction for the annotators (optional, shown above each item)">
+          <label class="small fw-bold mb-1" for="redo-instruction">Instruction for the annotators</label>
+          <input type="text" class="form-control form-control-sm mb-2 redo-instruction" id="redo-instruction"
+            placeholder="Optional; shown above each item you add now">
           <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
             <button type="button" class="btn btn-sm btn-outline-secondary redo-select-all">Select all shown</button>
             <button type="button" class="btn btn-sm btn-outline-secondary redo-clear-selection">Clear selection</button>
             <button type="button" class="btn btn-sm btn-success redo-add">Add to redo</button>
             <button type="button" class="btn btn-sm btn-outline-danger redo-cancel">Cancel pending</button>
+            <label class="small mb-0" for="redo-show">Show</label>
+            <select class="form-select form-select-sm w-auto redo-show" id="redo-show">
+              <option value="all" selected>all rows</option>
+              <option value="pending">pending redo</option>
+              <option value="completed">redone</option>
+              <option value="none">not in redo</option>
+            </select>
             <span class="small text-muted redo-selection"></span>
             <span class="ms-auto small">
               <a class="blue-link" href="{{ host_prefix }}/redo/{{ campaign_id }}/queue.json">Queue (JSON)</a> ·
