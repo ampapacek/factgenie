@@ -264,6 +264,13 @@ def annotate(campaign_id):
         is_preview=service_ids["annotator_id"] == annotators.PREVIEW_ID,
         show_saved_items=show_saved_items or request.args.get("redo") == "1",
         redo_mode=redo_mode,
+        redo_label_schema=(
+            querying.label_schema(
+                {d.get("field", "") for item in annotation_set for d in item.get("redo", {}).get("matches", [])}
+            )
+            if redo_mode
+            else None
+        ),
         annotator_preferences=preferences,
         metadata=metadata,
     )

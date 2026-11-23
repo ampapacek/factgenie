@@ -343,6 +343,20 @@ def schema(scope, rows=None):
     }
 
 
+def label_schema(field_names=()):
+    """Field and operator labels only, for a page that shows match details but has no filter (the redo items of
+    the annotation page). Same constants as `schema`; `field_names` adds the input parts it names."""
+    states = [{"value": v, "label": STATE_LABELS.get(v, v)} for v in STATES]
+    fields = [_field(name, "number" if name == "slider" else "text") for name in FIELD_LABELS]
+    for field in fields:
+        if field["name"] == "annotation_state":
+            field.update(kind="state", options=states)
+    for name in field_names:
+        if name.startswith(PART_PREFIX) and _known_field(name):
+            fields.append(_field(name, "text", label=f"Input part: {name[len(PART_PREFIX):]}"))
+    return {"fields": fields}
+
+
 # -----------------
 # Conditions
 # -----------------

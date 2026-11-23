@@ -598,15 +598,51 @@ function keepRedoItem() {
     saveCurrentExample(true);
 }
 
-// the redo note above the form: the shared instruction (the match list is filled by the highlights)
+// the redo note above the form: the shared instruction, one line per match of the admin's filter, and the matches
+// marked in the input, the output and the sliders (M9; the old marks are cleared first)
 function showRedoItem(idx) {
     const item = annotation_set[idx]?.redo;
+    MatchHighlights.clear(document.getElementById("examplearea"));
+    MatchHighlights.clear(document.getElementById("outputarea"));
+    MatchHighlights.clear(document.getElementById("checkbox-annotation-box"));
     if (!redoMode || !item) {
         $("#redo-box").hide();
         return;
     }
     $("#redo-instruction").text(item.instruction || "").toggle(!!item.instruction);
+    const list = $("#redo-matches").empty();
+    (item.matches || []).forEach((detail) => {
+        list.append($("<li>").text(MatchHighlights.label(detail, window.redo_label_schema)));
+        markRedoDetail(idx, detail);
+    });
+    list.toggle((item.matches || []).length > 0);
     $("#redo-box").show();
+}
+
+function markRedoDetail(idx, detail) {
+    const text = detail.matched_text || "";
+    const word = detail.op === "word";
+    if ((detail.target === "input" || detail.target === "part") && text) {
+        MatchHighlights.mark(document.getElementById("examplearea"), [{ text: text, kind: "text", word: word }]);
+    } else if (detail.target === "output" || detail.target === "span") {
+        const box = document.getElementById(`out-text-${idx}`);
+        const spanText = detail.span_text || text;
+        const match = detail.target === "span"
+            ? { text: spanText, kind: "span", start: detail.start }
+            : { text: text, kind: "text", word: word };
+        if (!match.text) {
+            return;
+        }
+        const pieces = MatchHighlights.piecesFromAtoms(box);
+        const rawText = spanAnnotator.getDocumentText(`p${idx}`) ?? "";
+        MatchHighlights.mark(box, [match], pieces.length ? { rawText: rawText, pieces: pieces } : null);
+    } else if (detail.target === "slider") {
+        $(".crowdsourcing-slider").filter(function () {
+            return $(this).find("label").text().trim() === String(detail.slider_label || "").trim();
+        }).each(function () {
+            MatchHighlights.mark(this, [{ kind: "slider" }]);
+        });
+    }
 }
 
 function showPerExampleFinishConfirmation() {

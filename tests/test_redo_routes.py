@@ -247,3 +247,12 @@ def test_normal_saves_refuse_redo_items(client, campaign):
     answer = client.post("/submit_annotations", json=data).get_json()
     assert answer["success"] is False and "one by one" in answer["error"]
     assert snapshot() == before
+
+
+def test_the_redo_page_carries_the_label_schema_and_the_match_highlights(client, campaign):
+    with campaign.store().transaction() as tx:
+        redo.add(tx, [unit(0)], "", {unit(0): [{"field": "part:question", "op": "contains", "target": "part"}]})
+    html = client.get(f"/annotate/{TMP_CAMPAIGN}?annotatorId=ann-1").get_data(as_text=True)
+    schema = json.loads(html.split("window.redo_label_schema = ")[1].split(";\n")[0])
+    assert "part:question" in {f["name"] for f in schema["fields"]}
+    assert "match-highlights.js" in html

@@ -317,3 +317,19 @@ def test_cancel_unit_without_a_queue_writes_no_queue(campaign):
     with store_of(campaign).transaction() as tx:
         assert redo.cancel_unit(tx, unit(0)) == 0
     assert not (campaign / redo.QUEUE).exists()
+
+
+# -- the label schema of the annotation page
+
+
+def test_label_schema_has_every_field_with_the_filter_labels():
+    from factgenie import querying
+
+    schema = querying.label_schema({"part:question", "span_text", "part:"})
+    by_name = {f["name"]: f for f in schema["fields"]}
+    assert by_name["span_text"]["label"] == "Span text"
+    assert {op["name"]: op["label"] for op in by_name["span_text"]["ops"]}["word"] == "contains word"
+    assert by_name["slider"]["ops"][1]["label"] == "<"
+    assert [o["value"] for o in by_name["annotation_state"]["options"]] == list(querying.STATES)
+    assert by_name["part:question"]["label"] == "Input part: question"
+    assert "part:" not in by_name
