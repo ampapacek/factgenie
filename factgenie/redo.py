@@ -141,7 +141,8 @@ def write_queue(tx, queue):
 
 
 def _row_and_record(tx, unit):
-    """The finished row of a unit and its record; RedoError when the unit cannot be redone (#1)."""
+    """The finished row of a unit and its record; RedoError when the unit cannot be redone
+    (not finished, or no saved record)."""
     try:
         idx = tx.row(unit)
     except StoreError as e:
