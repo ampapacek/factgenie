@@ -7,8 +7,10 @@ go with them.
   a stored record or an item sent by the browser. Each unit has at most one record.
 - Changes happen inside `with store.transaction() as tx:`. The transaction holds the lock, loads `db.csv` fresh and
   indexes the record files; `tx.save` and `tx.remove` only change memory. At the end the touched record files are
-  written first (temporary file and rename), then `db.csv`. If anything fails, the touched files are put back,
-  `db.csv` stays as it was and `StoreError` is raised: nothing is half saved.
+  written first (temporary file and rename), then the side files, then `db.csv`. If anything fails, the touched
+  files are put back, `db.csv` stays as it was and `StoreError` is raised: nothing is half saved.
+- Side files (`SIDE_FILES`: the redo queue and the revision log) join a transaction through `tx.write_file` and
+  `tx.read_file`, so a caller can change them together with the records.
 - `record` and `records` read without the lock: every write is a rename, so a reader never sees half a file.
 
 The module does not import Flask and does not know where campaigns live; callers pass the campaign folder and
@@ -38,6 +40,9 @@ Unit = namedtuple("Unit", "annotator_group dataset split setup_id example_idx")
 SAVE_MODES = ("batch", "per_example")
 LOCK_FILE = "store.lock"
 FILES_DIR = "files"
+
+# the files next to the records that a transaction may write, relative to the campaign folder
+SIDE_FILES = ("redo_queue.json", "files/revisions/revision_log.jsonl")
 
 FREE = "free"
 FINISHED = "finished"
@@ -282,6 +287,7 @@ class Tx:
             self._files[path] = entries
         self._touched = set()
         self._rows = None
+        self._side = {}  # side file name -> new text, None to delete
 
     # -- rows
 
@@ -352,6 +358,31 @@ class Tx:
             self.db.loc[idx, "start"] = None
             self.db.loc[idx, "end"] = None
 
+    # -- side files
+
+    def read_file(self, name):
+        """The text of a side file as this transaction sees it (its own write first), or None if there is none."""
+        path = self._side_path(name)
+        if name in self._side:
+            return self._side[name]
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def write_file(self, name, text):
+        """Write a side file (`None` deletes it) when the transaction commits."""
+        self._side_path(name)
+        if text is not None and not isinstance(text, str):
+            raise TypeError("A side file is written as text.")
+        self._side[name] = text
+
+    def _side_path(self, name):
+        if name not in SIDE_FILES:
+            raise StoreError(f"The store does not write the file {name!r}.")
+        return os.path.join(self.store.dir, *name.split("/"))
+
     # -- internals
 
     def _live(self, unit):
@@ -392,17 +423,26 @@ class Tx:
         return os.path.join(self.store.dir, FILES_DIR, name)
 
     def _commit(self):
-        """Write the touched files, then db.csv. Returns whether anything was written."""
+        """Write the touched record files, then the side files, then db.csv. Returns whether anything was written."""
         db_changed = not self.db.equals(self._db_loaded)
-        if not self._touched and not db_changed:
+        if not self._touched and not self._side and not db_changed:
             return False
 
         files_dir = os.path.join(self.store.dir, FILES_DIR)
         os.makedirs(files_dir, exist_ok=True)
 
+        # (path, new text or None to delete), in writing order
+        writes = []
+        for path in sorted(self._touched):
+            lines = [line for unit, line in self._files[path] if line is not None]
+            # a record file the store empties is deleted
+            writes.append((path, "\n".join(lines) + "\n" if lines else None))
+        for name in sorted(self._side):
+            writes.append((self._side_path(name), self._side[name]))
+
         # old content of the touched files only (None: the file did not exist)
         originals = {}
-        for path in self._touched:
+        for path, _ in writes:
             try:
                 with open(path, "rb") as f:
                     originals[path] = f.read()
@@ -412,18 +452,17 @@ class Tx:
         done = []
         tmp_paths = []
         try:
-            for path in sorted(self._touched):
-                lines = [line for unit, line in self._files[path] if line is not None]
+            for path, text in writes:
                 done.append(path)
-                if not lines:
-                    # a file the store empties is deleted
+                if text is None:
                     if originals[path] is not None:
                         _remove(path)
                     continue
+                os.makedirs(os.path.dirname(path), exist_ok=True)
                 tmp_path = f"{path}.tmp-{os.getpid()}-{threading.get_ident()}"
                 tmp_paths.append(tmp_path)
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.write("\n".join(lines) + "\n")
+                    f.write(text)
                 _replace(tmp_path, path)
 
             if db_changed:
