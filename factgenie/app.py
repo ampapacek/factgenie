@@ -179,7 +179,9 @@ def analyze_detail(campaign_id):
     if campaign is None or not campaign_visible_to(access.viewer(app, request), campaign):
         abort(404)
 
-    statistics = analysis.compute_statistics(app, campaign)
+    statistics = analysis.compute_statistics(
+        campaign_tables(campaign), campaign.metadata["config"]["annotation_span_categories"]
+    )
 
     return render_template(
         "pages/analyze_detail.html",
