@@ -85,14 +85,7 @@ def compute_ann_counts(df):
     return results
 
 
-ANNOTATION, ANNOTATOR = "annotation", "annotator"
-AVERAGINGS = (ANNOTATION, ANNOTATOR)
 GROUP = ["dataset", "split", "setup_id"]
-
-
-def averaging_of(value):
-    """The averaging mode of a request value; anything unknown (an old link) is the default, `annotation`."""
-    return value if value in AVERAGINGS else ANNOTATION
 
 
 def annotator_names(example_index):
@@ -106,31 +99,13 @@ def not_skipped(submissions):
     return submissions[submissions["state"] != annotation_record.SKIPPED]
 
 
-def select_annotators(tables, keys):
-    """The tables of the annotators with these keys. A key that no annotator of the campaign has is ignored; with
-    no known key left, everybody stays."""
-    known = set(tables.submissions["annotator_key"].astype(str)) - {""}
-    keys = {str(k) for k in keys or []} & known
-    if not keys:
-        return tables
-    return annotation_tables.Tables(
-        submissions=tables.submissions[tables.submissions["annotator_key"].isin(keys)],
-        spans=tables.spans[tables.spans["annotator_key"].isin(keys)],
-        assignments=tables.assignments[tables.assignments["annotator_key"].isin(keys)],
-    )
-
-
-def compute_averages(ann_counts, example_index, averaging=ANNOTATION):
+def compute_averages(ann_counts, example_index):
     """Add `example_count` (distinct outputs), `annotation_count` (their non-skipped records), `avg_count` and
-    `prevalence` to the counts of every (dataset, split, setup, category).
-
-    `annotation`: each non-skipped record counts once (an empty record counts: "nothing here" was the answer).
-    `annotator`: each annotator's own average counts once, so an annotator who did more outputs does not weigh more.
-    """
+    `prevalence` to the counts of every (dataset, split, setup, category). Each non-skipped record counts once (an
+    empty record counts: "nothing here" was the answer)."""
     logger.info("Computing average annotation counts")
 
-    records = not_skipped(example_index).copy()
-    records["annotator"] = annotator_names(records) if not records.empty else []
+    records = not_skipped(example_index)
     counts = (
         records.groupby(GROUP)
         .agg(example_count=("example_idx", "nunique"), annotation_count=("example_idx", "size"))
@@ -148,10 +123,6 @@ def compute_averages(ann_counts, example_index, averaging=ANNOTATION):
             return pd.Series({"avg_count": 0.0, "prevalence": 0.0})
         n = len(rows)
         has = rows[f"cat_{row['annotation_type']}"]
-        if averaging == ANNOTATOR:
-            per = pd.DataFrame({"spans": has, "affected": has > 0, "annotator": rows["annotator"]})
-            per = per.groupby("annotator").mean()
-            return pd.Series({"avg_count": per["spans"].mean(), "prevalence": per["affected"].mean()})
         return pd.Series({"avg_count": has.sum() / n, "prevalence": (has > 0).sum() / n})
 
     if ann_counts.empty:
@@ -233,27 +204,21 @@ def compute_extra_fields_stats(example_index):
     return extra_fields_stats
 
 
-def _summary(values, names, averaging):
-    """count, annotators, min, max, avg and spread of the values of one slider; `names` are their annotators.
-
-    `annotation`: average and spread (population standard deviation) of all values.
-    `annotator`: the same of the annotators' own averages, so every annotator weighs the same."""
+def _summary(values, names):
+    """count, annotators, min, max, avg and spread (population standard deviation) of the values of one slider;
+    `names` are their annotators."""
     series = pd.Series(values, dtype=float)
-    if averaging == ANNOTATOR:
-        centre = series.groupby(pd.Series(names, dtype=str).values).mean()
-    else:
-        centre = series
     return {
         "count": int(len(series)),
         "annotators": int(len(set(names))),
         "min": round(float(series.min()), 3),
         "max": round(float(series.max()), 3),
-        "avg": round(float(centre.mean()), 3),
-        "spread": round(float(centre.std(ddof=0)), 3),
+        "avg": round(float(series.mean()), 3),
+        "spread": round(float(series.std(ddof=0)), 3),
     }
 
 
-def slider_stats(submissions, slider_order=(), averaging=ANNOTATION):
+def slider_stats(submissions, slider_order=()):
     """The slider values of the non-skipped records: `{"labels", "overall", "by_setup", "by_example"}`, or None when
     there is no slider value.
 
@@ -280,7 +245,7 @@ def slider_stats(submissions, slider_order=(), averaging=ANNOTATION):
     labels += sorted(set(values["label"]) - set(labels))
 
     def summaries(group):
-        return {label: _summary(g["value"], g["annotator"], averaging) for label, g in group.groupby("label")}
+        return {label: _summary(g["value"], g["annotator"]) for label, g in group.groupby("label")}
 
     overall = [{"label": label, **summary} for label, summary in summaries(values).items()]
     overall.sort(key=lambda r: labels.index(r["label"]))
@@ -347,20 +312,18 @@ def attach_previews(sliders, previews):
         row["preview"] = previews.get((row["dataset"], row["split"], row["example_idx"]), {"id": None, "text": ""})
 
 
-def compute_statistics(tables, categories, selected_keys=None, averaging=ANNOTATION, slider_order=()):
+def compute_statistics(tables, categories, slider_order=()):
     """The statistics of the Spans and Sliders tabs: `{"ann_counts", "extra_fields", "sliders"}` (a key is missing when
-        there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
-        `selected_keys` the annotator keys to keep (None: everybody), `slider_order` the slider labels of the campaign
-    config. No Flask."""
+    there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
+    `slider_order` the slider labels of the campaign config. No Flask."""
     statistics = {}
 
-    tables = select_annotators(tables, selected_keys)
     span_index = span_index_of(tables, categories)
     example_index = example_index_of(tables.submissions, categories)
 
     if not span_index.empty:
         annotation_counts = compute_ann_counts(span_index)
-        annotation_counts = compute_averages(annotation_counts, example_index, averaging_of(averaging))
+        annotation_counts = compute_averages(annotation_counts, example_index)
         annotation_counts = annotation_counts.fillna(0.0)
 
         statistics["ann_counts"] = {
@@ -370,7 +333,7 @@ def compute_statistics(tables, categories, selected_keys=None, averaging=ANNOTAT
             "dataset": aggregate_ann_counts(annotation_counts, "dataset"),
         }
 
-    sliders = slider_stats(tables.submissions, slider_order, averaging_of(averaging))
+    sliders = slider_stats(tables.submissions, slider_order)
     if sliders:
         statistics["sliders"] = sliders
 

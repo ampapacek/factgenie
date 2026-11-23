@@ -214,8 +214,8 @@ const Analyze = {
     SAVED: ['done', 'empty', 'skipped'],
     WORDS: { done: 'done', empty: 'done', skipped: 'skipped', assigned: 'assigned', none: '–' },
 
-    // A place for badges that features add to a cell (a redo mark, ...): each returns HTML.
-    cellBadges: [],
+    // The redo status of a cell (`cell.redo`), as a badge and as words for the tooltip.
+    REDO: { pending: ['redo', 'In redo, not saved yet'], completed: ['redone', 'Redone'] },
 
     coverageCell(prefix, row, column, cell) {
         const state = cell ? cell.state : 'none';
@@ -225,7 +225,9 @@ const Analyze = {
         if (cell && cell.start) title += `. Batch started ${this.formatTime(cell.start)}`;
         if (cell && cell.end) title += `. Batch finished ${this.formatTime(cell.end)}`;
         const note = state === 'empty' ? '<small class="cov-note">nothing marked</small>' : '';
-        const badges = this.cellBadges.map(render => render(cell, row, column) || '').join('');
+        const redo = cell && this.REDO[cell.redo];
+        if (redo) title += `. ${redo[1]}`;
+        const badges = redo ? `<small class="cov-redo cov-redo-${cell.redo}">${redo[0]}</small>` : '';
         const css = `cov-cell cov-${state === 'empty' ? 'done cov-empty' : state}`;
         return `<td class="${css}" title="${this.escape(title)}"><a href="${this.escape(target)}">${this.WORDS[state]}</a>${note}${badges}</td>`;
     },
@@ -337,7 +339,6 @@ const Analyze = {
     },
 
     renderNames() {
-        $('.annotator-label').each((_, el) => $(el).text(this.nameOf(el.getAttribute('data-key'))));
         this.renderAnnotators();
         this.renderCoverage();
     },

@@ -53,13 +53,16 @@ test('cells read done, skipped, assigned, a dash, and nothing marked is done wit
     if (!html('none').includes('cov-none')) throw new Error('no grey class');
 });
 
-test('the tooltip names the batch times, and a badge function can add to a cell', () => {
-    const cell = { state: 'done', start: 1700000000, end: 1700000100 };
-    const html = Analyze.coverageCell('', row, annotators[0], cell);
+test('the tooltip names the batch times', () => {
+    const html = Analyze.coverageCell('', row, annotators[0], { state: 'done', start: 1700000000, end: 1700000100 });
     if (!html.includes('Batch started') || !html.includes('Batch finished')) throw new Error(html);
-    Analyze.cellBadges.push((c, r, column) => `<i class="badge-${column.key}"></i>`);
-    if (!Analyze.coverageCell('', row, annotators[0], cell).includes('badge-a1')) throw new Error('badge missing');
-    Analyze.cellBadges.length = 0;
+});
+
+test('a cell in redo has a badge and says so in the tooltip; a cancelled redo shows nothing', () => {
+    const html = redo => Analyze.coverageCell('', row, annotators[0], { state: 'done', redo });
+    if (!html('pending').includes('>redo</small>') || !html('pending').includes('In redo, not saved yet')) throw new Error(html('pending'));
+    if (!html('completed').includes('>redone</small>') || !html('completed').includes('Redone')) throw new Error(html('completed'));
+    if (html(undefined).includes('cov-redo') || html('cancelled').includes('cov-redo')) throw new Error('badge without redo');
 });
 
 test('the saved setup choice keeps the setups that exist, else all', () => {
@@ -77,8 +80,7 @@ test('slider rows hide the ID and preview columns when no row has them', () => {
 });
 
 function mountPage() {
-    $('body').html('<div id="analyze-page"><div id="annotator-table"></div><div id="coverage-matrix"></div><div id="coverage-setups"></div>' +
-        '<label class="annotator-label" data-key="a1"></label></div>');
+    $('body').html('<div id="analyze-page"><div id="annotator-table"></div><div id="coverage-matrix"></div><div id="coverage-setups"></div></div>');
     window.page = { annotators: annotators, example_label: 'story' };
     window.url_prefix = '';
     window.statistics = {
@@ -96,19 +98,17 @@ function mountPage() {
     Analyze.state = { transposed: false, setups: null };
 }
 
-test('annotator labels in the filter, the table and the matrix follow the names toggle', () => {
+test('annotator labels in the table and the matrix follow the names toggle', () => {
     mountPage();
     Analyze.renderNames();
-    const read = () => [$('.annotator-label').text(), $('#annotator-table tbody td:first').text(), $('#coverage-table thead th').slice(2).map((_, el) => $(el).text()).get().join('|')];
+    const read = () => [$('#annotator-table tbody td:first').text(), $('#coverage-table thead th').slice(2).map((_, el) => $(el).text()).get().join('|')];
     assertEqual(read()[0], 'Annotator 1');
-    assertEqual(read()[1], 'Annotator 1');
-    if (!read()[2].startsWith('Annotator 1') || !read()[2].includes('Annotator 2')) throw new Error(read()[2]);
+    if (!read()[1].startsWith('Annotator 1') || !read()[1].includes('Annotator 2')) throw new Error(read()[1]);
     if ($('body').html().includes('real.')) throw new Error('a real ID is on the page by default');
     $('body').append('<a id="toggle-names-btn"><small></small></a>');
     Analyze.toggleNames();
     assertEqual(read()[0], 'real.one');
-    assertEqual(read()[1], 'real.one');
-    if (!read()[2].includes('real.two')) throw new Error(read()[2]);
+    if (!read()[1].includes('real.two')) throw new Error(read()[1]);
 });
 
 test('the matrix has a row per output, a dash for an output never given, and honours the setup choice', () => {
