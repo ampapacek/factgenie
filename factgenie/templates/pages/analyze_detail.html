@@ -224,9 +224,17 @@
         role="tabpanel" aria-labelledby="tab-coverage">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
           <div id="coverage-setups" class="d-flex flex-wrap gap-1"></div>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-transpose">Transpose</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-csv">Export CSV</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-excel">Export Excel</button>
+          <div class="ms-auto d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="coverage-transpose">Transpose</button>
+            <div class="dropdown">
+              <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown"
+                aria-expanded="false">Export</button>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <li><button type="button" class="dropdown-item" id="coverage-csv">CSV</button></li>
+                <li><button type="button" class="dropdown-item" id="coverage-excel">Excel</button></li>
+              </ul>
+            </div>
+          </div>
         </div>
         <div class="small text-muted mb-2">
           Every cell opens the {{ page.example_label }} in Browse. <span class="cov-cell cov-done">done</span>
