@@ -1,5 +1,5 @@
-"""Saving a submission through the annotation store: issues.md #2 (rows finished before records are written)
-and #4 (annotations paired with rows by position), resubmits, refusals, backup import and clearing."""
+"""Saving a submission through the annotation store: records are written before rows are marked finished,
+annotations are matched to rows by unit (not by position), resubmits, refusals, backup import and clearing."""
 
 import copy
 import glob

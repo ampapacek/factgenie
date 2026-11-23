@@ -243,7 +243,7 @@ def example_url(dataset, idx=0, **extra):
 
 
 def test_example_hidden_dataset_refused_even_with_mode_annotate(example_setup):
-    # issue #3: the query string no longer decides
+    # mode=annotate in the query string does not open a hidden dataset
     for extra in ({}, {"mode": "annotate"}):
         response = example_setup.get(example_url("secret", **extra))
         assert response.status_code == 404
