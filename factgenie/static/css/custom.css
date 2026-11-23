@@ -1395,3 +1395,90 @@ textarea.textbox-crowdsourcing {
 .condition-filter-add {
   margin-top: 0.5rem;
 }
+
+/* Analyze: the coverage matrix and the example previews */
+.cov-wrap {
+    overflow: auto;
+    max-height: 75vh;
+}
+
+.cov-table {
+    width: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.cov-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #fff;
+    white-space: nowrap;
+    font-weight: normal;
+}
+
+.cov-table .cov-sticky {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #fff;
+    white-space: nowrap;
+}
+
+.cov-table thead th.cov-sticky {
+    z-index: 3;
+}
+
+.cov-table td,
+.cov-table th {
+    border: 1px solid #dee2e6;
+    padding: 0.25rem 0.5rem;
+    text-align: center;
+}
+
+.cov-shade-1 > th,
+.cov-shade-1 > td,
+th.cov-shade-1 {
+    background-color: #f4f6f8;
+}
+
+.cov-shade-1 > th.cov-sticky {
+    background-color: #f4f6f8;
+}
+
+.cov-cell a {
+    color: inherit;
+    text-decoration: none;
+    display: block;
+}
+
+.cov-cell.cov-done {
+    background-color: #d6efd8;
+}
+
+.cov-cell.cov-skipped {
+    background-color: #fdebc8;
+}
+
+.cov-cell.cov-assigned {
+    background-color: #d8e6f7;
+}
+
+.cov-cell.cov-none {
+    color: #9aa0a6;
+    background-color: #eceff1;
+}
+
+.cov-note {
+    display: block;
+    color: #5f6b66;
+}
+
+.preview-text {
+    display: inline-block;
+    max-width: 24em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}

@@ -172,11 +172,266 @@ function updateComparisonData() {
     return combinations;
 }
 
-const fullTableColumns = ['dataset', 'split', 'setup_id', 'example_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
-const spanTableColumns = ['example_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
-const setupTableColumns = ['setup_id', 'example_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
-const datasetTableColumns = ['dataset', 'split', 'example_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
+const fullTableColumns = ['dataset', 'split', 'setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
+const spanTableColumns = ['example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
+const setupTableColumns = ['setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
+const datasetTableColumns = ['dataset', 'split', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
 
+
+// ---------------------------------------------------------------------------------------------------------------
+// The tabs of the campaign page. `Analyze` holds the pieces that need no page (tested in node); the page code below
+// it wires them to `window.page` (what the server says about the viewer and the annotators) and `window.statistics`.
+// Annotators are named by `AnnotatorColumns.text`, so one rule decides what a viewer reads. No ID is ever built here:
+// a column's `id` is the value the server gave for a Browse filter.
+// ---------------------------------------------------------------------------------------------------------------
+const Analyze = {
+    escape(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    },
+
+    // The annotator of `page.annotators` with this key; an unknown key is a column that reads "?".
+    columnOf(annotators, key) {
+        return (annotators || []).find(a => a.key === key) ?? { id: '', key: key, kind: 'human', label: '?', alias: null };
+    },
+
+    // The one place that builds a link to Browse. With a column (a cell with a saved record) it adds a filter on that
+    // annotator, so Browse opens the example with that annotator's output selected.
+    browseUrl(prefix, row, column) {
+        const part = (name, value) => `${name}=${encodeURIComponent(value)}`;
+        let url = `${prefix}/browse?${part('dataset', row.dataset)}&${part('split', row.split)}&${part('example_idx', row.example_idx)}&${part('setup_id', row.setup_id)}`;
+        if (column && column.id) {
+            const filters = BrowseFilters.serialize([{ field: 'annotator', op: 'eq', value: column.id }], 'all');
+            url += `&${part(BrowseFilters.URL_KEY, filters)}`;
+        }
+        return url;
+    },
+
+    formatTime(seconds) {
+        return Number.isFinite(Number(seconds)) && seconds !== null ? new Date(Number(seconds) * 1000).toLocaleString() : '';
+    },
+
+    // Only a saved record names the annotator in the link; an assigned cell and "never given" open the output alone.
+    SAVED: ['done', 'empty', 'skipped'],
+    WORDS: { done: 'done', empty: 'done', skipped: 'skipped', assigned: 'assigned', none: '–' },
+
+    // A place for badges that features add to a cell (a redo mark, ...): each returns HTML.
+    cellBadges: [],
+
+    coverageCell(prefix, row, column, cell) {
+        const state = cell ? cell.state : 'none';
+        const target = this.browseUrl(prefix, row, this.SAVED.includes(state) ? column : null);
+        const titles = { done: 'Done', empty: 'Done, nothing marked', skipped: 'Skipped', assigned: 'Assigned, not saved', none: 'Never given to this annotator' };
+        let title = titles[state];
+        if (cell && cell.start) title += `. Batch started ${this.formatTime(cell.start)}`;
+        if (cell && cell.end) title += `. Batch finished ${this.formatTime(cell.end)}`;
+        const note = state === 'empty' ? '<small class="cov-note">nothing marked</small>' : '';
+        const badges = this.cellBadges.map(render => render(cell, row, column) || '').join('');
+        const css = `cov-cell cov-${state === 'empty' ? 'done cov-empty' : state}`;
+        return `<td class="${css}" title="${this.escape(title)}"><a href="${this.escape(target)}">${this.WORDS[state]}</a>${note}${badges}</td>`;
+    },
+
+    // The setups of the coverage rows, in order of appearance.
+    setupsOf(rows) {
+        return [...new Set(rows.map(r => r.setup_id))];
+    },
+
+    // The part of the saved setup choice that still exists; nothing saved (or nothing left) means all setups.
+    chosenSetups(saved, setups) {
+        const kept = (Array.isArray(saved) ? saved : []).filter(s => setups.includes(s));
+        return new Set(kept.length ? kept : setups);
+    },
+
+    tableHtml(id, columns, rows) {
+        const head = columns.map(c => {
+            const align = c.align ? ` data-align="${c.align}"` : '';
+            const tip = c.tooltip ? ` data-title-tooltip="${this.escape(c.tooltip)}"` : '';
+            return `<th data-sortable="true" data-field="${this.escape(c.field)}"${align}${tip}>${this.escape(c.title)}</th>`;
+        }).join('');
+        const body = rows.map(cells => `<tr>${cells.map(html => `<td>${html}</td>`).join('')}</tr>`).join('');
+        return `<table id="${id}" class="table table-bordered table-hover" data-show-export="true" data-sortable="true"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    },
+
+    number(value) {
+        return value === null || value === undefined ? '' : this.escape(value);
+    },
+
+    sliderSummaryColumns() {
+        return [
+            { field: 'count', title: 'Count', align: 'right', tooltip: 'The number of values.' },
+            { field: 'annotators', title: 'Annotators', align: 'right' },
+            { field: 'min', title: 'Min', align: 'right' },
+            { field: 'max', title: 'Max', align: 'right' },
+            { field: 'avg', title: 'Average', align: 'right' },
+            { field: 'spread', title: 'Spread', align: 'right', tooltip: 'Standard deviation.' },
+        ];
+    },
+
+    sliderSummaryCells(row) {
+        return ['count', 'annotators', 'min', 'max', 'avg', 'spread'].map(k => this.number(row[k]));
+    },
+
+    // The sliders of the rows by example, as one column each: the average; the count, min and max are in the tooltip.
+    sliderExampleRows(rows, labels) {
+        const hasPreview = rows.some(r => r.preview && (r.preview.text || r.preview.id));
+        const columns = [{ field: 'example', title: 'Output', tooltip: 'The index of the example in its split.' }];
+        if (hasPreview) {
+            columns.push({ field: 'id', title: 'ID' }, { field: 'preview', title: 'Preview' });
+        }
+        columns.push({ field: 'setup', title: 'Setup' });
+        labels.forEach((label, i) => columns.push({ field: `slider${i}`, title: label, align: 'right' }));
+        const body = rows.map(row => {
+            const cells = [this.escape(row.example_idx)];
+            if (hasPreview) {
+                const text = (row.preview && row.preview.text) || '';
+                cells.push(this.escape((row.preview && row.preview.id) || ''));
+                cells.push(`<span class="preview-text" title="${this.escape(text)}">${this.escape(text)}</span>`);
+            }
+            cells.push(this.escape(row.setup_id));
+            for (const label of labels) {
+                const s = row.sliders[label];
+                cells.push(s ? `<span title="${this.escape(`${s.count} value(s), min ${s.min}, max ${s.max}`)}">${this.escape(s.avg)}</span>` : '');
+            }
+            return cells;
+        });
+        return { columns, body };
+    },
+
+    // The slider labels of the annotator rows, in the order the statistics give them first.
+    annotatorSliderLabels(rows, preferred) {
+        const labels = [...(preferred || [])];
+        for (const row of rows) {
+            for (const label of Object.keys(row.slider_avgs || {})) {
+                if (!labels.includes(label)) labels.push(label);
+            }
+        }
+        return labels.filter(l => rows.some(r => (r.slider_avgs || {})[l] !== undefined));
+    },
+
+    // The selected setups are remembered in the browser; a blocked or empty store changes nothing else.
+    loadSetups(campaignId) {
+        try {
+            return JSON.parse(window.localStorage.getItem(`analyze-coverage-setups-${campaignId}`));
+        } catch (e) {
+            return null;
+        }
+    },
+
+    saveSetups(campaignId, setups) {
+        try {
+            window.localStorage.setItem(`analyze-coverage-setups-${campaignId}`, JSON.stringify([...setups]));
+        } catch (e) { }
+    },
+
+    // ----- the page -----
+
+    state: { transposed: false, setups: null },
+
+    toggleNames() {
+        AnnotatorColumns.setShowNames(!AnnotatorColumns.showNames());
+        $('#toggle-names-btn small').text(AnnotatorColumns.showNames() ? 'Show aliases' : 'Show annotator IDs');
+        this.renderNames();
+    },
+
+    nameOf(key) {
+        return AnnotatorColumns.text(this.columnOf(window.page.annotators, key));
+    },
+
+    renderNames() {
+        $('.annotator-label').each((_, el) => $(el).text(this.nameOf(el.getAttribute('data-key'))));
+        this.renderAnnotators();
+        this.renderCoverage();
+    },
+
+    renderSliders() {
+        const sliders = window.statistics.sliders;
+        if (!sliders || $('#slider-overall').length === 0) return;
+        const summary = this.sliderSummaryColumns();
+        const lead = (field, title) => ({ field, title });
+        $('#slider-overall').html(this.tableHtml('slider-overall-table', [lead('label', 'Slider'), ...summary],
+            sliders.overall.map(r => [this.escape(r.label), ...this.sliderSummaryCells(r)])));
+        $('#slider-setup').html(this.tableHtml('slider-setup-table', [lead('setup', 'Setup'), lead('label', 'Slider'), ...summary],
+            sliders.by_setup.map(r => [this.escape(r.setup_id), this.escape(r.label), ...this.sliderSummaryCells(r)])));
+        const example = this.sliderExampleRows(sliders.by_example, sliders.labels);
+        $('#slider-example').html(this.tableHtml('slider-example-table', example.columns, example.body));
+        $('#slider-overall-table, #slider-setup-table, #slider-example-table').bootstrapTable();
+    },
+
+    renderAnnotators() {
+        const rows = window.statistics.by_annotator;
+        if (!rows || $('#annotator-table').length === 0) return;
+        const labels = this.annotatorSliderLabels(rows, (window.statistics.sliders || {}).labels);
+        const columns = [
+            { field: 'annotator', title: 'Annotator' },
+            { field: 'outputs', title: 'Outputs', align: 'right', tooltip: 'Saved records that were not skipped.' },
+            { field: 'skipped', title: 'Skipped', align: 'right' },
+            { field: 'avg_spans', title: 'Avg. spans', align: 'right', tooltip: 'Spans per output.' },
+            { field: 'with_text', title: 'Outputs with text', align: 'right', tooltip: 'Outputs with a filled text field.' },
+            ...labels.map((label, i) => ({ field: `slider${i}`, title: label, align: 'right' })),
+        ];
+        const body = rows.map(r => [
+            this.escape(this.nameOf(r.key)), this.escape(r.outputs), this.escape(r.skipped), this.escape(r.avg_spans),
+            this.escape(r.outputs_with_text), ...labels.map(l => this.number(r.slider_avgs[l])),
+        ]);
+        $('#annotator-table').html(this.tableHtml('annotator-stats-table', columns, body));
+        $('#annotator-stats-table').bootstrapTable();
+    },
+
+    renderSetupChips(setups) {
+        const holder = $('#coverage-setups').empty();
+        if (setups.length < 2) return;
+        for (const setup of setups) {
+            const on = this.state.setups.has(setup);
+            $('<button type="button" class="btn btn-sm cov-chip">').addClass(on ? 'btn-secondary' : 'btn-outline-secondary')
+                .text(setup).attr('title', 'Show or hide this setup')
+                .on('click', () => {
+                    const next = new Set(this.state.setups);
+                    next.has(setup) ? next.delete(setup) : next.add(setup);
+                    if (next.size === 0) return;
+                    this.state.setups = next;
+                    this.saveSetups(window.metadata.id, next);
+                    this.renderCoverage();
+                }).appendTo(holder);
+        }
+    },
+
+    renderCoverage() {
+        const coverage = window.statistics.coverage;
+        if (!coverage || $('#coverage-matrix').length === 0) return;
+        const page = window.page;
+        const setups = this.setupsOf(coverage.rows);
+        if (this.state.setups === null) {
+            this.state.setups = this.chosenSetups(this.loadSetups(window.metadata.id), setups);
+        }
+        this.renderSetupChips(setups);
+
+        const rows = coverage.rows.filter(r => this.state.setups.has(r.setup_id));
+        const columns = coverage.annotators.map(key => this.columnOf(page.annotators, key));
+        const prefix = window.url_prefix;
+        const outputName = r => `${page.example_label} ${r.example_idx}`;
+        const outputHead = r => `${this.escape(outputName(r))}<br><small>${this.escape(r.setup_id)}</small>`;
+        const share = r => `${r.done}/${r.planned}${r.free ? ` <small title="Rows nobody holds yet">(${r.free} free)</small>` : ''}`;
+        const totalsOf = c => {
+            const t = coverage.totals[c.key] || {};
+            return `<small>${t.done || 0} done, ${t.skipped || 0} skipped, ${t.assigned || 0} assigned</small>`;
+        };
+
+        let html;
+        if (!this.state.transposed) {
+            const head = `<th class="cov-sticky">Output</th><th>Done/planned</th>${columns.map(c => `<th>${this.escape(AnnotatorColumns.text(c))}<br>${totalsOf(c)}</th>`).join('')}`;
+            const body = rows.map(r => `<tr class="cov-shade-${r.shade}"><th class="cov-sticky">${outputHead(r)}</th><td>${share(r)}</td>${columns.map(c => this.coverageCell(prefix, r, c, r.cells[c.key])).join('')}</tr>`).join('');
+            html = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+        } else {
+            const head = `<th class="cov-sticky">Annotator</th>${rows.map(r => `<th class="cov-shade-${r.shade}">${outputHead(r)}<br><small>${share(r)}</small></th>`).join('')}`;
+            const body = columns.map(c => `<tr><th class="cov-sticky">${this.escape(AnnotatorColumns.text(c))}<br>${totalsOf(c)}</th>${rows.map(r => this.coverageCell(prefix, r, c, r.cells[c.key])).join('')}</tr>`).join('');
+            html = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+        }
+        $('#coverage-matrix').html(`<table id="coverage-table" class="table table-bordered cov-table">${html}</table>`);
+    },
+
+    exportCoverage(type) {
+        $('#coverage-table').tableExport({ type: type, fileName: `coverage-${window.metadata.id}` });
+    },
+};
 
 $(document).ready(function () {
     // if we are on a detail page, populate the tables
@@ -189,7 +444,23 @@ $(document).ready(function () {
         populateTable('setup-table', ann_counts.setup, setupTableColumns);
         populateTable('dataset-table', ann_counts.dataset, datasetTableColumns);
     }
+
+    if (window.page && $('#analyze-page').length > 0) {
+        Analyze.renderSliders();
+        Analyze.renderAnnotators();
+        Analyze.renderCoverage();
+        $('#coverage-transpose').on('click', () => {
+            Analyze.state.transposed = !Analyze.state.transposed;
+            Analyze.renderCoverage();
+        });
+        $('#coverage-csv').on('click', () => Analyze.exportCoverage('csv'));
+        $('#coverage-excel').on('click', () => Analyze.exportCoverage('excel'));
+    }
 });
 
 
 $(document).on('change', '.btn-check-campaign', updateComparisonData);
+
+if (typeof module !== 'undefined') {
+    module.exports = Analyze;
+}
