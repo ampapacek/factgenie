@@ -8,72 +8,57 @@ from collections import defaultdict
 
 import pandas as pd
 
-import factgenie.workflows as workflows
+from factgenie import annotation_tables, annotators
+from factgenie.campaign import CampaignMode
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 logger = logging.getLogger("factgenie")
 
 
+def campaign_tables(app, campaign):
+    """The M6 tables of one campaign, from M6's cache. The registry (M3) is read only for human campaigns."""
+    registry = None
+    if campaign.metadata["mode"] == CampaignMode.CROWDSOURCING:
+        registry = annotators.Registry(campaign.dir, app.config.get("annotator_aliases") or [])
+    return annotation_tables.tables(campaign.dir, campaign.metadata, registry)
+
+
+def example_index_of(submissions, annotation_span_categories):
+    """One row per saved record (the M6 `submissions`) with `cat_<i>`: the number of spans of category i."""
+    example_index = submissions.copy()
+    for i in range(len(annotation_span_categories)):
+        example_index[f"cat_{i}"] = example_index["annotations"].apply(
+            lambda anns, i=i: sum(1 for a in anns if isinstance(a, dict) and a.get("text") and a.get("type") == i)
+        )
+    return example_index
+
+
+def span_index_of(tables, annotation_span_categories):
+    """One row per span of the M6 tables, with `annotation_type` (the category index) and `annotator_id`.
+    A span with a category outside the campaign's categories is left out."""
+    span_index = tables.spans.rename(columns={"category_idx": "annotation_type"})
+    span_index = span_index.dropna(subset=["annotation_start", "annotation_type"])
+    span_index = span_index[span_index["annotation_type"].between(0, len(annotation_span_categories) - 1)]
+    span_index = span_index.copy()
+    span_index["annotation_type"] = span_index["annotation_type"].astype(int)
+    span_index["annotation_start"] = span_index["annotation_start"].astype(int)
+
+    unit = ["split", "dataset", "setup_id", "example_idx", "annotator_group"]
+    ids = tables.submissions[unit + ["annotator_id"]].drop_duplicates(unit)
+    return span_index.merge(ids, on=unit, how="left").reset_index(drop=True)
+
+
 def generate_example_index(app, campaign):
     logger.info(f"Preparing example index for campaign {campaign.campaign_id}")
-
-    annotation_span_categories = campaign.metadata["config"]["annotation_span_categories"]
-    example_index = workflows.get_annotation_index(app, force_reload=True).copy()
-
-    # get the examples for a specific campaign
-    example_index = example_index[example_index["campaign_id"] == campaign.campaign_id]
-
-    # Add category count columns to example index
-    for i in range(len(annotation_span_categories)):
-        col_name = f"cat_{i}"
-        example_index[col_name] = example_index["annotations"].apply(
-            lambda anns: sum(1 for a in anns if a["type"] == i)
-        )
-
-    return example_index
+    categories = campaign.metadata["config"]["annotation_span_categories"]
+    return example_index_of(campaign_tables(app, campaign).submissions, categories)
 
 
 def generate_span_index(app, campaign):
     logger.info(f"Preparing span index for campaign {campaign.campaign_id}")
-
-    span_index = workflows.get_annotation_index(app).copy()
-
-    # get the examples for a specific campaign
-    span_index = span_index[span_index["campaign_id"] == campaign.campaign_id]
-
-    # Remove examples with no annotations
-    span_index = span_index[span_index["annotations"].apply(lambda x: len(x) > 0)]
-
-    if not span_index.empty:
-        # Create a separate row for each annotation
-        span_index = span_index.explode("annotations").reset_index(drop=True)
-
-        # Extract annotation fields into separate columns
-        span_index["annotation_type"] = span_index["annotations"].apply(lambda x: x["type"])
-        span_index["annotation_start"] = span_index["annotations"].apply(lambda x: x["start"])
-        span_index["annotation_text"] = span_index["annotations"].apply(lambda x: x["text"])
-        span_index["annotation_reason"] = span_index["annotations"].apply(lambda x: x.get("reason", ""))
-
-        # Drop the original annotations column
-        span_index = span_index.drop("annotations", axis=1)
-
-        # Remove any annotations that have NaN start or type or empty text
-        span_index = span_index.dropna(
-            subset=["annotation_start", "annotation_type", "annotation_text", "annotation_reason"]
-        )
-        span_index = span_index[span_index["annotation_text"].apply(lambda x: len(x) > 0)]
-
-        # remove annotations with type that is not in the correct range (0 - len(annotation_span_categories))
-        annotation_span_categories = campaign.metadata["config"]["annotation_span_categories"]
-
-        category_cnt = len(annotation_span_categories)
-        span_index = span_index[span_index["annotation_type"].apply(lambda x: x in range(category_cnt))]
-
-        # make annotation_type an integer
-        span_index["annotation_type"] = span_index["annotation_type"].astype(int)
-
-    return span_index
+    categories = campaign.metadata["config"]["annotation_span_categories"]
+    return span_index_of(campaign_tables(app, campaign), categories)
 
 
 def compute_ann_counts(df):

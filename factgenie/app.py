@@ -708,8 +708,7 @@ QUERY_MODES = (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL)
 
 def campaign_tables(campaign):
     """The M6 tables of one campaign (the registry only for human campaigns)."""
-    registry = annotator_registry(campaign) if campaign.metadata["mode"] == CampaignMode.CROWDSOURCING else None
-    return annotation_tables.tables(campaign.dir, campaign.metadata, registry)
+    return analysis.campaign_tables(app, campaign)
 
 
 def _example_inputs(dataset, split, example_idx):
