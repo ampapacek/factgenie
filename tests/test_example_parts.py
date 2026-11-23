@@ -14,6 +14,14 @@ def test_text_of_removes_tags_and_collapses_whitespace():
     assert ep.text_of("") == "" and ep.text_of(None) == ""
 
 
+def test_text_of_leaves_out_text_a_reader_never_sees():
+    page = (
+        "<html><head><title>Page Title</title><style>p {}</style></head>"
+        "<body><p>shown</p><script>var hidden = 1;</script></body></html>"
+    )
+    assert ep.text_of(page) == "shown"
+
+
 def test_html_parts_reads_id_and_parts_in_document_order():
     parts = ep.html_parts(PAGE)
     assert parts["id"] == "item-1"

@@ -55,10 +55,19 @@ def _document(html):
     return document
 
 
+# elements whose text a reader never sees: a filter must not match it, since it cannot be shown or highlighted
+HIDDEN_TAGS = ("head", "script", "style", "template", "noscript")
+
+
 def text_of(html):
-    """The text of an HTML fragment or page with the tags removed and the whitespace collapsed."""
+    """The visible text of an HTML fragment or page: tags removed, whitespace collapsed, the `<head>` (with its
+    `<title>`), scripts and styles left out."""
     document = _document(html)
-    return "" if document is None else _collapse(document.text_content())
+    if document is None:
+        return ""
+    for element in document.xpath(" | ".join(f"//{tag}" for tag in HIDDEN_TAGS)):
+        element.drop_tree()
+    return _collapse(document.text_content())
 
 
 def html_parts(html):
