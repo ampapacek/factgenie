@@ -106,6 +106,15 @@ def unit_statuses(queue):
     return out
 
 
+def statuses(campaign_dir):
+    """`{(unit, annotator_id): status}` of a campaign: the redo status of each unit and its annotator, as
+    `unit_statuses` decides it. For the redo badges of Analyze coverage (per campaign, example and annotator)."""
+    return {
+        (unit, str(item.get("annotator_id"))): item.get("status")
+        for unit, item in unit_statuses(read(campaign_dir)).items()
+    }
+
+
 def _current_item(queue, unit, annotator_id):
     """The unit's pending or completed item of this annotator (the latest one), or None."""
     found = [

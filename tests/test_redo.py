@@ -333,3 +333,10 @@ def test_label_schema_has_every_field_with_the_filter_labels():
     assert [o["value"] for o in by_name["annotation_state"]["options"]] == list(querying.STATES)
     assert by_name["part:question"]["label"] == "Input part: question"
     assert "part:" not in by_name
+
+
+def test_statuses_per_unit_and_annotator_for_coverage(campaign):
+    add(campaign, [unit(0), unit(2)])
+    with store_of(campaign).transaction() as tx:
+        redo.save(tx, pending_id(campaign, 0), "ann-1")
+    assert redo.statuses(campaign) == {(unit(0), "ann-1"): "completed", (unit(2), "ann-2"): "pending"}
