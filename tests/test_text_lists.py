@@ -506,3 +506,39 @@ def test_by_annotator_list_items_column_only_with_lists():
     rows = annotator_stats.by_annotator(analyze_submissions(), with_lists=True)
     assert {r["key"]: r["list_items"] for r in rows} == {"a1": 3, "a2": 0}
     assert all("list_items" not in r for r in annotator_stats.by_annotator(analyze_submissions()))
+
+
+def test_form_accepts_what_the_builder_sends():
+    # the shape of getTextLists() in utils.js: a toggle with codes, a choices group, no empty_label
+    sent = [
+        {
+            "label": "What is missing",
+            "description": "",
+            "placeholder": "",
+            "max_items": None,
+            "required": True,
+            "empty_confirmation": True,
+            "choice_groups": [
+                {
+                    "label": "Top 10",
+                    "display": "toggle",
+                    "multiple": False,
+                    "required": False,
+                    "options": [{"label": "Yes", "code": "InTop10"}, {"label": "No", "code": "NotInTop10"}],
+                    "default_values": [],
+                },
+                {
+                    "label": "Kind",
+                    "display": "choices",
+                    "multiple": True,
+                    "required": True,
+                    "options": [{"label": "A", "code": None}, {"label": "B", "code": None}],
+                    "default_values": ["A"],
+                },
+            ],
+        }
+    ]
+    config = from_form({"textLists": copy.deepcopy(sent)}, "crowdsourcing", base=stored_c())
+    assert config["text_lists"][0]["empty_label"] == "Nothing to add"
+    assert config["text_lists"][0]["choice_groups"][0]["options"][0] == {"label": "Yes", "code": "InTop10"}
+    assert from_form({"textLists": []}, "crowdsourcing", base=stored_c(text_lists=[STORED_LIST]))["text_lists"] == []
