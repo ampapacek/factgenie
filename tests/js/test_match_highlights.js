@@ -191,4 +191,17 @@ test('label with and without annotatorLabel never prints a key', () => {
     assertEqual(MH.label({ ...slider, op: 'missing', value: '' }, schema), 'Slider Fluency is missing · real.person');
 });
 
+test('a list item hit names its list and item', () => {
+    const schema = { fields: [
+        { name: 'list_item', label: 'List item', ops: [{ name: 'contains', label: 'contains' }] },
+        { name: 'any_text', label: 'Any text', ops: [{ name: 'contains', label: 'contains' }] },
+        { name: 'list:Missing', label: 'List: Missing', kind: 'state', ops: [{ name: 'eq', label: 'is' }], options: [{ value: 'nothing_to_add', label: 'nothing to add' }] },
+    ] };
+    const hit = { op: 'contains', value: 'price', target: 'list_item', matched_text: 'price', list: 'Missing', item: 2 };
+    assertEqual(MH.label({ ...hit, field: 'list_item' }, schema, { recordOnly: true }), 'List item contains price · in list Missing, item 2');
+    assertEqual(MH.label({ ...hit, field: 'any_text' }, schema, { recordOnly: true }), 'Any text contains price · in list Missing, item 2');
+    const state = { field: 'list:Missing', op: 'eq', value: 'nothing_to_add', target: 'annotation', list: 'Missing' };
+    assertEqual(MH.label(state, schema, { recordOnly: true }), 'List: Missing is nothing to add');
+});
+
 finish();

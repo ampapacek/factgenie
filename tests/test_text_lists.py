@@ -376,3 +376,133 @@ def test_a_stored_record_saves_back_identically():
     ]
     record, problems = build(copy.deepcopy(stored))
     assert problems == [] and record["text_lists"] == stored
+
+
+# -----------------
+# Querying (Browse filters)
+# -----------------
+
+
+def list_scope():
+    from test_querying import make_scope, make_tables, submission
+
+    from factgenie import querying
+
+    def lists(items=(), confirmed=False):
+        return [
+            {
+                "label": "Missing",
+                "empty_confirmed": confirmed,
+                "items": [{"id": str(i), "text": t, "choices": []} for i, t in enumerate(items)],
+            }
+        ]
+
+    subs = [
+        submission(0, "a1", text_lists=lists(["Opening hours of the castle", "Ticket price"])),
+        submission(0, "a2", text_lists=lists(confirmed=True)),
+        submission(1, "a2", text_lists=[]),
+        submission(1, "a3", setup_id="plain", state="skipped", text_lists=lists(["dropped"])),
+    ]
+    scope = make_scope(tables=make_tables(submissions=subs, spans=[]))
+    scope.campaigns["camp"]["config"]["text_lists"] = [{"label": "Missing"}]
+    return querying, scope
+
+
+def run_list(conditions, mode="all"):
+    querying, scope = list_scope()
+    return querying.run(scope, conditions, mode)["rows"]
+
+
+def test_schema_has_a_field_per_list_and_list_item():
+    querying, scope = list_scope()
+    fields = {f["name"]: f for f in querying.schema(scope)["fields"]}
+    assert fields["list:Missing"]["label"] == "List: Missing"
+    assert [o["label"] for o in fields["list:Missing"]["options"]] == ["has items", "nothing to add", "not filled"]
+    assert [op["name"] for op in fields["list:Missing"]["ops"]] == ["eq", "neq"]
+    assert fields["list_item"]["label"] == "List item"
+
+
+def test_schema_without_lists_has_no_list_fields():
+    from test_querying import make_scope
+
+    from factgenie import querying
+
+    names = [f["name"] for f in querying.schema(make_scope())["fields"]]
+    assert "list_item" not in names and not any(n.startswith("list:") for n in names)
+
+
+@pytest.mark.parametrize(
+    "op, value, expected",
+    [
+        ("eq", "has_items", [("a1", 0)]),
+        ("eq", "nothing_to_add", [("a2", 0)]),
+        ("eq", "not_filled", [("a2", 1)]),  # a record without the key; the skipped a3 never matches
+        ("neq", "has_items", [("a2", 0), ("a2", 1)]),
+    ],
+)
+def test_list_state_filter(op, value, expected):
+    rows = run_list([{"field": "list:Missing", "op": op, "value": value}], mode="any")
+    found = [(m["annotator"]["key"], row["example_idx"]) for row in rows for m in row["matches"]]
+    assert sorted(found) == expected
+
+
+def test_list_item_text_filter_names_list_and_item():
+    rows = run_list([{"field": "list_item", "op": "contains", "value": "price"}])
+    (row,) = rows
+    (detail,) = row["matches"]
+    assert detail["target"] == "list_item" and detail["list"] == "Missing" and detail["item"] == 2
+    assert detail["matched_text"] == "price"
+    assert run_list([{"field": "list_item", "op": "contains", "value": "dropped"}]) == []
+
+
+def test_any_text_finds_a_list_item():
+    rows = run_list([{"field": "any_text", "op": "contains", "value": "opening hours"}])
+    targets = [(m["target"], m.get("list"), m.get("item")) for m in rows[0]["matches"]]
+    assert targets == [("list_item", "Missing", 1)]
+    # the skipped annotation's items are not searched
+    assert run_list([{"field": "any_text", "op": "contains", "value": "dropped"}]) == []
+
+
+# -----------------
+# Analyze
+# -----------------
+
+
+def analyze_submissions():
+    import pandas as pd
+    from test_querying import submission
+
+    from factgenie.annotation_tables import SUBMISSION_COLUMNS
+
+    def items(*texts, seen=None):
+        return [{"id": t, "text": t, "choices": [{"label": "Top 10", "values": [seen] if seen else []}]} for t in texts]
+
+    rows = [
+        submission(
+            0,
+            "a1",
+            text_lists=[{"label": "What is missing", "empty_confirmed": False, "items": items("a", "b", seen="Yes")}],
+        ),
+        submission(1, "a1", text_lists=[{"label": "What is missing", "empty_confirmed": False, "items": items("c")}]),
+        submission(0, "a2", text_lists=[{"label": "What is missing", "empty_confirmed": True, "items": []}]),
+        submission(1, "a2", state="skipped", text_lists=[]),
+    ]
+    return pd.DataFrame.from_records(rows, columns=SUBMISSION_COLUMNS)
+
+
+def test_extra_fields_count_items_confirmations_and_choices():
+    from factgenie import analysis
+
+    stats = analysis.compute_extra_fields_stats(analyze_submissions(), [STORED_LIST])
+    assert dict(stats["What is missing"]) == {"items": 3, "Nothing missing": 1}
+    assert dict(stats["What is missing / Top 10"]) == {"Yes": 2, "—": 1}
+    # without definitions (a campaign without lists) nothing is added
+    assert "What is missing" not in analysis.compute_extra_fields_stats(analyze_submissions())
+
+
+def test_by_annotator_list_items_column_only_with_lists():
+    from factgenie import annotator_stats
+
+    rows = annotator_stats.by_annotator(analyze_submissions(), with_lists=True)
+    assert {r["key"]: r["list_items"] for r in rows} == {"a1": 3, "a2": 0}
+    assert all("list_items" not in r for r in annotator_stats.by_annotator(analyze_submissions()))

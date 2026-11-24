@@ -27,6 +27,9 @@ MODES = (ALL, ANY)
 
 STATES = ("done", "empty", "skipped")
 STATE_LABELS = {"empty": "nothing marked"}  # the UI label of a state; the value stays
+# the state of one text list in one annotation (a skipped annotation has none)
+LIST_STATES = ("has_items", "nothing_to_add", "not_filled")
+LIST_STATE_LABELS = {"has_items": "has items", "nothing_to_add": "nothing to add", "not_filled": "not filled"}
 
 OP_LABELS = {
     "contains": "contains",
@@ -46,12 +49,14 @@ ANY_TEXT_OPS = ("contains", "word", "not_contains")
 # choice fields: a known value (is, is not) or a typed value (is, is not, contains, does not contain, regex, not regex)
 CHOICE_OPS = ("eq", "neq", "contains", "not_contains", "regex", "not_regex")
 SLIDER_OPS = tuple(SLIDER_OP_LABELS)
+LIST_OPS = ("eq", "neq")
 VALUELESS_OPS = ("missing", "not_missing")
 NEGATIVE_OPS = ("not_contains", "not_regex", "neq", "missing")
 
 SPAN_FIELDS = ("span_text", "span_reason", "span_category")
-ANNOTATION_FIELDS = SPAN_FIELDS + ("annotator", "annotation_state", "slider")
+ANNOTATION_FIELDS = SPAN_FIELDS + ("annotator", "annotation_state", "slider", "list_item")
 PART_PREFIX = "part:"
+LIST_PREFIX = "list:"  # one field per text list, `list:<label>`; an annotation field
 
 FIELD_LABELS = {
     "span_text": "Span text",
@@ -64,6 +69,7 @@ FIELD_LABELS = {
     "annotator": "Annotator",
     "annotation_state": "Annotation state",
     "slider": "Slider",
+    "list_item": "List item",
     "split": "Split",
 }
 FIELD_OPS = {
@@ -77,6 +83,8 @@ FIELD_OPS = {
     "annotator": CHOICE_OPS,
     "annotation_state": CHOICE_OPS,
     "slider": SLIDER_OPS,
+    "list_item": TEXT_OPS,
+    LIST_PREFIX: LIST_OPS,
     "split": CHOICE_OPS,
 }
 
@@ -143,6 +151,23 @@ def _number(value):
     return None if pd.isna(number) else number
 
 
+def _base_field(name):
+    """The name a field's ops are looked up by: `part:` and `list:` fields share theirs."""
+    for prefix in (PART_PREFIX, LIST_PREFIX):
+        if name.startswith(prefix):
+            return prefix
+    return name
+
+
+def _is_annotation_field(name):
+    return name in ANNOTATION_FIELDS or name.startswith(LIST_PREFIX)
+
+
+def _list_field(label):
+    states = [{"value": v, "label": LIST_STATE_LABELS[v]} for v in LIST_STATES]
+    return _field(LIST_PREFIX + label, "state", label=f"List: {label}", options=states)
+
+
 def _int_or_none(value):
     number = _number(value)
     return int(number) if number is not None and number == int(number) else None
@@ -169,6 +194,34 @@ def _category_name(names, campaign_id, idx):
         return ""
     known = names.get(campaign_id, [])
     return known[idx] if 0 <= idx < len(known) else str(idx)
+
+
+def _config_list_labels(campaigns):
+    """campaign_id -> the labels of the text lists in its config, in config order."""
+    labels = {}
+    for campaign_id, metadata in (campaigns or {}).items():
+        lists = ((metadata or {}).get("config") or {}).get("text_lists") or []
+        labels[campaign_id] = [t["label"] for t in lists if isinstance(t, dict) and isinstance(t.get("label"), str)]
+    return labels
+
+
+def _lists_of(record_lists, configured):
+    """`{label: {"state", "items"}}` of one submission: every configured list, then any other list in the record.
+    `items` are the item texts with text, in order."""
+    lists = {label: {"state": "not_filled", "items": []} for label in configured}
+    for text_list in _list(record_lists):
+        if not isinstance(text_list, dict) or not isinstance(text_list.get("label"), str):
+            continue
+        items = [_text(item.get("text")) for item in _list(text_list.get("items")) if isinstance(item, dict)]
+        items = [text for text in items if text.strip()]
+        if items:
+            state = "has_items"
+        elif text_list.get("empty_confirmed") is True:
+            state = "nothing_to_add"
+        else:
+            state = "not_filled"
+        lists[text_list["label"]] = {"state": state, "items": items}
+    return lists
 
 
 def _field_texts(items):
@@ -205,6 +258,7 @@ def example_rows(scope, per="example"):
     ]
 
     names = _category_names(scope.campaigns)
+    list_labels = _config_list_labels(scope.campaigns)
     spans_by_unit = defaultdict(list)
     for span in scope.tables.spans.to_dict(orient="records"):
         unit = (span["campaign_id"], span["split"], span["setup_id"], span["example_idx"], span["annotator_group"])
@@ -234,6 +288,11 @@ def example_rows(scope, per="example"):
                 "state": sub["state"],
                 "sliders": _list(sub["sliders"]),
                 "texts": _field_texts(sub["text_fields"]) + _field_texts(sub["options"]),
+                "lists": (
+                    {}
+                    if sub["state"] == "skipped"
+                    else _lists_of(sub.get("text_lists"), list_labels.get(sub["campaign_id"], []))
+                ),
                 "spans": spans_by_unit.get(unit, []),
             }
         )
@@ -288,9 +347,8 @@ def _ops(names, labels=OP_LABELS):
 
 def _field(name, kind, label=None, **extra):
     ops = SLIDER_OP_LABELS if kind == "number" else OP_LABELS
-    base_name = PART_PREFIX if name.startswith(PART_PREFIX) else name
     spec = {"name": name, "label": label or FIELD_LABELS[name], "kind": kind}
-    spec["ops"] = _ops(FIELD_OPS.get(base_name, TEXT_OPS), ops)
+    spec["ops"] = _ops(FIELD_OPS.get(_base_field(name), TEXT_OPS), ops)
     if name in SPAN_FIELDS:
         spec["span"] = True
     spec.update(extra)
@@ -319,6 +377,11 @@ def schema(scope, rows=None):
             if isinstance(slider, dict) and _text(slider.get("label")) and _number(slider.get("value")) is not None
         }
     )
+    list_labels = []
+    for sub in submissions:
+        for label in sub["lists"]:
+            if label not in list_labels:
+                list_labels.append(label)
     annotators = {}
     for sub in submissions:
         annotators.setdefault(
@@ -356,6 +419,9 @@ def schema(scope, rows=None):
         fields.append(_field("annotation_state", "state", options=states))
     if slider_labels:
         fields.append(_field("slider", "number", labels=slider_labels))
+    fields += [_list_field(label) for label in list_labels]
+    if list_labels:
+        fields.append(_field("list_item", "text"))
     if len(splits) >= 2:
         fields.append(_field("split", "choice", options=options(splits)))
 
@@ -376,6 +442,8 @@ def label_schema(field_names=()):
     for name in field_names:
         if name.startswith(PART_PREFIX) and _known_field(name):
             fields.append(_field(name, "text", label=f"Input part: {name[len(PART_PREFIX):]}"))
+        elif name.startswith(LIST_PREFIX) and _known_field(name):
+            fields.append(_list_field(name[len(LIST_PREFIX) :]))
     return {"fields": fields}
 
 
@@ -385,7 +453,10 @@ def label_schema(field_names=()):
 
 
 def _known_field(name):
-    return name in FIELD_OPS or (name.startswith(PART_PREFIX) and len(name) > len(PART_PREFIX))
+    base = _base_field(name)
+    if base != name:
+        return len(name) > len(base)
+    return name in FIELD_OPS
 
 
 def normalize_span_group(value):
@@ -411,8 +482,7 @@ def normalize_conditions(conditions, schema=None):
             name, slider_label = "slider", name.partition(":")[2].strip()
         if not _known_field(name):
             continue
-        base = PART_PREFIX if name.startswith(PART_PREFIX) else name
-        ops = allowed.get(name) if allowed is not None else set(FIELD_OPS.get(base, TEXT_OPS))
+        ops = allowed.get(name) if allowed is not None else set(FIELD_OPS.get(_base_field(name), TEXT_OPS))
         if not ops or op not in ops:
             continue
         value = condition.get("value")
@@ -632,7 +702,42 @@ def _submission_details(m, row, sub, conditions):
             details.append(
                 _detail(condition, "slider", sub, slider_label=slider["label"], slider_value=slider["value"])
             )
+        elif name.startswith(LIST_PREFIX):
+            # a skipped annotation, or one of a campaign without this list, never matches
+            text_list = sub["lists"].get(name[len(LIST_PREFIX) :])
+            if text_list is None or not m.text(text_list["state"], op, value):
+                return None
+            details.append(_detail(condition, "annotation", sub, list=name[len(LIST_PREFIX) :]))
+        elif name == "list_item":
+            found = _list_item_details(m, sub, condition)
+            if found is None:
+                return None
+            details += found
     return details
+
+
+def _list_items(sub):
+    """`(list label, item number from 1, text)` of every list item of one submission."""
+    return [
+        (label, n, text) for label, text_list in sub["lists"].items() for n, text in enumerate(text_list["items"], 1)
+    ]
+
+
+def _list_item_details(m, sub, condition):
+    """The "List item" details of one submission (one per matching item), or None. Skipped ones never match."""
+    op, value = condition["op"], condition["value"]
+    if not sub["lists"]:
+        return None
+    items = _list_items(sub)
+    if not m.text([text for _, _, text in items], op, value):
+        return None
+    if op in NEGATIVE_OPS:
+        return [_detail(condition, "annotation", sub)]
+    return [
+        _detail(condition, "list_item", sub, m.matched_text(text, op, value), list=label, item=n)
+        for label, n, text in items
+        if m.text(text, op, value)
+    ]
 
 
 def _blocks(row):
@@ -646,6 +751,7 @@ def _blocks(row):
             blocks.append(("span", span["text"], extra, sub))
             blocks.append(("span", span["reason"], {**extra, "reason": span["reason"]}, sub))
         blocks += [("annotation", text, {}, sub) for text in sub["texts"]]
+        blocks += [("list_item", text, {"list": label, "item": n}, sub) for label, n, text in _list_items(sub)]
     return blocks
 
 
@@ -686,7 +792,7 @@ def _row_condition_details(m, row, condition):
     """Details of one example-level condition, or None. Annotation fields look at any submission."""
     name, op, value = condition["field"], condition["op"], condition["value"]
 
-    if name in ANNOTATION_FIELDS:
+    if _is_annotation_field(name):
         details = []
         for sub in row["submissions"]:
             found = _submission_details(m, row, sub, [condition])
@@ -752,9 +858,9 @@ def match_row(row, conditions, mode=ALL, matcher=None):
             details += _row_condition_details(m, row, condition) or []
         return details or None
 
-    scoped = any(c["field"] in ANNOTATION_FIELDS for c in conditions)
+    scoped = any(_is_annotation_field(c["field"]) for c in conditions)
     annotation_conditions = [
-        c for c in conditions if c["field"] in ANNOTATION_FIELDS or (scoped and c["field"] == "setup")
+        c for c in conditions if _is_annotation_field(c["field"]) or (scoped and c["field"] == "setup")
     ]
     example_conditions = [c for c in conditions if c not in annotation_conditions]
 

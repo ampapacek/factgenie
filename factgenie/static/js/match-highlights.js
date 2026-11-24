@@ -280,7 +280,9 @@ const MatchHighlights = {
         if (detail.target === 'span' && inReason) {
             parts.push('in the span reason');
         }
-        if (detail.field === 'any_text') {
+        if (detail.target === 'list_item') {
+            parts.push(`in list ${detail.list ?? ''}, item ${detail.item ?? ''}`);
+        } else if (detail.field === 'any_text') {
             const where = { input: 'in the input', part: `in input part ${detail.part || ''}`.trim(), output: 'in the output', annotation: 'in a text field' }[detail.target];
             if (where) {
                 parts.push(where);

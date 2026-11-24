@@ -235,6 +235,11 @@ def create_annotation_example_record(jsonl_line, jsonl_file, metadata):
         "sliders": jsonl_line.get("sliders", []),
         "text_fields": jsonl_line.get("text_fields", []),
         "text_lists": jsonl_line.get("text_lists", []),
+        "text_list_empty_labels": {
+            t["label"]: t.get("empty_label")
+            for t in ann_metadata.get("text_lists") or []
+            if isinstance(t, dict) and isinstance(t.get("label"), str)
+        },
         "state": annotation_record.state(jsonl_line),
         "skip_reason": jsonl_line.get("skip_reason"),
         "jsonl_file": jsonl_file,

@@ -370,17 +370,19 @@ const Analyze = {
         const rows = window.statistics.by_annotator;
         if (!rows || $('#annotator-table').length === 0) return;
         const labels = this.annotatorSliderLabels(rows, (window.statistics.sliders || {}).labels);
+        const withLists = rows.some(r => r.list_items !== undefined);
         const columns = [
             { field: 'annotator', title: 'Annotator' },
             { field: 'outputs', title: 'Outputs', align: 'right', tooltip: 'Saved records that were not skipped.' },
             { field: 'skipped', title: 'Skipped', align: 'right' },
             { field: 'avg_spans', title: 'Avg. spans', align: 'right', tooltip: 'Spans per output.' },
             { field: 'with_text', title: 'Outputs with text', align: 'right', tooltip: 'Outputs with a filled text field.' },
+            ...(withLists ? [{ field: 'list_items', title: 'List items', align: 'right', tooltip: 'Items in the text lists of the outputs.' }] : []),
             ...labels.map((label, i) => ({ field: `slider${i}`, title: label, align: 'right' })),
         ];
         const body = rows.map(r => [
             this.escape(this.nameOf(r.key)), this.escape(r.outputs), this.escape(r.skipped), this.escape(r.avg_spans),
-            this.escape(r.outputs_with_text), ...labels.map(l => this.number(r.slider_avgs[l])),
+            this.escape(r.outputs_with_text), ...(withLists ? [this.escape(r.list_items ?? 0)] : []), ...labels.map(l => this.number(r.slider_avgs[l])),
         ]);
         $('#annotator-table').html(this.tableHtml('annotator-stats-table', columns, body));
         $('#annotator-stats-table').bootstrapTable();

@@ -217,7 +217,10 @@ def analyze_detail(campaign_id):
     tab = request.args.get("tab")
     slider_order = [s["label"] for s in config.get("sliders") or [] if isinstance(s, dict) and "label" in s]
 
-    statistics = analysis.compute_statistics(tables, config["annotation_span_categories"], selected, slider_order)
+    text_lists = config.get("text_lists") or []
+    statistics = analysis.compute_statistics(
+        tables, config["annotation_span_categories"], selected, slider_order, text_lists
+    )
     datasets = {d: workflows.get_dataset(app, d) for d in workflows.campaign_dataset_ids(campaign)}
     datasets = {d: dataset for d, dataset in datasets.items() if dataset is not None}
     labels = {dataset.part_config["example_label"] for dataset in datasets.values()}
@@ -226,7 +229,9 @@ def analyze_detail(campaign_id):
         keys_of_rows = [(row["dataset"], row["split"], row["example_idx"]) for row in rows]
         analysis.attach_previews(statistics["sliders"], analysis.example_previews(datasets, keys_of_rows))
     if human and keys:
-        statistics["by_annotator"] = annotator_stats.by_annotator(tables.submissions, slider_order)
+        statistics["by_annotator"] = annotator_stats.by_annotator(
+            tables.submissions, slider_order, with_lists=bool(text_lists)
+        )
         statistics["coverage"] = annotator_stats.coverage(
             tables.submissions, tables.assignments, redo.statuses(campaign.dir)
         )

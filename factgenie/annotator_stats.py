@@ -31,8 +31,9 @@ def _number_or_none(value):
     return value.item() if hasattr(value, "item") else value
 
 
-def by_annotator(submissions, slider_order=()):
-    """One row per annotator key: `{key, outputs, skipped, avg_spans, outputs_with_text, slider_avgs}`.
+def by_annotator(submissions, slider_order=(), with_lists=False):
+    """One row per annotator key: `{key, outputs, skipped, avg_spans, outputs_with_text, slider_avgs}`, and
+    `list_items` (the number of text list items) when `with_lists`.
 
     `outputs` are the records that are not skipped, `avg_spans` their mean span count, `outputs_with_text` those with
     a filled text field, `slider_avgs` the mean of every slider (`{label: avg}`, in the order of `slider_order`, then
@@ -58,6 +59,8 @@ def by_annotator(submissions, slider_order=()):
                 "slider_avgs": {label: round(sum(values[label]) / len(values[label]), 3) for label in labels},
             }
         )
+        if with_lists:
+            rows[-1]["list_items"] = sum(len(annotation_record.list_items(r)) for r in done)
     return rows
 
 
