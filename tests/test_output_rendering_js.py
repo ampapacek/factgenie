@@ -68,3 +68,17 @@ def test_analyze_js():
 def test_redo_admin_js():
     result = subprocess.run(["node", str(JS_TESTS / "test_redo_admin.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
+def test_text_lists_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_text_lists.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.skipif(not (JS_TESTS / "node_modules" / "jsdom").is_dir(), reason="run `npm ci` in tests/js first")
+def test_text_list_builder_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_text_list_builder.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

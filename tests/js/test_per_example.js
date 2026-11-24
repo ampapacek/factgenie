@@ -10,7 +10,11 @@ assert.strictEqual(perExample.hasContent({ ...empty(), flags: [{ value: true }] 
 assert.strictEqual(perExample.hasContent({ ...empty(), options: [{ index: "0" }] }), true);
 assert.strictEqual(perExample.hasContent({ ...empty(), textFields: [{ value: "hi" }] }), true);
 assert.strictEqual(perExample.hasContent({ ...empty(), sliders: [{ value: "3" }] }), true);
+assert.strictEqual(perExample.hasContent({ ...empty(), textLists: [{ label: "L", empty_confirmed: false, items: [] }] }), false);
+assert.strictEqual(perExample.hasContent({ ...empty(), textLists: [{ label: "L", empty_confirmed: false, items: [{ text: "x" }] }] }), true);
+assert.strictEqual(perExample.hasContent({ ...empty(), textLists: [{ label: "L", empty_confirmed: true, items: [] }] }), true);
 assert.strictEqual(perExample.hasContent({}), false);
+assert.notStrictEqual(perExample.contentKey({ textLists: [{ items: [{ text: "a" }] }] }), perExample.contentKey({ textLists: [{ items: [{ text: "b" }] }] }));
 
 // unsaved
 const items = [{ saved: true }, {}, { saved: true }, {}];

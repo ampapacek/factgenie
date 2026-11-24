@@ -385,6 +385,7 @@ def form_item(row, record, categories=None):
         item["options"] = record.get("options", [])
         item["sliders"] = record.get("sliders", [])
         item["textFields"] = record.get("text_fields", [])
+        item["textLists"] = record.get("text_lists", [])
         if record.get("skipped") is True:
             item["skipped"] = True
             if record.get("skip_reason"):

@@ -641,7 +641,42 @@ function getExampleLevelFields(annotations) {
         }
         html.append(textFieldsDiv);
     }
+
+    const textLists = textListsBlock(annotations.text_lists, annotations.text_list_empty_labels || {});
+    if (textLists) {
+        html.append(textLists);
+    }
     return html;
+}
+
+// Each list with items or a "nothing to add" confirmation: its label, the numbered items with their chosen values
+// as badges, or the list's empty label. A list that was not filled shows nothing.
+function textListsBlock(textLists, emptyLabels) {
+    const lists = (Array.isArray(textLists) ? textLists : []).filter(list => list && typeof list === "object");
+    const div = $('<div>', { class: "small browse-text-lists" });
+    for (const list of lists) {
+        const items = (Array.isArray(list.items) ? list.items : []).filter(item => item && String(item.text ?? "").trim());
+        if (!items.length && list.empty_confirmed !== true) {
+            continue;
+        }
+        div.append($('<div>', { class: "small text-muted" }).text(list.label ?? ""));
+        if (!items.length) {
+            div.append($('<div>', { class: "small mb-1 fw-bold" }).text(emptyLabels[list.label] || "Nothing to add"));
+            continue;
+        }
+        const ol = $('<ol>', { class: "small mb-1 ps-3 browse-text-list-items" });
+        for (const item of items) {
+            const li = $('<li>', { class: "fw-bold" }).text(item.text);
+            for (const choice of Array.isArray(item.choices) ? item.choices : []) {
+                for (const value of Array.isArray(choice?.values) ? choice.values : []) {
+                    li.append(" ", $('<span>', { class: "badge bg-secondary fw-normal" }).text(`${choice.label}: ${value}`));
+                }
+            }
+            ol.append(li);
+        }
+        div.append(ol);
+    }
+    return div.children().length ? div : null;
 }
 
 function goToPage(page) {

@@ -9,7 +9,13 @@ from collections import defaultdict
 
 import pandas as pd
 
-from factgenie import annotation_record, annotation_tables, annotators, example_parts
+from factgenie import (
+    annotation_record,
+    annotation_tables,
+    annotators,
+    campaign_config,
+    example_parts,
+)
 from factgenie.campaign import CampaignMode
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
@@ -183,8 +189,32 @@ def aggregate_ann_counts(ann_counts, groupby):
     return aggregated
 
 
-def compute_extra_fields_stats(example_index):
-    # compute aggregate statistics for flags, options and text_fields (aggregates of value counts for each label)
+def _add_text_list_stats(extra_fields_stats, records_lists, definitions):
+    """Per list: `items` (their count) and the count of its empty label; per choice group `"<list> / <group>"`: the
+    count of each value, "—" for an item without one."""
+    empty_labels = {d.get("label"): d.get("empty_label") for d in definitions or [] if isinstance(d, dict)}
+    for text_lists in records_lists:
+        for text_list in text_lists if isinstance(text_lists, list) else []:
+            if not isinstance(text_list, dict) or not text_list.get("label"):
+                continue
+            label = text_list["label"]
+            items = [item for _, item in annotation_record.list_items({"text_lists": [text_list]})]
+            counts = extra_fields_stats.setdefault(label, defaultdict(int))
+            counts["items"] += len(items)
+            if text_list.get("empty_confirmed") is True:
+                counts[empty_labels.get(label) or campaign_config.TEXT_LIST_EMPTY_LABEL] += 1
+            for item in items:
+                for choice in item.get("choices") or []:
+                    if not isinstance(choice, dict):
+                        continue
+                    group_counts = extra_fields_stats.setdefault(f"{label} / {choice.get('label')}", defaultdict(int))
+                    for value in choice.get("values") or ["—"]:
+                        group_counts[value] += 1
+
+
+def compute_extra_fields_stats(example_index, text_lists=()):
+    """Value counts of every flag, option, slider and text field label; with `text_lists` (the campaign's list
+    definitions), also the counts of its lists."""
     extra_fields_stats = {}
 
     try:
@@ -215,6 +245,8 @@ def compute_extra_fields_stats(example_index):
         logger.error(f"Error while computing extra fields statistics: {e}")
         traceback.print_exc()
 
+    if text_lists and "text_lists" in example_index.columns:
+        _add_text_list_stats(extra_fields_stats, example_index["text_lists"], text_lists)
     return extra_fields_stats
 
 
@@ -326,11 +358,11 @@ def attach_previews(sliders, previews):
         row["preview"] = previews.get((row["dataset"], row["split"], row["example_idx"]), {"id": None, "text": ""})
 
 
-def compute_statistics(tables, categories, selected_keys=None, slider_order=()):
+def compute_statistics(tables, categories, selected_keys=None, slider_order=(), text_lists=()):
     """The statistics of the Spans and Sliders tabs: `{"ann_counts", "extra_fields", "sliders"}` (a key is missing when
     there is nothing to show). `tables` are the M6 tables of the campaign, `categories` its span categories,
     `selected_keys` the annotator keys to keep (None: everybody), `slider_order` the slider labels of the campaign
-    config. No Flask."""
+    config, `text_lists` its text list definitions. No Flask."""
     statistics = {}
 
     tables = select_annotators(tables, selected_keys)
@@ -355,7 +387,7 @@ def compute_statistics(tables, categories, selected_keys=None, slider_order=()):
 
     example_index = not_skipped(example_index)
     if not example_index.empty:
-        statistics["extra_fields"] = compute_extra_fields_stats(example_index)
+        statistics["extra_fields"] = compute_extra_fields_stats(example_index, text_lists)
 
     return statistics
 
@@ -394,6 +426,8 @@ def compute_span_index(app, selected_campaigns, campaigns, combinations=None):
         "options",
         "sliders",
         "text_fields",
+        "text_lists",
+        "text_list_empty_labels",
         "jsonl_file",
         # "annotation_text",
     ]

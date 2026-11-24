@@ -99,6 +99,17 @@ function mountPage() {
     Analyze.state = { transposed: false, setups: null };
 }
 
+test('the By annotator table has a List items column only when the rows carry it', () => {
+    mountPage();
+    Analyze.renderAnnotators();
+    assertEqual($('#annotator-table thead').text().includes('List items'), false);
+    window.statistics.by_annotator[0].list_items = 5;
+    Analyze.renderAnnotators();
+    const headers = $('#annotator-table thead th').map((_, el) => $(el).text().trim()).get();
+    const cells = $('#annotator-table tbody tr:first td').map((_, el) => $(el).text().trim()).get();
+    assertEqual(cells[headers.indexOf('List items')], '5');
+});
+
 test('annotator labels in the filter, the table and the matrix follow the names toggle', () => {
     mountPage();
     Analyze.renderNames();

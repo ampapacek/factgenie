@@ -406,6 +406,7 @@ function gatherConfig() {
         config.options = getOptions();
         config.sliders = getSliders();
         config.textFields = getKeys($("#textFields"));
+        config.textLists = getTextLists();
         config.outputFormat = $("#outputFormat").val();
         config.citationDisplay = $("#citationDisplay").val();
         config.annotationView = $("#annotationView").val();
@@ -793,6 +794,7 @@ function updateCrowdsourcingConfig() {
         $("#options").empty();
         $("#sliders").empty();
         $("#textFields").empty();
+        fillTextLists([]);
         fillSkipFields(undefined);
         return;
     }
@@ -873,6 +875,8 @@ function updateCrowdsourcingConfig() {
             $("#textFields").append(newTextField);
         });
     }
+
+    fillTextLists(cfg.text_lists);
 }
 
 
