@@ -353,27 +353,28 @@ function answerLabel(option) {
 
 function createChoiceGroupElem(group) {
     const row = $(`
-        <div class="row mt-1 align-items-center choice-group">
-        <div class="col-3"><input type="text" class="form-control" name="groupLabel" placeholder="Choice, e.g. Top 10"></div>
-        <div class="col-5"><input type="text" class="form-control" name="groupOptions" placeholder="Answers separated by commas, e.g. Yes, No"></div>
-        <div class="col-3"><div class="form-check"><input type="checkbox" class="form-check-input" name="groupToggle">
-        <label class="form-check-label" title="Two answers shown as a switch with a neutral middle">Show as switch</label></div></div>
+        <div class="row mt-1 align-items-end choice-group">
+        <div class="col-4"><label class="form-label small mb-0">Choice</label>
+        <input type="text" class="form-control" name="groupLabel" placeholder="e.g. Present in context"></div>
+        <div class="col-7"><label class="form-label small mb-0">Answers, separated by commas</label>
+        <input type="text" class="form-control" name="groupOptions" placeholder="e.g. Yes, No, Don't know"></div>
         <div class="col-1"><button type="button" class="btn btn-danger" onclick="deleteRow(this);">x</button></div>
         </div>
     `);
     row.data("stored", group);
     row.find("[name=groupLabel]").val(group.label || "");
     row.find("[name=groupOptions]").val((group.options || []).map(answerLabel).join(", "));
-    row.find("[name=groupToggle]").prop("checked", group.display === "toggle");
     return row;
 }
 
 function createTextListElem(list) {
     const card = $(`
         <div class="card mt-2 text-list"><div class="card-body">
-        <div class="row align-items-center">
-        <div class="col-4"><input type="text" class="form-control" name="listLabel" placeholder="Title"></div>
-        <div class="col-7"><input type="text" class="form-control" name="listDescription" placeholder="Description (shown above the list)"></div>
+        <div class="row align-items-end">
+        <div class="col-4"><label class="form-label small mb-0">Title</label>
+        <input type="text" class="form-control" name="listLabel" placeholder="e.g. Missing facts"></div>
+        <div class="col-7"><label class="form-label small mb-0">Description</label>
+        <input type="text" class="form-control" name="listDescription" placeholder="Shown above the list"></div>
         <div class="col-1 text-end"><button type="button" class="btn btn-danger" onclick="$(this).closest('.text-list').remove();">x</button></div>
         </div>
         <div class="row mt-2 align-items-center">
@@ -432,7 +433,6 @@ function getTextLists() {
             list.choice_groups.push({
                 ...stored,
                 label: label,
-                display: row.find("[name=groupToggle]").is(":checked") ? "toggle" : "choices",
                 options: splitCommas(row.find("[name=groupOptions]").val()).map(a => ({ label: a, code: codes.get(a) ?? null })),
             });
         });

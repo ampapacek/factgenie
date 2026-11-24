@@ -20,9 +20,9 @@ const STORED = [{
     empty_confirmation: true,
     empty_label: 'Nothing missing',
     choice_groups: [
-        { label: 'Top 10', multiple: false, required: false, display: 'toggle', default_values: [],
+        { label: 'Top 10', multiple: false, required: false, default_values: [],
           options: [{ label: 'Yes', code: 'InTop10' }, { label: 'No', code: 'NotInTop10' }] },
-        { label: 'Kind', multiple: true, required: true, display: 'choices', default_values: ['A'],
+        { label: 'Kind', multiple: true, required: true, default_values: ['A'],
           options: [{ label: 'A', code: null }, { label: 'B', code: null }] },
     ],
 }];
@@ -35,18 +35,14 @@ test('fill and collect round-trip keeps the settings the builder does not show',
     assertEqual($('#textLists .text-list').length, 1, 'cards');
     assertEqual($('#textLists .choice-group').length, 2, 'choices');
     assertEqual($('[name=groupOptions]').first().val(), 'Yes, No', 'answers without codes');
-    assertEqual($('[name=groupToggle]').first().is(':checked'), true, 'switch');
-    assertEqual($('[name=groupToggle]').last().is(':checked'), false, 'no switch');
     assertEqual(sorted(window.getTextLists()), sorted(STORED), 'collected');
 });
 
-test('edits: renamed answers lose their code, kept ones keep it; switch sets the display', () => {
+test('edits: renamed answers lose their code, kept ones keep it', () => {
     window.fillTextLists(copy(STORED));
     $('[name=groupOptions]').first().val(' Yes ,Maybe,, ');
-    $('[name=groupToggle]').first().prop('checked', false);
     const group = window.getTextLists()[0].choice_groups[0];
     assertEqual(group.options, [{ label: 'Yes', code: 'InTop10' }, { label: 'Maybe', code: null }], 'answers');
-    assertEqual(group.display, 'choices', 'display');
 });
 
 test('the empty text is sent only when the tick is allowed and the text is given', () => {

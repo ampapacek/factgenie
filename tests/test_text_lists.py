@@ -22,7 +22,6 @@ STORED_LIST = {
             "label": "Top 10",
             "multiple": False,
             "required": False,
-            "display": "toggle",
             "default_values": [],
             "options": [{"label": "Yes", "code": "InTop10"}, {"label": "No", "code": "NotInTop10"}],
         }
@@ -69,7 +68,6 @@ def test_defaults_are_filled():
                     "label": "Seen",
                     "multiple": False,
                     "required": False,
-                    "display": "choices",
                     "default_values": [],
                     "options": [{"label": "Yes", "code": None}, {"label": "No", "code": None}],
                 }
@@ -136,26 +134,6 @@ def group(**changes):
             [{"label": "L", "choice_groups": [group(multiple=True, default_values=["A", "A"])]}],
             "text_lists[0].choice_groups[0].default_values: default 'A' is used twice",
         ),
-        (
-            [{"label": "L", "choice_groups": [group(display="radio")]}],
-            "text_lists[0].choice_groups[0].display: must be one of choices, toggle ('radio')",
-        ),
-        (
-            [{"label": "L", "choice_groups": [group(display="toggle", options=["A", "B", "C"])]}],
-            "text_lists[0].choice_groups[0]: a toggle needs exactly two options",
-        ),
-        (
-            [{"label": "L", "choice_groups": [group(display="toggle", multiple=True)]}],
-            "text_lists[0].choice_groups[0]: a toggle needs exactly two options",
-        ),
-        (
-            [{"label": "L", "choice_groups": [group(display="toggle", required=True)]}],
-            "text_lists[0].choice_groups[0]: a toggle needs exactly two options",
-        ),
-        (
-            [{"label": "L", "choice_groups": [group(display="toggle", default_values=["A"])]}],
-            "text_lists[0].choice_groups[0]: a toggle needs exactly two options",
-        ),
     ],
 )
 def test_rule_breaks_are_problems_with_their_path(text_lists, problem):
@@ -173,6 +151,18 @@ def test_unknown_inner_key_is_a_warning():
     warnings = []
     normalize(stored_c(text_lists=[{"label": "L", "colour": "red"}]), "crowdsourcing", warnings)
     assert "text_lists[0].colour: unknown key" in warnings
+
+
+def test_any_number_of_answers_with_any_settings():
+    # every group is shown as answer buttons, so no setting depends on the number of answers
+    groups = [
+        {"label": "Three", "options": ["Yes", "No", "Don't know"], "required": True, "default_values": ["Yes"]},
+        {"label": "Several", "options": ["A", "B"], "multiple": True, "default_values": ["A", "B"]},
+    ]
+    warnings = []
+    config = normalize(stored_c(text_lists=[{"label": "L", "choice_groups": groups}]), "crowdsourcing", warnings)
+    assert [len(g["options"]) for g in config["text_lists"][0]["choice_groups"]] == [3, 2]
+    assert warnings == []
 
 
 def test_llm_config_with_lists_is_refused():
@@ -521,7 +511,6 @@ def test_form_accepts_what_the_builder_sends():
             "choice_groups": [
                 {
                     "label": "Top 10",
-                    "display": "toggle",
                     "multiple": False,
                     "required": False,
                     "options": [{"label": "Yes", "code": "InTop10"}, {"label": "No", "code": "NotInTop10"}],
@@ -529,7 +518,6 @@ def test_form_accepts_what_the_builder_sends():
                 },
                 {
                     "label": "Kind",
-                    "display": "choices",
                     "multiple": True,
                     "required": True,
                     "options": [{"label": "A", "code": None}, {"label": "B", "code": None}],
@@ -555,7 +543,6 @@ def test_form_accepts_a_new_list_from_the_builder():
             "choice_groups": [
                 {
                     "label": "Top 10",
-                    "display": "toggle",
                     "options": [{"label": "Yes", "code": None}, {"label": "No", "code": None}],
                 }
             ],

@@ -7,10 +7,12 @@ const DEFINITION = {
     label: 'Issues', description: '', placeholder: 'Item', max_items: 2, required: true, empty_confirmation: true,
     empty_label: 'Nothing to add',
     choice_groups: [
-        { label: 'Kind', multiple: false, required: true, display: 'choices', default_values: ['A'],
+        { label: 'Kind', multiple: false, required: true, default_values: ['A'],
           options: [{ label: 'A', code: null }, { label: 'B', code: null }] },
-        { label: 'Switch', multiple: false, required: false, display: 'toggle', default_values: [],
+        { label: 'Switch', multiple: false, required: false, default_values: [],
           options: [{ label: 'Yes', code: null }, { label: 'No', code: null }] },
+        { label: 'Tags', multiple: true, required: false, default_values: [],
+          options: [{ label: 'X', code: null }, { label: 'Y', code: null }, { label: 'Z', code: null }] },
     ],
 };
 
@@ -51,7 +53,7 @@ test('load and collect round-trip keeps ids; a new item gets defaults', () => {
     const items = p.ui.collect()[0].items;
     assertEqual(items.map((i) => i.text), ['first', 'second']);
     assertEqual(items[0].id, 'id-1');
-    assertEqual(items[1].choices, [{ label: 'Kind', values: ['A'] }, { label: 'Switch', values: [] }]);
+    assertEqual(items[1].choices, [{ label: 'Kind', values: ['A'] }, { label: 'Switch', values: [] }, { label: 'Tags', values: [] }]);
     assertEqual(p.ui.collect()[0].items[0].choices[0].values, ['B']);
 });
 
@@ -64,17 +66,38 @@ test('max_items hides the blank row', () => {
     assertEqual(p.ui.collect()[0].items.length, 2);
 });
 
-test('toggle: first option | neutral | second option; neutral clears', () => {
+test('single-select answers: one pressed at a time, pressing it again clears it', () => {
     const p = page();
     p.ui.load([]);
     p.type(p.textareas()[0], 'one');
-    const inputs = [...p.root.querySelectorAll('input.btn-check')];
-    assertEqual(inputs.map((i) => i.value), ['Yes', '', 'No']);
-    assertEqual(inputs.map((i) => i.checked), [false, true, false]);
-    inputs[0].click();
-    assertEqual(p.ui.collect()[0].items[0].choices[1].values, ['Yes']);
-    inputs[1].click();
+    const buttons = [...p.root.querySelectorAll('[aria-label=Switch] button')];
+    assertEqual(buttons.map((b) => b.value), ['Yes', 'No']);
+    assertEqual(buttons.map((b) => b.getAttribute('aria-pressed')), ['false', 'false']);
+    buttons[0].click();
+    buttons[1].click();
+    assertEqual(p.ui.collect()[0].items[0].choices[1].values, ['No']);
+    assertEqual(buttons.map((b) => b.classList.contains('active')), [false, true]);
+    buttons[1].click();
     assertEqual(p.ui.collect()[0].items[0].choices[1].values, []);
+    assertEqual(buttons.map((b) => b.getAttribute('aria-pressed')), ['false', 'false']);
+    // the default answer is pressed on a new item and can be cleared too
+    const kind = [...p.root.querySelectorAll('[aria-label=Kind] button')];
+    assertEqual(kind.map((b) => b.getAttribute('aria-pressed')), ['true', 'false']);
+    kind[0].click();
+    assertEqual(p.ui.collect()[0].items[0].choices[0].values, []);
+});
+
+test('multi-select answers switch on and off by themselves, in the configured order', () => {
+    const p = page();
+    p.ui.load([]);
+    p.type(p.textareas()[0], 'one');
+    const buttons = [...p.root.querySelectorAll('[aria-label=Tags] button')];
+    assertEqual(buttons[0].parentNode.classList.contains('text-list-answers-multiple'), true);
+    buttons[2].click();
+    buttons[0].click();
+    assertEqual(p.ui.collect()[0].items[0].choices[2].values, ['X', 'Z']);
+    buttons[2].click();
+    assertEqual(p.ui.collect()[0].items[0].choices[2].values, ['X']);
 });
 
 test('confirmation is disabled while items exist and unchecked', () => {
@@ -101,7 +124,7 @@ test('validate: a required choice group needs a value', () => {
     p.ui.load([]);
     p.type(p.textareas()[0], 'one');
     assertEqual(p.ui.validate(), false);
-    p.root.querySelector('input[type=radio]').click();
+    p.root.querySelector('[aria-label=Kind] button').click();
     assertEqual(p.ui.validate(), true);
 });
 
