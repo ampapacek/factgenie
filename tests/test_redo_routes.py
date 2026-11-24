@@ -388,3 +388,28 @@ def test_clearing_the_campaign_deletes_the_queue_and_the_revision_log(client, ca
     assert client.post("/clear_campaign", json={"campaignId": TMP_CAMPAIGN}).get_json()["success"] is True
     assert not os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, redo.QUEUE))
     assert not os.path.exists(os.path.join(CAMPAIGN_DIR_TMP, redo.LOG))
+
+
+# -- text lists
+
+
+def test_redo_serves_and_saves_text_lists(client, campaign):
+    text_lists = [{"label": "Missing", "empty_confirmation": True}]
+    campaign.metadata["config"]["text_lists"] = text_lists
+    old_lists = [{"label": "Missing", "empty_confirmed": False, "items": [{"id": "i1", "text": "old", "choices": []}]}]
+    with campaign.store().transaction() as tx:
+        record = tx.record(unit(0))
+        record["text_lists"] = old_lists
+        tx.save(unit(0), record)
+    queue_units(campaign, [unit(0)])
+    (served,) = page_set(client.get(f"/annotate/{TMP_CAMPAIGN}?annotatorId=ann-1").get_data(as_text=True))
+    assert served["textLists"] == old_lists
+
+    new_lists = [
+        {"label": "Missing", "empty_confirmed": False, "items": [{"id": "i1", "text": "edited", "choices": []}]}
+    ]
+    answer = save(client, queue()["items"][0]["redo_id"], item={**page_item(0), "textLists": new_lists})
+    assert answer["success"] is True
+    assert stored(campaign, 0)["text_lists"] == new_lists
+    (entry,) = redo.revisions(open(os.path.join(CAMPAIGN_DIR_TMP, redo.LOG)).read())
+    assert entry["record"]["text_lists"] == old_lists

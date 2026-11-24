@@ -47,13 +47,14 @@ def skipped_entry(**changes):
 
 
 def test_not_skipped_entry_gives_the_former_record():
-    # the dict `save_annotations` built inline before M2 existed, for the same input
+    # the dict `save_annotations` built inline before M2 existed, for the same input, plus the text lists
     expected = {
         "annotations": [SPAN],
         "flags": [FLAG_OFF],
         "options": [OPTION],
         "sliders": [SLIDER],
         "text_fields": [FIELD_FILLED],
+        "text_lists": [],
         "time_last_saved": 1700000100,
         "time_last_accessed": 1700000050,
         "output": "The output text.",
@@ -79,6 +80,7 @@ def test_skipped_entry_keeps_no_content():
         "options": [],
         "sliders": [],
         "text_fields": [],
+        "text_lists": [],
         "skipped": True,
         "skip_reason": "Unreadable output.",
         "time_last_saved": 1700000100,

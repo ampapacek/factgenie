@@ -394,6 +394,7 @@ def compute_span_index(app, selected_campaigns, campaigns, combinations=None):
         "options",
         "sliders",
         "text_fields",
+        "text_lists",
         "jsonl_file",
         # "annotation_text",
     ]

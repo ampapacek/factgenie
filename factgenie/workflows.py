@@ -234,6 +234,7 @@ def create_annotation_example_record(jsonl_line, jsonl_file, metadata):
         "options": jsonl_line.get("options", []),
         "sliders": jsonl_line.get("sliders", []),
         "text_fields": jsonl_line.get("text_fields", []),
+        "text_lists": jsonl_line.get("text_lists", []),
         "state": annotation_record.state(jsonl_line),
         "skip_reason": jsonl_line.get("skip_reason"),
         "jsonl_file": jsonl_file,
@@ -1027,6 +1028,8 @@ def build_record(mode, campaign, row, result):
         record["options"] = result.get("options", [])
         record["sliders"] = result.get("sliders", [])
         record["text_fields"] = result.get("text_fields", [])
+        if mode == CampaignMode.CROWDSOURCING:
+            record["text_lists"] = result.get("text_lists", [])
         if result.get("skipped") is True:
             record["skipped"] = True
         if result.get("skip_reason"):

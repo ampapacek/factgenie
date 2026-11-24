@@ -3,9 +3,10 @@
 import copy
 
 import pytest
+from test_campaign_config import stored_c, stored_e
 
+from factgenie import annotation_record as ar
 from factgenie.campaign_config import ConfigError, from_form, llm_subset, normalize
-from tests.test_campaign_config import stored_c, stored_e
 
 # The shape of a stored, normalized list config (as the server's campaigns have it).
 STORED_LIST = {
@@ -196,3 +197,182 @@ def test_llm_subset_leaves_lists_out_with_a_line():
 def test_llm_subset_says_nothing_about_empty_lists():
     _, left_out = llm_subset(normalize(stored_c(), "crowdsourcing"))
     assert not any(line.startswith("text_lists") for line in left_out)
+
+
+# -----------------
+# M2: the record
+# -----------------
+
+CONFIG = normalize(
+    stored_c(
+        text_lists=[
+            copy.deepcopy(STORED_LIST),
+            {
+                "label": "Sources",
+                "max_items": 2,
+                "required": True,
+                "empty_confirmation": True,
+                "choice_groups": [{"label": "Kind", "options": ["Web", "Book"], "multiple": True}],
+            },
+        ],
+        skip={"label": "Skip", "reason": False},
+    ),
+    "crowdsourcing",
+)
+
+
+def entry(text_lists, **changes):
+    return {
+        "annotations": [],
+        "flags": [],
+        "options": [],
+        "sliders": [],
+        "textFields": [],
+        "textLists": text_lists,
+        **changes,
+    }
+
+
+def item(text, id=None, **choices):
+    out = {"text": text, "choices": [{"label": label, "values": values} for label, values in choices.items()]}
+    if id is not None:
+        out["id"] = id
+    return out
+
+
+def build(text_lists, **changes):
+    problems = []
+    record = ar.from_submission(entry(text_lists, **changes), "out", CONFIG, problems)
+    return record, problems
+
+
+def test_items_are_kept_blank_rows_dropped_ids_kept_and_filled():
+    sent = [
+        {
+            "label": "What is missing",
+            "empty_confirmed": False,
+            "items": [item("  Opening hours ", id="given"), item("   "), item("Price")],
+        },
+        {"label": "Sources", "empty_confirmed": True, "items": []},
+    ]
+    record, problems = build(sent)
+    assert problems == []
+    missing, sources = record["text_lists"]
+    assert [i["text"] for i in missing["items"]] == ["Opening hours", "Price"]
+    assert missing["items"][0]["id"] == "given"
+    new_id = missing["items"][1]["id"]
+    assert isinstance(new_id, str) and len(new_id) == 32 and new_id != "given"
+    # one choice entry per configured group, in config order
+    assert missing["items"][1]["choices"] == [{"label": "Top 10", "values": []}]
+    assert sources == {"label": "Sources", "empty_confirmed": True, "items": []}
+
+
+def test_lists_are_stored_in_config_order_and_unsent_lists_are_empty():
+    record, _ = build([{"label": "Sources", "items": [item("A web page", Kind=["Web"])]}])
+    assert [t["label"] for t in record["text_lists"]] == ["What is missing", "Sources"]
+    assert record["text_lists"][0] == {"label": "What is missing", "empty_confirmed": False, "items": []}
+
+
+def test_choices_are_ordered_by_the_config():
+    config = normalize(
+        stored_c(text_lists=[{"label": "L", "choice_groups": [group(label="A"), group(label="B")]}]), "crowdsourcing"
+    )
+    record = ar.from_submission(entry([{"label": "L", "items": [item("x", B=["A"], A=["B"])]}]), "o", config)
+    assert record["text_lists"][0]["items"][0]["choices"] == [
+        {"label": "A", "values": ["B"]},
+        {"label": "B", "values": ["A"]},
+    ]
+
+
+def test_a_campaign_without_lists_stores_an_empty_list():
+    record = ar.from_submission(entry(None), "out", stored_c())
+    assert record["text_lists"] == []
+
+
+@pytest.mark.parametrize(
+    "sent, problem",
+    [
+        ([{"label": "Unknown", "items": [item("x")]}], "textLists['Unknown']: unknown list"),
+        (
+            [{"label": "Sources", "items": [item("a"), item("b"), item("c")]}],
+            "textLists['Sources']: 3 items, at most 2 allowed",
+        ),
+        ([{"label": "Sources", "items": []}], "textLists['Sources']: required, no item and no confirmation"),
+        (
+            [{"label": "What is missing", "empty_confirmed": True, "items": [item("x")]}],
+            "textLists['What is missing']: confirmed as empty, but has items",
+        ),
+        (
+            [{"label": "What is missing", "items": [item("x", **{"Top 10": ["Maybe"]})]}],
+            "textLists['What is missing'].items[0].choices['Top 10']: 'Maybe' is not an option",
+        ),
+        (
+            [{"label": "What is missing", "items": [item("x", **{"Top 10": ["Yes", "No"]})]}],
+            "textLists['What is missing'].items[0].choices['Top 10']: more than one value",
+        ),
+        (
+            [{"label": "What is missing", "items": [item("x", Colour=["red"])]}],
+            "textLists['What is missing'].items[0].choices['Colour']: unknown choice group",
+        ),
+        (
+            [{"label": "What is missing", "items": [item("x", id="same"), item("y", id="same")]}],
+            "textLists['What is missing'].items[1].id: 'same' is used twice",
+        ),
+    ],
+)
+def test_rule_breaks_are_problems_and_saved_as_sent(sent, problem):
+    if not any(t["label"] == "Sources" for t in sent):
+        sent = sent + [{"label": "Sources", "empty_confirmed": True}]
+    record, problems = build(sent)
+    assert len(problems) == 1 and problems[0].startswith(problem), problems
+    saved = [i["text"] for _, i in ar.list_items(record)]
+    assert saved == [i["text"] for t in sent for i in t.get("items", [])]
+
+
+def test_skip_drops_lists_and_says_so():
+    sent = [
+        {"label": "What is missing", "items": [item("a"), item("b")]},
+        {"label": "Sources", "empty_confirmed": True},
+    ]
+    record, problems = build(sent, skipped=True)
+    assert record["skipped"] is True and record["text_lists"] == []
+    assert problems == ["skipped: the entry has content, dropped: 2 list items, 1 list confirmation"]
+
+
+def test_state_counts_items_and_confirmations():
+    def record(text_lists):
+        return {"annotations": [], "flags": [], "text_fields": [], "text_lists": text_lists}
+
+    assert ar.state(record([{"label": "L", "empty_confirmed": False, "items": [{"id": "1", "text": "x"}]}])) == ar.DONE
+    assert ar.state(record([{"label": "L", "empty_confirmed": True, "items": []}])) == ar.DONE
+    assert ar.state(record([{"label": "L", "empty_confirmed": False, "items": []}])) == ar.EMPTY
+    assert ar.state(record([{"label": "L", "empty_confirmed": False, "items": [{"text": " "}]}])) == ar.EMPTY
+    assert ar.state({"annotations": []}) == ar.EMPTY
+
+
+def test_list_items_walks_every_list():
+    record = {
+        "text_lists": [
+            {"label": "A", "items": [{"id": "1", "text": "one"}, {"id": "2", "text": ""}]},
+            {"label": "B", "items": [{"id": "3", "text": "three"}]},
+            "broken",
+        ]
+    }
+    assert [(label, i["id"]) for label, i in ar.list_items(record)] == [("A", "1"), ("B", "3")]
+
+
+def test_a_stored_record_saves_back_identically():
+    # a record in the stored format (with diacritics), sent back by the page unchanged
+    stored = [
+        {
+            "label": "What is missing",
+            "empty_confirmed": False,
+            "items": [
+                {"id": "a1", "text": "Otevírací doba knihovny", "choices": [{"label": "Top 10", "values": ["Yes"]}]},
+                {"id": "a2", "text": "Žádná zmínka o ceně", "choices": [{"label": "Top 10", "values": []}]},
+            ],
+        },
+        {"label": "Sources", "empty_confirmed": True, "items": []},
+    ]
+    record, problems = build(copy.deepcopy(stored))
+    assert problems == [] and record["text_lists"] == stored

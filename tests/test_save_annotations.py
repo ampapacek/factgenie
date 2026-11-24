@@ -454,3 +454,45 @@ def test_the_annotation_page_has_the_per_example_controls(tmp_path, monkeypatch,
     for needle in ("per-example-finish-modal", "per-example-hint", "review-saved-link", "static/js/per-example.js"):
         assert needle in page
     assert "window.show_saved_items" in page
+
+
+# -- text lists
+
+TEXT_LIST = {
+    "label": "Missing",
+    "empty_confirmation": True,
+    "choice_groups": [{"label": "Seen", "options": ["Yes", "No"]}],
+}
+
+
+def with_lists(annotation, items=None, confirmed=False):
+    annotation["textLists"] = [{"label": "Missing", "empty_confirmed": confirmed, "items": items or []}]
+    return annotation
+
+
+def test_text_lists_are_saved_per_example_and_served_back(client, per_example):
+    per_example.metadata["config"]["text_lists"] = [TEXT_LIST]
+    sent = [{"id": "i1", "text": "Opening hours", "choices": [{"label": "Seen", "values": ["No"]}]}, {"text": " "}]
+    assert save_item(client, "anna", with_lists(item(0, 0), sent))["success"] is True
+    ((_, record),) = stored(per_example)
+    assert record["text_lists"] == [
+        {"label": "Missing", "empty_confirmed": False, "items": [sent[0]]},
+    ]
+    served = batch_of(per_example, "anna")
+    assert served[0]["textLists"] == record["text_lists"]
+
+
+def test_text_lists_are_saved_in_a_batch(client, campaign):
+    campaign.metadata["config"]["text_lists"] = [TEXT_LIST]
+    answer = submit(
+        client,
+        "anna",
+        [with_lists(item(0, 0), [{"text": "Price"}]), with_lists(item(1, 0), confirmed=True), item(2, 0)],
+    )
+    assert answer["success"] is True
+    lists = [record["text_lists"] for _, record in stored(campaign)]
+    assert [t[0]["items"][0]["text"] if t[0]["items"] else t[0]["empty_confirmed"] for t in lists] == [
+        "Price",
+        True,
+        False,
+    ]
