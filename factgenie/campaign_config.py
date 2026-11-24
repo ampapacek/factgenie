@@ -332,7 +332,6 @@ _slider = _element(
 )
 
 
-TEXT_LIST_DISPLAYS = ("choices", "toggle")
 TEXT_LIST_EMPTY_LABEL = "Nothing to add"
 # The problem (and the `llm_subset` line) for a config with text lists in an LLM campaign.
 TEXT_LISTS_NOT_FOR_LLM = "LLM evaluation cannot fill text lists yet"
@@ -368,14 +367,13 @@ def _choice_group(value, path, report):
             "label": (_non_empty_string, True),
             "multiple": (_bool, False),
             "required": (_bool, False),
-            "display": (_one_of(TEXT_LIST_DISPLAYS), False),
             "default_values": (_string_list, False),
             "options": (_list_of(_list_option), True),
         }
     )(value, path, report)
     if not isinstance(out, dict):
         return out
-    for key, default in (("multiple", False), ("required", False), ("display", "choices"), ("default_values", [])):
+    for key, default in (("multiple", False), ("required", False), ("default_values", [])):
         out.setdefault(key, default)
     options = out.get("options") if isinstance(out.get("options"), list) else []
     labels = [o.get("label") for o in options if isinstance(o, dict)]
@@ -389,10 +387,6 @@ def _choice_group(value, path, report):
             report.problem(f"{path}.default_values", f"{value!r} is not an option label")
     if out["multiple"] is False and len(defaults) > 1:
         report.problem(f"{path}.default_values", "a single-select group has at most one default")
-    if out["display"] == "toggle" and (
-        out["multiple"] is not False or out["required"] is not False or defaults or len(options) != 2
-    ):
-        report.problem(path, "a toggle needs exactly two options and must be single-select, optional, without defaults")
     return out
 
 
@@ -433,7 +427,7 @@ def _text_lists(value, path, report):
     """
     Lists the annotator fills below the output, one item per row, each item with optional choice groups:
     [{label, description, placeholder, max_items, required, empty_confirmation, empty_label,
-      choice_groups: [{label, multiple, required, display, default_values, options: [{label, code}]}]}].
+      choice_groups: [{label, multiple, required, default_values, options: [{label, code}]}]}].
     """
     value = _list_of(_text_list)(value, path, report)
     if isinstance(value, list):

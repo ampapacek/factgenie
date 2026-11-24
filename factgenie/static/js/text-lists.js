@@ -57,63 +57,51 @@ function createTextListsUI(root, config) {
         row.node.remove();
         list.rows = list.rows.filter(candidate => candidate !== row);
     }
+    // Each answer is a button. Single-select: pressing the pressed answer again clears it (unanswered).
+    // Multi-select: each answer switches on and off by itself; pressed ones carry a check mark.
     function renderChoices(list, row) {
         row.choices.replaceChildren();
         row.deleteButton.hidden = !row.item;
         if (!row.item) return;
-        list.definition.choice_groups.forEach((group, groupIndex) => {
+        list.definition.choice_groups.forEach(group => {
             const fieldset = element('fieldset', '', 'd-flex flex-wrap align-items-center column-gap-2 m-0');
-            const legend = element('legend', group.label + (group.required ? ' *' : '') + ':');
-            fieldset.append(legend);
+            fieldset.append(element('legend', group.label + (group.required ? ' *' : '') + ':'));
             const choice = row.item.choices.find(value => value.label === group.label);
-            if (group.display === 'toggle') {
-                fieldset.append(renderToggle(list, row, group, groupIndex, choice));
-                row.choices.append(fieldset);
-                return;
-            }
-            group.options.forEach(option => {
-                const label = element('label', '', 'text-nowrap');
-                const input = document.createElement('input');
-                input.type = group.multiple ? 'checkbox' : 'radio';
-                input.name = `text-list-${row.item.id}-${groupIndex}`;
-                input.value = option.label;
-                input.checked = choice.values.includes(option.label);
-                input.className = 'me-1';
-                input.addEventListener('change', () => {
-                    choice.values = [...fieldset.querySelectorAll('input:checked')].map(node => node.value);
+            const answers = element('div', '', group.multiple
+                ? 'text-list-answers text-list-answers-multiple d-flex flex-wrap gap-1'
+                : 'text-list-answers btn-group btn-group-sm');
+            answers.setAttribute('role', 'group');
+            answers.setAttribute('aria-label', group.label);
+            answers.title = group.multiple ? 'Several answers allowed' : 'Click the selected answer again to clear it';
+            const buttons = group.options.map(option => {
+                const button = element('button', option.label, 'btn btn-sm btn-outline-primary');
+                button.type = 'button';
+                button.value = option.label;
+                button.addEventListener('click', () => {
+                    const pressed = choice.values.includes(option.label);
+                    if (!group.multiple) {
+                        choice.values = pressed ? [] : [option.label];
+                    } else {
+                        // keep the configured order of the answers
+                        choice.values = group.options.map(o => o.label)
+                            .filter(label => label === option.label ? !pressed : choice.values.includes(label));
+                    }
+                    sync();
                     list.error.textContent = '';
                     changed();
                 });
-                label.append(input, document.createTextNode(option.label));
-                fieldset.append(label);
+                return button;
             });
+            const sync = () => buttons.forEach(button => {
+                const pressed = choice.values.includes(button.value);
+                button.classList.toggle('active', pressed);
+                button.setAttribute('aria-pressed', String(pressed));
+            });
+            sync();
+            answers.append(...buttons);
+            fieldset.append(answers);
             row.choices.append(fieldset);
         });
-    }
-    // Three-position switch: first option | neutral (no value) | second option.
-    function renderToggle(list, row, group, groupIndex, choice) {
-        const toggle = element('div', '', 'btn-group btn-group-sm text-list-toggle');
-        toggle.setAttribute('role', 'group');
-        [group.options[0], null, group.options[1]].forEach((option, position) => {
-            const input = document.createElement('input');
-            input.type = 'radio';
-            input.className = 'btn-check';
-            input.name = `text-list-${row.item.id}-${groupIndex}`;
-            input.id = `${input.name}-${position}`;
-            input.value = option?.label ?? '';
-            input.checked = option ? choice.values.includes(option.label) : !choice.values.length;
-            input.addEventListener('change', () => {
-                choice.values = option ? [option.label] : [];
-                list.error.textContent = '';
-                changed();
-            });
-            const label = element('label', option?.label ?? '?',
-                option ? 'btn btn-outline-primary' : 'btn btn-outline-secondary text-list-toggle-neutral');
-            label.htmlFor = input.id;
-            if (!option) label.title = 'Not answered';
-            toggle.append(input, label);
-        });
-        return toggle;
     }
     function addRow(list, savedItem = null) {
         const node = element('div', '', 'text-list-item border rounded px-2 py-1 mb-1');
