@@ -509,7 +509,7 @@ def test_by_annotator_list_items_column_only_with_lists():
 
 
 def test_form_accepts_what_the_builder_sends():
-    # the shape of getTextLists() in utils.js: a toggle with codes, a choices group, no empty_label
+    # a loaded config sent back by getTextLists() in utils.js (it keeps the settings it does not show)
     sent = [
         {
             "label": "What is missing",
@@ -542,3 +542,25 @@ def test_form_accepts_what_the_builder_sends():
     assert config["text_lists"][0]["empty_label"] == "Nothing to add"
     assert config["text_lists"][0]["choice_groups"][0]["options"][0] == {"label": "Yes", "code": "InTop10"}
     assert from_form({"textLists": []}, "crowdsourcing", base=stored_c(text_lists=[STORED_LIST]))["text_lists"] == []
+
+
+def test_form_accepts_a_new_list_from_the_builder():
+    # a list made in the builder: only the shown settings, the rest comes from the defaults
+    sent = [
+        {
+            "label": "What is missing",
+            "description": "One fact per item.",
+            "empty_confirmation": True,
+            "empty_label": "Nothing missing",
+            "choice_groups": [
+                {
+                    "label": "Top 10",
+                    "display": "toggle",
+                    "options": [{"label": "Yes", "code": None}, {"label": "No", "code": None}],
+                }
+            ],
+        }
+    ]
+    (text_list,) = from_form({"textLists": sent}, "crowdsourcing", base=stored_c())["text_lists"]
+    assert text_list["max_items"] is None and text_list["required"] is False and text_list["placeholder"] == ""
+    assert text_list["choice_groups"][0]["multiple"] is False and text_list["choice_groups"][0]["default_values"] == []
