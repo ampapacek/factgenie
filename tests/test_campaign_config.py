@@ -180,7 +180,13 @@ def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
     warnings = []
     if mode == "crowdsourcing":
         # keys upstream does not have
-        expected = {**expected, "batch_order": "random", "pseudonymize_annotators": True, "save_mode": "batch"}
+        expected = {
+            **expected,
+            "batch_order": "random",
+            "pseudonymize_annotators": True,
+            "save_mode": "batch",
+            "text_lists": [],
+        }
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
     assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
 

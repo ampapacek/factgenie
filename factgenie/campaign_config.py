@@ -332,6 +332,115 @@ _slider = _element(
 )
 
 
+TEXT_LIST_DISPLAYS = ("choices", "toggle")
+TEXT_LIST_EMPTY_LABEL = "Nothing to add"
+# The problem (and the `llm_subset` line) for a config with text lists in an LLM campaign.
+TEXT_LISTS_NOT_FOR_LLM = "LLM evaluation cannot fill text lists yet"
+
+
+def _positive_int_or_null(value, path, report):
+    return value if value is None else _positive_int(value, path, report)
+
+
+def _duplicates(labels, path, what, report):
+    seen = set()
+    for label in labels:
+        if isinstance(label, str) and label in seen:
+            report.problem(path, f"{what} {label!r} is used twice")
+        seen.add(label)
+
+
+def _list_option(value, path, report):
+    """An option of a choice group: a label, or {label, code}."""
+    if isinstance(value, str):
+        value = {"label": value}
+    out = _element({"label": (_non_empty_string, True), "code": (_text_or_null, False)})(value, path, report)
+    if isinstance(out, dict):
+        out.setdefault("code", None)
+        if isinstance(out["code"], str) and not out["code"].strip():
+            report.problem(f"{path}.code", "must be a non-empty string or null")
+    return out
+
+
+def _choice_group(value, path, report):
+    out = _element(
+        {
+            "label": (_non_empty_string, True),
+            "multiple": (_bool, False),
+            "required": (_bool, False),
+            "display": (_one_of(TEXT_LIST_DISPLAYS), False),
+            "default_values": (_string_list, False),
+            "options": (_list_of(_list_option), True),
+        }
+    )(value, path, report)
+    if not isinstance(out, dict):
+        return out
+    for key, default in (("multiple", False), ("required", False), ("display", "choices"), ("default_values", [])):
+        out.setdefault(key, default)
+    options = out.get("options") if isinstance(out.get("options"), list) else []
+    labels = [o.get("label") for o in options if isinstance(o, dict)]
+    defaults = out["default_values"] if isinstance(out["default_values"], list) else []
+    if "options" in out and not options:
+        report.problem(f"{path}.options", "needs at least one option")
+    _duplicates(labels, f"{path}.options", "option label", report)
+    _duplicates(defaults, f"{path}.default_values", "default", report)
+    for value in defaults:
+        if isinstance(value, str) and value not in labels:
+            report.problem(f"{path}.default_values", f"{value!r} is not an option label")
+    if out["multiple"] is False and len(defaults) > 1:
+        report.problem(f"{path}.default_values", "a single-select group has at most one default")
+    if out["display"] == "toggle" and (
+        out["multiple"] is not False or out["required"] is not False or defaults or len(options) != 2
+    ):
+        report.problem(path, "a toggle needs exactly two options and must be single-select, optional, without defaults")
+    return out
+
+
+def _text_list(value, path, report):
+    out = _element(
+        {
+            "label": (_non_empty_string, True),
+            "description": (_string, False),
+            "placeholder": (_string, False),
+            "max_items": (_positive_int_or_null, False),
+            "required": (_bool, False),
+            "empty_confirmation": (_bool, False),
+            "empty_label": (_non_empty_string, False),
+            "choice_groups": (_list_of(_choice_group), False),
+        }
+    )(value, path, report)
+    if not isinstance(out, dict):
+        return out
+    defaults = (
+        ("description", ""),
+        ("placeholder", ""),
+        ("max_items", None),
+        ("required", False),
+        ("empty_confirmation", False),
+        ("empty_label", TEXT_LIST_EMPTY_LABEL),
+        ("choice_groups", []),
+    )
+    for key, default in defaults:
+        out.setdefault(key, copy.deepcopy(default))
+    if out["required"] is True and out["empty_confirmation"] is not True:
+        report.problem(path, "a required list needs empty_confirmation")
+    groups = out["choice_groups"] if isinstance(out["choice_groups"], list) else []
+    _duplicates([g.get("label") for g in groups if isinstance(g, dict)], f"{path}.choice_groups", "label", report)
+    return out
+
+
+def _text_lists(value, path, report):
+    """
+    Lists the annotator fills below the output, one item per row, each item with optional choice groups:
+    [{label, description, placeholder, max_items, required, empty_confirmation, empty_label,
+      choice_groups: [{label, multiple, required, display, default_values, options: [{label, code}]}]}].
+    """
+    value = _list_of(_text_list)(value, path, report)
+    if isinstance(value, list):
+        _duplicates([t.get("label") for t in value if isinstance(t, dict)], path, "list label", report)
+    return value
+
+
 def _categories(value, path, report):
     value = _list_of(_category)(value, path, report)
     if report.mode == LLM_EVAL and isinstance(value, list) and not value:
@@ -482,6 +591,7 @@ _ROWS = [
     Key("text_fields", "textFields", CE, _list_of(_non_empty_string), []),
     Key("options", "options", CE, _list_of(_option), []),
     Key("sliders", "sliders", CE, _list_of(_slider), [], "numbers or numeric strings, stored as sent"),
+    Key("text_lists", "textLists", C, _text_lists, [], "lists of items below the output, each with choice groups"),
     Key(
         "extra_fields_prompt_template", "extraFieldsPromptTemplate", E, _text_or_null, None, "empty: the default prompt"
     ),
@@ -543,6 +653,9 @@ def _normalize(config, report):
 
     for key, value in list(out.items()):
         row = KEYS.get(key)
+        if key == "text_lists" and mode != CROWDSOURCING and value:
+            report.problem(key, TEXT_LISTS_NOT_FOR_LLM)
+            continue
         if row is None or mode not in row.modes:
             report.unknown_key(key)
             continue
@@ -657,6 +770,9 @@ def llm_subset(config):
                     if k not in LLM_CATEGORY_FIELDS:
                         left_out.append(f"{key}[{i}].{k}: not used by LLM evaluation")
             subset[key] = categories
+        elif key == "text_lists":
+            if value:
+                left_out.append(f"{key}: {TEXT_LISTS_NOT_FOR_LLM}")
         elif key in KEYS and LLM_EVAL in KEYS[key].modes:
             subset[key] = copy.deepcopy(value)
         elif key in KEYS:
