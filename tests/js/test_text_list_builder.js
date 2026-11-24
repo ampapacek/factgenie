@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_text_list_builder.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js'], ['getTextLists', 'fillTextLists', 'addTextList', 'parseOptionsText', 'optionsToText'], (w) => {
+const window = createWindow(['utils.js'], ['getTextLists', 'fillTextLists', 'addTextList'], (w) => {
     w.mode = 'crowdsourcing';
     w.document.body.innerHTML = '<div id="textLists"></div>';
 });
@@ -26,36 +26,42 @@ const STORED = [{
           options: [{ label: 'A', code: null }, { label: 'B', code: null }] },
     ],
 }];
+const copy = (x) => JSON.parse(JSON.stringify(x));
+// key order does not matter
+const sorted = (x) => JSON.parse(JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v)));
 
-test('fill and collect round-trip', () => {
-    window.fillTextLists(JSON.parse(JSON.stringify(STORED)));
+test('fill and collect round-trip keeps the settings the builder does not show', () => {
+    window.fillTextLists(copy(STORED));
     assertEqual($('#textLists .text-list').length, 1, 'cards');
-    assertEqual($('#textLists .choice-group').length, 2, 'groups');
-    assertEqual($('[name=groupOptions]').first().val(), 'Yes=InTop10, No=NotInTop10', 'options text');
-    assertEqual($('[name=groupOptions]').last().val(), 'A, B', 'options without codes');
-    // key order does not matter
-    const sorted = (x) => JSON.parse(JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v)));
+    assertEqual($('#textLists .choice-group').length, 2, 'choices');
+    assertEqual($('[name=groupOptions]').first().val(), 'Yes, No', 'answers without codes');
+    assertEqual($('[name=groupToggle]').first().is(':checked'), true, 'switch');
+    assertEqual($('[name=groupToggle]').last().is(':checked'), false, 'no switch');
     assertEqual(sorted(window.getTextLists()), sorted(STORED), 'collected');
 });
 
-test('options text is parsed with and without codes, trimming spaces', () => {
-    assertEqual(window.parseOptionsText('  Ano = InTop10 ,Ne,  , Maybe= '), [
-        { label: 'Ano', code: 'InTop10' }, { label: 'Ne', code: null }, { label: 'Maybe', code: null },
-    ], 'parsed');
+test('edits: renamed answers lose their code, kept ones keep it; switch sets the display', () => {
+    window.fillTextLists(copy(STORED));
+    $('[name=groupOptions]').first().val(' Yes ,Maybe,, ');
+    $('[name=groupToggle]').first().prop('checked', false);
+    const group = window.getTextLists()[0].choice_groups[0];
+    assertEqual(group.options, [{ label: 'Yes', code: 'InTop10' }, { label: 'Maybe', code: null }], 'answers');
+    assertEqual(group.display, 'choices', 'display');
 });
 
-test('plain string options are shown as labels', () => {
-    assertEqual(window.optionsToText(['A', { label: 'B', code: 'b' }]), 'A, B=b', 'text');
-});
-
-test('empty max items is null, a number is an integer, empty_label is left out', () => {
-    window.fillTextLists([{ label: 'L', max_items: 3 }]);
-    assertEqual(window.getTextLists()[0].max_items, 3, 'number');
+test('the empty text is sent only when the tick is allowed and the text is given', () => {
     window.fillTextLists([{ label: 'L' }]);
-    const list = window.getTextLists()[0];
-    assertEqual(list.max_items, null, 'null');
-    assertEqual('empty_label' in list, false, 'empty_label');
-    assertEqual(list.choice_groups, [], 'groups');
+    let list = window.getTextLists()[0];
+    assertEqual(list.empty_confirmation, false, 'off');
+    assertEqual('empty_label' in list, false, 'no text');
+    assertEqual($('[name=listEmptyLabel]').prop('disabled'), true, 'text field disabled');
+    $('[name=listEmptyConfirmation]').prop('checked', true).trigger('change');
+    assertEqual($('[name=listEmptyLabel]').prop('disabled'), false, 'text field enabled');
+    assertEqual('empty_label' in window.getTextLists()[0], false, 'empty text: server default');
+    $('[name=listEmptyLabel]').val('Nic nechybí');
+    list = window.getTextLists()[0];
+    assertEqual([list.empty_confirmation, list.empty_label], [true, 'Nic nechybí'], 'on');
+    assertEqual(list.choice_groups, [], 'no choices');
 });
 
 test('rows without a label are left out; the + button adds a card; no lists give []', () => {

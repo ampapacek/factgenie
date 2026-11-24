@@ -338,87 +338,70 @@ function goToBtn() {
     goToPage(n);
 }
 
-// Text lists (crowdsourcing form): one card per list, one row per choice group.
+// Text lists (crowdsourcing form): one card per list, one row per per-item choice.
+// The builder shows the common settings only. The others (placeholder, max_items, required, multiple,
+// default_values, answer codes) are set in YAML; they are kept from the loaded config and sent back unchanged.
 // The server checks the values; the builder only converts between the form and the stored shape.
-
-function optionsToText(options) {
-    // [{label, code}] (or plain labels) -> "Yes=InTop10, No"
-    return (options || []).map(o => (typeof o === "string" ? o : o.code ? `${o.label}=${o.code}` : o.label)).join(", ");
-}
-
-function parseOptionsText(text) {
-    return splitCommas(text).map(part => {
-        const i = part.indexOf("=");
-        if (i < 0) {
-            return { label: part, code: null };
-        }
-        return { label: part.slice(0, i).trim(), code: part.slice(i + 1).trim() || null };
-    });
-}
 
 function splitCommas(text) {
     return (text || "").split(",").map(v => v.trim()).filter(v => v !== "");
 }
 
+function answerLabel(option) {
+    return typeof option === "string" ? option : option?.label ?? "";
+}
+
 function createChoiceGroupElem(group) {
     const row = $(`
-        <div class="row mt-1 choice-group">
-        <div class="col-2"><input type="text" class="form-control" name="groupLabel" placeholder="Group label"></div>
-        <div class="col-1"><select class="form-select" name="groupDisplay">
-        <option value="choices">choices</option><option value="toggle">toggle</option></select></div>
-        <div class="col-2"><div class="form-check"><input type="checkbox" class="form-check-input" name="groupMultiple">
-        <label class="form-check-label">Multiple</label></div>
-        <div class="form-check"><input type="checkbox" class="form-check-input" name="groupRequired">
-        <label class="form-check-label">Required</label></div></div>
-        <div class="col-3"><input type="text" class="form-control" name="groupOptions" placeholder="Options: Yes=code, No=code"></div>
-        <div class="col-3"><input type="text" class="form-control" name="groupDefaults" placeholder="Defaults: option labels"></div>
+        <div class="row mt-1 align-items-center choice-group">
+        <div class="col-3"><input type="text" class="form-control" name="groupLabel" placeholder="Choice, e.g. Top 10"></div>
+        <div class="col-5"><input type="text" class="form-control" name="groupOptions" placeholder="Answers separated by commas, e.g. Yes, No"></div>
+        <div class="col-3"><div class="form-check"><input type="checkbox" class="form-check-input" name="groupToggle">
+        <label class="form-check-label" title="Two answers shown as a switch with a neutral middle">Show as switch</label></div></div>
         <div class="col-1"><button type="button" class="btn btn-danger" onclick="deleteRow(this);">x</button></div>
         </div>
     `);
+    row.data("stored", group);
     row.find("[name=groupLabel]").val(group.label || "");
-    row.find("[name=groupDisplay]").val(group.display || "choices");
-    row.find("[name=groupMultiple]").prop("checked", group.multiple === true);
-    row.find("[name=groupRequired]").prop("checked", group.required === true);
-    row.find("[name=groupOptions]").val(optionsToText(group.options));
-    row.find("[name=groupDefaults]").val((group.default_values || []).join(", "));
+    row.find("[name=groupOptions]").val((group.options || []).map(answerLabel).join(", "));
+    row.find("[name=groupToggle]").prop("checked", group.display === "toggle");
     return row;
 }
 
 function createTextListElem(list) {
     const card = $(`
         <div class="card mt-2 text-list"><div class="card-body">
-        <div class="row">
-        <div class="col-4"><input type="text" class="form-control" name="listLabel" placeholder="List label"></div>
-        <div class="col-4"><input type="text" class="form-control" name="listDescription" placeholder="Description"></div>
-        <div class="col-3"><input type="text" class="form-control" name="listPlaceholder" placeholder="Placeholder of an item"></div>
-        <div class="col-1"><input type="number" class="form-control" name="listMaxItems" min="1" placeholder="Max"></div>
+        <div class="row align-items-center">
+        <div class="col-4"><input type="text" class="form-control" name="listLabel" placeholder="Title"></div>
+        <div class="col-7"><input type="text" class="form-control" name="listDescription" placeholder="Description (shown above the list)"></div>
+        <div class="col-1 text-end"><button type="button" class="btn btn-danger" onclick="$(this).closest('.text-list').remove();">x</button></div>
         </div>
-        <div class="row mt-1 align-items-center">
-        <div class="col-auto"><div class="form-check"><input type="checkbox" class="form-check-input" name="listRequired">
-        <label class="form-check-label">Required</label></div></div>
+        <div class="row mt-2 align-items-center">
         <div class="col-auto"><div class="form-check"><input type="checkbox" class="form-check-input" name="listEmptyConfirmation">
-        <label class="form-check-label">Allow 'nothing to add'</label></div></div>
-        <div class="col-3"><input type="text" class="form-control" name="listEmptyLabel" placeholder="Nothing to add"></div>
-        <div class="col text-end">
-        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="$(this).closest('.text-list').find('.text-list-groups').append(createChoiceGroupElem({}));">+ Choice group</button>
-        <button type="button" class="btn btn-danger" onclick="$(this).closest('.text-list').remove();">x</button></div>
+        <label class="form-check-label">Annotators can tick that the list is empty, with the text</label></div></div>
+        <div class="col-4"><input type="text" class="form-control" name="listEmptyLabel" placeholder="Nothing to add"></div>
+        </div>
+        <div class="row mt-2 align-items-center">
+        <div class="col-auto"><small class="text-muted">Per-item choices: questions the annotator answers for every item</small></div>
+        <div class="col-auto"><button type="button" class="btn btn-outline-secondary btn-sm" onclick="$(this).closest('.text-list').find('.text-list-groups').append(createChoiceGroupElem({}));">+</button></div>
         </div>
         <div class="text-list-groups"></div>
         </div></div>
     `);
+    card.data("stored", list);
     card.find("[name=listLabel]").val(list.label || "");
     card.find("[name=listDescription]").val(list.description || "");
-    card.find("[name=listPlaceholder]").val(list.placeholder || "");
-    card.find("[name=listMaxItems]").val(list.max_items ?? "");
-    card.find("[name=listRequired]").prop("checked", list.required === true);
     card.find("[name=listEmptyConfirmation]").prop("checked", list.empty_confirmation === true);
     card.find("[name=listEmptyLabel]").val(list.empty_label || "");
+    const syncEmptyLabel = () => card.find("[name=listEmptyLabel]").prop("disabled", !card.find("[name=listEmptyConfirmation]").is(":checked"));
+    card.find("[name=listEmptyConfirmation]").on("change", syncEmptyLabel);
+    syncEmptyLabel();
     (list.choice_groups || []).forEach(group => card.find(".text-list-groups").append(createChoiceGroupElem(group)));
     return card;
 }
 
 function getTextLists() {
-    // lists and groups without a label are left out, like empty rows of the other builders
+    // lists and choices without a label are left out, like empty rows of the other builders
     const lists = [];
     $("#textLists .text-list").each(function () {
         const card = $(this);
@@ -426,17 +409,15 @@ function getTextLists() {
         if (val("listLabel") === "") {
             return;
         }
-        const maxItems = val("listMaxItems");
+        const { empty_label, ...stored } = card.data("stored") || {};
         const list = {
+            ...stored,
             label: val("listLabel"),
             description: val("listDescription"),
-            placeholder: val("listPlaceholder"),
-            max_items: maxItems === "" ? null : Number(maxItems),
-            required: card.find("[name=listRequired]").is(":checked"),
             empty_confirmation: card.find("[name=listEmptyConfirmation]").is(":checked"),
             choice_groups: [],
         };
-        if (val("listEmptyLabel") !== "") {
+        if (list.empty_confirmation && val("listEmptyLabel") !== "") {
             list.empty_label = val("listEmptyLabel");
         }
         card.find(".choice-group").each(function () {
@@ -445,13 +426,14 @@ function getTextLists() {
             if (label === "") {
                 return;
             }
+            const stored = row.data("stored") || {};
+            // an answer whose label is unchanged keeps its code from the loaded config
+            const codes = new Map((stored.options || []).filter(o => typeof o === "object" && o?.code).map(o => [o.label, o.code]));
             list.choice_groups.push({
+                ...stored,
                 label: label,
-                display: row.find("[name=groupDisplay]").val(),
-                multiple: row.find("[name=groupMultiple]").is(":checked"),
-                required: row.find("[name=groupRequired]").is(":checked"),
-                options: parseOptionsText(row.find("[name=groupOptions]").val()),
-                default_values: splitCommas(row.find("[name=groupDefaults]").val()),
+                display: row.find("[name=groupToggle]").is(":checked") ? "toggle" : "choices",
+                options: splitCommas(row.find("[name=groupOptions]").val()).map(a => ({ label: a, code: codes.get(a) ?? null })),
             });
         });
         lists.push(list);
