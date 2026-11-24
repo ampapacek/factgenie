@@ -19,6 +19,9 @@ const perExample = {
         if (Array.isArray(item.textFields) && item.textFields.some((t) => `${t?.value ?? ""}`.trim() !== "")) {
             return true;
         }
+        if (Array.isArray(item.textLists) && item.textLists.some((l) => l?.empty_confirmed === true || (l?.items || []).some((i) => `${i?.text || ""}`.trim() !== ""))) {
+            return true;
+        }
         // `collectSliders` lists only the sliders that were moved from their default
         return Array.isArray(item.sliders) && item.sliders.length > 0;
     },
@@ -61,8 +64,8 @@ const perExample = {
 
     // What an item holds, as a string to compare: the parts the annotator can change.
     contentKey(item) {
-        const { annotations, flags, options, sliders, textFields, skipped, skipReason } = item || {};
-        return JSON.stringify({ annotations, flags, options, sliders, textFields, skipped, skipReason });
+        const { annotations, flags, options, sliders, textFields, textLists, skipped, skipReason } = item || {};
+        return JSON.stringify({ annotations, flags, options, sliders, textFields, textLists, skipped, skipReason });
     },
 
     // Work that would be lost by leaving the page: an unsaved item with content, or a saved item changed since it

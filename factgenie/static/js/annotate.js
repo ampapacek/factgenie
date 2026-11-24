@@ -229,6 +229,8 @@ function goToAnnotation(example_idx) {
         }
     }
 
+    textListsUI.load(annotation_set[example_idx].textLists || []);
+
     OutputView.show(example_idx);
     exampleSkip.show(example_idx);
     showRedoItem(example_idx);
@@ -354,6 +356,10 @@ function markAnnotationAsComplete() {
         return;
     }
 
+    if (!textListsUI.validate(skipped)) {
+        return;
+    }
+
     if (perExampleSaveMode) {
         saveCurrentExample();
         return;
@@ -388,6 +394,7 @@ function collectedFields(example_idx) {
         options: collectOptions(),
         sliders: collectSliders(),
         textFields: collectTextFields(),
+        textLists: textListsUI.collect(),
     };
 }
 
@@ -409,6 +416,15 @@ function submitAnnotations(options) {
         submitted = perExample.remaining(annotation_set, !!metadata.config.skip);
         if (submitted.length === 0) {
             showPerExampleEnd();
+            return;
+        }
+    }
+
+    // the lists of every example must be valid (a skipped example waives the required ones)
+    for (const item of submitted) {
+        if (textListsUI.errors(item.textLists || [], item.skipped === true).some(Boolean)) {
+            goToPage(annotation_set.indexOf(item));
+            textListsUI.validate(item.skipped === true);
             return;
         }
     }
