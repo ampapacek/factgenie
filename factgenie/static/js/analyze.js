@@ -309,24 +309,71 @@ const Analyze = {
         return labels.filter(l => rows.some(r => (r.slider_avgs || {})[l] !== undefined));
     },
 
-    // The selected setups are remembered in the browser; a blocked or empty store changes nothing else.
-    loadSetups(campaignId) {
+    // The selected setups are remembered in the browser under a key per table; a blocked or empty store changes
+    // nothing else.
+    loadSetups(storageKey) {
         try {
-            return JSON.parse(window.localStorage.getItem(`analyze-coverage-setups-${campaignId}`));
+            return JSON.parse(window.localStorage.getItem(storageKey));
         } catch (e) {
             return null;
         }
     },
 
-    saveSetups(campaignId, setups) {
+    saveSetups(storageKey, setups) {
         try {
-            window.localStorage.setItem(`analyze-coverage-setups-${campaignId}`, JSON.stringify([...setups]));
+            window.localStorage.setItem(storageKey, JSON.stringify([...setups]));
         } catch (e) { }
+    },
+
+    coverageSetupsKey(campaignId) {
+        return `analyze-coverage-setups-${campaignId}`;
+    },
+
+    // `tabId` is `custom-<n>`.
+    tabSetupsKey(campaignId, tabId) {
+        return `analyze-tab-setups-${campaignId}-${tabId.replace(/^custom-/, '')}`;
+    },
+
+    // The table of a bucket tab: one row per bucket, one column per shown setup ("<items> in <outputs> outputs").
+    bucketTableRows(tab, shown) {
+        const columns = [
+            { field: 'bucket', title: 'Bucket' },
+            ...shown.map((setup, i) => ({ field: `setup${i}`, title: setup, tooltip: 'Items, and the outputs they are in.' })),
+            { field: 'description', title: 'Description' },
+        ];
+        const body = tab.buckets.map(b => {
+            const badge = b.short ? ` <span class="badge bg-secondary">${this.escape(b.short)}</span>` : '';
+            const label = b.unclassified ? `<i>${this.escape(b.label)}</i>` : this.escape(b.label);
+            const counts = shown.map(s => {
+                const c = (b.counts || {})[s] || { items: 0, outputs: 0 };
+                return `${this.escape(c.items)} in ${this.escape(c.outputs)} output${c.outputs === 1 ? '' : 's'}`;
+            });
+            return [label + badge, ...counts, this.escape(b.description)];
+        });
+        return { columns, body };
+    },
+
+    // The cards of a bucket tab: one collapsed block per bucket with its entries of the shown setups.
+    bucketCardsHtml(tab, shown, page, prefix) {
+        return tab.buckets.map(b => {
+            const entries = b.entries.filter(e => shown.includes(e.setup_id));
+            const blocks = entries.map(e => {
+                const column = this.columnOf(page.annotators, e.annotator_key);
+                const items = e.items.map(i => `<li><span class="badge bg-light text-dark border">${this.escape(i.source)}</span> ${this.escape(i.text)}` +
+                    (i.detail ? ` <small class="text-muted">${this.escape(i.detail)}</small>` : '') + '</li>').join('');
+                return `<div class="border rounded p-2 mb-2 bucket-entry"><div><b>${this.escape(`${page.example_label} ${e.example_idx}`)}</b> ` +
+                    `<small>${this.escape(e.setup_id)}</small> · <span class="bucket-annotator">${this.escape(AnnotatorColumns.text(column))}</span> · ` +
+                    `<a href="${this.escape(this.browseUrl(prefix, e, column))}">Open in Browse</a></div><ul class="mb-0">${items}</ul></div>`;
+            }).join('');
+            const description = b.description ? `<p class="small text-muted mb-2">${this.escape(b.description)}</p>` : '';
+            return `<details class="mb-2 bucket-card"><summary>${this.escape(b.label)}</summary>` +
+                `<div class="mt-2">${description}${blocks}</div></details>`;
+        }).join('');
     },
 
     // ----- the page -----
 
-    state: { transposed: false, setups: null },
+    state: { transposed: false, setups: null, tabSetups: {} },
 
     toggleNames() {
         AnnotatorColumns.setShowNames(!AnnotatorColumns.showNames());
@@ -350,6 +397,7 @@ const Analyze = {
         $('.annotator-label').each((_, el) => $(el).text(this.nameOf(el.getAttribute('data-key'))));
         this.renderAnnotators();
         this.renderCoverage();
+        this.renderCustomTabs();
     },
 
     renderSliders() {
@@ -388,22 +436,42 @@ const Analyze = {
         $('#annotator-stats-table').bootstrapTable();
     },
 
-    renderSetupChips(setups) {
-        const holder = $('#coverage-setups').empty();
+    // One chip per setup in `holder`; a click switches the setup, saves the choice under `storageKey` and hands the
+    // new set to `onChange`. The last shown setup cannot be hidden.
+    renderSetupChips(holder, setups, chosen, storageKey, onChange) {
+        holder = $(holder).empty();
         if (setups.length < 2) return;
         for (const setup of setups) {
-            const on = this.state.setups.has(setup);
-            $('<button type="button" class="btn btn-sm cov-chip">').addClass(on ? 'btn-secondary' : 'btn-outline-secondary')
+            $('<button type="button" class="btn btn-sm cov-chip">').addClass(chosen.has(setup) ? 'btn-secondary' : 'btn-outline-secondary')
                 .text(setup).attr('title', 'Show or hide this setup')
                 .on('click', () => {
-                    const next = new Set(this.state.setups);
+                    const next = new Set(chosen);
                     next.has(setup) ? next.delete(setup) : next.add(setup);
                     if (next.size === 0) return;
-                    this.state.setups = next;
-                    this.saveSetups(window.metadata.id, next);
-                    this.renderCoverage();
+                    this.saveSetups(storageKey, next);
+                    onChange(next);
                 }).appendTo(holder);
         }
+    },
+
+    renderCustomTabs() {
+        for (const tab of window.statistics.custom_tabs || []) this.renderBucketTab(tab);
+    },
+
+    renderBucketTab(tab) {
+        if ($(`#${tab.id}-table`).length === 0) return;
+        const key = this.tabSetupsKey(window.metadata.id, tab.id);
+        const all = this.state.tabSetups || (this.state.tabSetups = {});
+        if (!all[tab.id]) all[tab.id] = this.chosenSetups(this.loadSetups(key), tab.setups);
+        this.renderSetupChips(`#${tab.id}-setups`, tab.setups, all[tab.id], key, next => {
+            all[tab.id] = next;
+            this.renderBucketTab(tab);
+        });
+        const shown = tab.setups.filter(s => all[tab.id].has(s));
+        const table = this.bucketTableRows(tab, shown);
+        $(`#${tab.id}-table`).html(this.tableHtml(`${tab.id}-buckets-table`, table.columns, table.body));
+        $(`#${tab.id}-buckets-table`).bootstrapTable();
+        $(`#${tab.id}-cards`).html(this.bucketCardsHtml(tab, shown, window.page, window.url_prefix));
     },
 
     renderCoverage() {
@@ -411,10 +479,14 @@ const Analyze = {
         if (!coverage || $('#coverage-matrix').length === 0) return;
         const page = window.page;
         const setups = this.setupsOf(coverage.rows);
+        const key = this.coverageSetupsKey(window.metadata.id);
         if (this.state.setups === null) {
-            this.state.setups = this.chosenSetups(this.loadSetups(window.metadata.id), setups);
+            this.state.setups = this.chosenSetups(this.loadSetups(key), setups);
         }
-        this.renderSetupChips(setups);
+        this.renderSetupChips('#coverage-setups', setups, this.state.setups, key, next => {
+            this.state.setups = next;
+            this.renderCoverage();
+        });
 
         const rows = coverage.rows.filter(r => this.state.setups.has(r.setup_id));
         const columns = coverage.annotators.map(key => this.columnOf(page.annotators, key));
@@ -462,6 +534,7 @@ $(document).ready(function () {
         Analyze.renderSliders();
         Analyze.renderAnnotators();
         Analyze.renderCoverage();
+        Analyze.renderCustomTabs();
         $('#coverage-transpose').on('click', () => {
             Analyze.state.transposed = !Analyze.state.transposed;
             Analyze.renderCoverage();

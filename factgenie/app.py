@@ -26,6 +26,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import factgenie.access as access
 import factgenie.analysis as analysis
+import factgenie.analyze_tabs as analyze_tabs
 import factgenie.annotation_tables as annotation_tables
 import factgenie.annotator_stats as annotator_stats
 import factgenie.annotators as annotators
@@ -245,6 +246,11 @@ def analyze_detail(campaign_id):
         tabs.append("annotators")
     if statistics.get("coverage"):
         tabs.append("coverage")
+    # the extra tabs of the config come after the built-in ones
+    custom_tabs = analyze_tabs.custom_tabs(analysis.select_annotators(tables, selected), config)
+    if custom_tabs:
+        statistics["custom_tabs"] = custom_tabs
+        tabs += [t["id"] for t in custom_tabs]
 
     return render_template(
         "pages/analyze_detail.html",

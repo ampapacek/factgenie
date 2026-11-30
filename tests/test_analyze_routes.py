@@ -193,3 +193,65 @@ def test_slider_rows_carry_previews_and_coverage_has_no_annotator_id(setup):
 
 def test_hidden_campaign_is_a_404(setup):
     assert setup.get("/analyze/detail/unknown").status_code == 404
+
+
+RAG_CATEGORIES = [{"name": "Missing", "color": "red", "reason_presets": [{"label": "Not in Seafile", "code": "S"}]}]
+RAG_TAB = {"title": "RAG <errors>", "type": "buckets", "buckets": [{"label": "Collection", "all_of": ["S"]}]}
+
+
+def rag_campaign(tmp_path, monkeypatch, tabs):
+    spans = [{"type": 0, "start": 0, "text": "gap", "reason": "", "reason_presets": ["S"]}]
+    campaign = make_campaign(
+        tmp_path / "rag",
+        [record(0, REAL_IDS[0], annotations=spans), record(1, REAL_IDS[1], annotations=spans)],
+        categories=RAG_CATEGORIES,
+    )
+    campaign.metadata["config"]["analyze_tabs"] = tabs
+    monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaign if campaign_id == "rag" else None)
+    return campaign
+
+
+def statistics_of(html):
+    import json
+
+    return json.loads(re.search(r"window\.statistics = (\{.*\});", html).group(1))
+
+
+def test_without_analyze_tabs_only_the_built_in_tabs(setup):
+    login(setup)
+    html = setup.get("/analyze/detail/human").get_data(as_text=True)
+    assert not any(t.startswith("custom-") for t in page_of(html)["tabs"])
+    assert "custom_tabs" not in statistics_of(html)
+
+
+def test_custom_tab_comes_after_the_built_in_ones_and_opens_by_url(setup, tmp_path, monkeypatch):
+    rag_campaign(tmp_path, monkeypatch, [RAG_TAB])
+    login(setup)
+    html = setup.get("/analyze/detail/rag?tab=custom-1").get_data(as_text=True)
+    page = page_of(html)
+    assert page["tabs"] == ["spans", "annotators", "coverage", "custom-1"] and page["tab"] == "custom-1"
+    assert re.search(r'class="nav-link active" id="tab-custom-1"', html)
+    assert "RAG &lt;errors&gt;" in html and "RAG <errors>" not in html.split("<script>")[0]
+    tab = statistics_of(html)["custom_tabs"][0]
+    assert tab["buckets"][0]["counts"] == {"s1": {"items": 2, "outputs": 2}}
+    # the annotator filter narrows the tab
+    html = setup.get("/analyze/detail/rag?tab=custom-1&annotator=a1").get_data(as_text=True)
+    assert statistics_of(html)["custom_tabs"][0]["buckets"][0]["counts"]["s1"]["items"] == 1
+
+
+def test_hand_broken_tab_config_shows_a_warning(setup, tmp_path, monkeypatch):
+    broken = {**RAG_TAB, "buckets": [{"label": "Collection", "all_of": ["Gone"]}]}
+    rag_campaign(tmp_path, monkeypatch, [broken])
+    response = setup.get("/analyze/detail/rag?tab=custom-1")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "unknown code &#39;Gone&#39;" in html and "custom-tab-warnings" in html
+    assert "No span or list item carries a code of this tab." in html
+
+
+def test_custom_tab_has_no_real_annotator_id_for_a_public_viewer(setup, tmp_path, monkeypatch):
+    rag_campaign(tmp_path, monkeypatch, [RAG_TAB])
+    html = setup.get("/analyze/detail/rag?tab=custom-1").get_data(as_text=True)
+    assert "custom-1" in page_of(html)["tabs"]
+    for real_id in REAL_IDS:
+        assert real_id not in html
