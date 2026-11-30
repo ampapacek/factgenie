@@ -109,6 +109,14 @@
       </li>
       {% endif %}
       {% endfor %}
+      {% for custom in statistics.custom_tabs or [] %}
+      <li class="nav-item" role="presentation">
+        <a class="nav-link {% if custom.id == page.tab %}active{% endif %}" id="tab-{{ custom.id }}"
+          data-bs-toggle="pill" href="#pane-{{ custom.id }}" role="tab" aria-controls="pane-{{ custom.id }}"><img
+            src="{{ host_prefix }}/static/img/stats/stats-full.png" height="30px"
+            class="heading-img-inline">{{ custom.title }}</a>
+      </li>
+      {% endfor %}
     </ul>
 
     <div class="tab-content mt-4" id="analyze-tab-content">
@@ -231,6 +239,30 @@
         <div id="coverage-matrix" class="cov-wrap"></div>
       </div>
       {% endif %}
+
+      {# The extra tabs of the campaign config (`analyze_tabs`); analyze.js fills the setup chips, table and cards. #}
+      {% for custom in statistics.custom_tabs or [] %}
+      <div class="tab-pane mb-5 fade {% if page.tab == custom.id %}show active{% endif %}" id="pane-{{ custom.id }}"
+        role="tabpanel" aria-labelledby="tab-{{ custom.id }}">
+        {% if custom.warnings %}
+        <div class="alert alert-warning custom-tab-warnings" role="alert">
+          The config of this tab has problems; it shows what it can.
+          <ul class="mb-0">{% for warning in custom.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+        </div>
+        {% endif %}
+        {{ filter_block(custom.id) }}
+        {% if page.none_selected %}
+        <div class="alert alert-info" role="alert">No annotator selected.</div>
+        {% elif custom.empty %}
+        <div class="alert alert-info" role="alert">No span or list item carries a code of this tab.</div>
+        {% else %}
+        <div id="{{ custom.id }}-setups" class="d-flex flex-wrap gap-1 mb-2"></div>
+        <div id="{{ custom.id }}-table"></div>
+        <h5 class="mt-4">Items</h5>
+        <div id="{{ custom.id }}-cards"></div>
+        {% endif %}
+      </div>
+      {% endfor %}
     </div>
   </div>
 

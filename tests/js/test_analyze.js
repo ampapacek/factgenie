@@ -159,4 +159,61 @@ test('transposed, the annotators are the rows', () => {
     assertEqual($('#coverage-table tbody tr:eq(0) td').length, 2);
 });
 
+const bucketTab = {
+    id: 'custom-1', title: 'RAG', type: 'buckets', warnings: [], setups: ['s1', 's2'], empty: false,
+    buckets: [
+        {
+            label: 'Collection', short: 'Seafile', description: 'Not <collected>.', unclassified: false,
+            counts: { s1: { items: 3, outputs: 2 }, s2: { items: 1, outputs: 1 } },
+            entries: [
+                { dataset: 'd', split: 'test', setup_id: 's1', example_idx: 0, annotator_key: 'a1', items: [{ kind: 'span', source: 'Missing', text: 'one', detail: 'Not in Seafile' }] },
+                { dataset: 'd', split: 'test', setup_id: 's2', example_idx: 3, annotator_key: 'a2', items: [{ kind: 'item', source: 'List', text: 'two', detail: 'Top 10: Ano' }] },
+            ],
+        },
+        { label: 'Unclassified', short: '', description: '', unclassified: true, counts: { s1: { items: 0, outputs: 0 }, s2: { items: 0, outputs: 0 } }, entries: [] },
+    ],
+};
+
+function mountBucketTab() {
+    mountPage();
+    $('#analyze-page').append('<div id="custom-1-setups"></div><div id="custom-1-table"></div><div id="custom-1-cards"></div>');
+    window.statistics.custom_tabs = [bucketTab];
+    Analyze.state.tabSetups = {};
+}
+
+test('a bucket tab has a column per shown setup and the description', () => {
+    mountBucketTab();
+    Analyze.renderCustomTabs();
+    const headers = $('#custom-1-table thead th').map((_, el) => $(el).text().trim()).get();
+    assertEqual(headers, ['Bucket', 's1', 's2', 'Description']);
+    const cells = $('#custom-1-table tbody tr:first td').map((_, el) => $(el).text().trim()).get();
+    assertEqual(cells, ['Collection Seafile', '3 in 2 outputs', '1 in 1 output', 'Not <collected>.']);
+    assertEqual($('#custom-1-setups button').length, 2);
+    assertEqual($('#custom-1-cards .bucket-entry').length, 2);
+});
+
+test('the setup chips of a bucket tab hide columns and entries, and leave the coverage choice alone', () => {
+    mountBucketTab();
+    Analyze.renderCoverage();
+    Analyze.renderCustomTabs();
+    $('#custom-1-setups button:eq(1)').trigger('click');
+    assertEqual($('#custom-1-table thead th').map((_, el) => $(el).text().trim()).get(), ['Bucket', 's1', 'Description']);
+    assertEqual($('#custom-1-cards .bucket-entry').length, 1);
+    assertEqual([...Analyze.state.setups], ['s1', 's2']);
+    assertEqual(Analyze.tabSetupsKey('camp', 'custom-2'), 'analyze-tab-setups-camp-2');
+    assertEqual(Analyze.coverageSetupsKey('camp'), 'analyze-coverage-setups-camp');
+});
+
+test('an entry names the output and the annotator by alias and links to Browse with the annotator filter', () => {
+    mountBucketTab();
+    Analyze.renderCustomTabs();
+    const entry = $('#custom-1-cards .bucket-entry:first');
+    if (!entry.text().includes('story 0')) throw new Error(entry.text());
+    assertEqual(entry.find('.bucket-annotator').text(), 'Annotator 1');
+    if ($('#custom-1-cards').html().includes('real.')) throw new Error('a real ID is in the cards');
+    const href = entry.find('a').attr('href');
+    assertEqual(filtersOf(href).conditions.map(c => c.value), ['camp/a1']);
+    if (!href.includes('example_idx=0') || !href.includes('setup_id=s1')) throw new Error(href);
+});
+
 finish();

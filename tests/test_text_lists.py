@@ -116,7 +116,7 @@ def group(**changes):
         ),
         (
             [{"label": "L", "choice_groups": [group(options=[{"label": "A", "code": " "}, "B"])]}],
-            "text_lists[0].choice_groups[0].options[0].code: must be a non-empty string or null",
+            "text_lists[0].choice_groups[0].options[0].code: must be a non-empty string without a line break",
         ),
         (
             [{"label": "L", "choice_groups": [group(options=[3])]}],

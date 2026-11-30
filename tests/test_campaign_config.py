@@ -187,6 +187,8 @@ def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
             "save_mode": "batch",
             "text_lists": [],
         }
+    if mode in ("crowdsourcing", "llm_eval"):
+        expected = {**expected, "analyze_tabs": []}
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
     assert warnings == []  # `purpose` and llm_gen's `annotationOverlapAllowed` are ignored silently
 
@@ -426,6 +428,7 @@ def test_llm_subset():
         "options": UPSTREAM_C["options"],
         "sliders": UPSTREAM_C["sliders"],
         "text_fields": UPSTREAM_C["text_fields"],
+        "analyze_tabs": [],
     }
     assert left_out == ["annotation_span_categories[0].shortcut: not used by LLM evaluation"]
 
@@ -494,8 +497,8 @@ def test_reason_presets_accepted():
 @pytest.mark.parametrize(
     "presets, problem",
     [
-        ([{"label": "A", "code": "a b"}], "[0].code: must be a non-empty string without whitespace"),
-        ([{"label": "A", "code": "a[1]"}], "[0].code: must be a non-empty string without whitespace"),
+        ([{"label": "A", "code": "a\nb"}], "[0].code: must be a non-empty string without a line break"),
+        ([{"label": "A", "code": "  "}], "[0].code: must be a non-empty string without a line break"),
         ([{"label": "A", "code": "x"}, {"label": "B", "code": "x"}], "[1]: code 'x' is already used by"),
         ([{"label": "A"}, {"label": "B", "code": "A"}], "[1]: code 'A' is already used by"),
         ([{"label": "A", "group": "two words"}], "[0].group: must be an identifier"),
@@ -508,6 +511,40 @@ def test_reason_presets_rejected(presets, problem):
     problems = problems_of(stored_c(annotation_span_categories=[category]), "crowdsourcing")
     assert len(problems) == 1
     assert problems[0].startswith("annotation_span_categories[0].reason_presets" + problem)
+
+
+def test_codes_may_have_spaces_and_brackets_and_are_trimmed():
+    presets = [{"label": "A", "code": " Top 10 [x] "}, {"label": "B", "code": "NotInTop10"}]
+    category = {**CATEGORY, "reason_presets": presets}
+    out = normalize(stored_c(annotation_span_categories=[category]), "crowdsourcing")
+    assert [p["code"] for p in out["annotation_span_categories"][0]["reason_presets"]] == ["Top 10 [x]", "NotInTop10"]
+
+
+def test_list_answer_code_defaults_to_group_and_answer_label():
+    group = {"label": "Top 10", "options": [{"label": "Ano", "code": None}, {"label": "Ne", "code": "NotInTop10"}]}
+    assert cc.list_answer_code(group, group["options"][0]) == "Top 10=Ano"
+    assert cc.list_answer_code(group, group["options"][1]) == "NotInTop10"
+    assert cc.list_answer_code("Top 10", "Ano") == "Top 10=Ano"
+
+
+def test_campaign_codes_collects_presets_and_list_answers():
+    config = {
+        "annotation_span_categories": [
+            {**CATEGORY, "reason_presets": [{"label": "Typo"}, {"label": "Wrong number", "code": "num"}]},
+            CATEGORY,
+        ],
+        "text_lists": [
+            {
+                "label": "L",
+                "choice_groups": [
+                    {"label": "Top 10", "options": [{"label": "Ano", "code": None}, {"label": "Ne", "code": "N"}]},
+                    {"label": "G", "options": ["X"]},
+                ],
+            }
+        ],
+    }
+    assert cc.campaign_codes(config) == {"Typo", "num", "Top 10=Ano", "N", "G=X"}
+    assert cc.campaign_codes({}) == set()
 
 
 def test_llm_subset_drops_skip_and_presets():
@@ -609,3 +646,93 @@ def test_save_mode_from_form_and_complete():
     assert complete({"service": "local"}, "crowdsourcing")["save_mode"] == "batch"
     with pytest.raises(ConfigError):
         from_form({**FORM_C, "saveMode": "bogus"}, "crowdsourcing")
+
+
+# -----------------
+# analyze_tabs
+# -----------------
+
+CODED_CATEGORY = {**CATEGORY, "reason_presets": [{"label": "Not in Seafile", "code": "NotInSeafile"}, {"label": "X"}]}
+CODED_LIST = {
+    "label": "Missing",
+    "choice_groups": [{"label": "Top 10", "options": [{"label": "Ano", "code": None}, {"label": "Ne", "code": "N"}]}],
+}
+
+
+def tab(**changes):
+    out = {"title": "RAG", "type": "buckets", "buckets": [{"label": "Seafile", "all_of": ["NotInSeafile"]}]}
+    out.update(changes)
+    return out
+
+
+def coded_c(*tabs):
+    return stored_c(annotation_span_categories=[CODED_CATEGORY], text_lists=[CODED_LIST], analyze_tabs=list(tabs))
+
+
+def test_analyze_tabs_accepted_with_codes_trimmed():
+    bucket = {"label": "B", "short": "b", "description": "d", "all_of": [" NotInSeafile "], "any_of": ["Top 10=Ano"]}
+    config = coded_c(tab(categories=["Wrong"], lists=["Missing"], buckets=[bucket], unclassified="Rest"))
+    out = normalize(config, "crowdsourcing")
+    assert out["analyze_tabs"][0]["buckets"][0]["all_of"] == ["NotInSeafile"]
+    assert cc.analyze_tab_problems(out) == []
+    assert normalize(stored_c(), "crowdsourcing")["analyze_tabs"] == []
+
+
+@pytest.mark.parametrize(
+    "tabs, problem",
+    [
+        ([tab(type="pie")], "analyze_tabs[0].type: unknown type 'pie' (known: buckets)"),
+        ([tab(), tab()], "analyze_tabs: title 'RAG' is used twice"),
+        ([tab(categories=["Nope"])], "analyze_tabs[0].categories: 'Nope' is not a span category of the campaign"),
+        ([tab(lists=["Nope"])], "analyze_tabs[0].lists: 'Nope' is not a text list of the campaign"),
+        ([tab(buckets=[])], "analyze_tabs[0].buckets: needs at least one bucket"),
+        (
+            [tab(buckets=[{"label": "A", "all_of": ["N"]}, {"label": "A", "any_of": ["N"]}])],
+            "analyze_tabs[0].buckets: label 'A' is used twice",
+        ),
+        ([tab(buckets=[{"label": "A", "all_of": []}])], "analyze_tabs[0].buckets[0]: needs a code in all_of or any_of"),
+        (
+            [tab(buckets=[{"label": "A", "all_of": ["NotInTop1O"]}])],
+            "analyze_tabs[0].buckets[0].all_of: unknown code 'NotInTop1O'",
+        ),
+        ([tab(buckets=[{"label": "A", "any_of": ["Top 10=Maybe"]}])], "analyze_tabs[0].buckets[0].any_of: unknown"),
+        ([{"title": "T", "type": "buckets"}], "analyze_tabs[0].buckets: required"),
+        (
+            [tab(buckets=[{"label": "A", "all_of": ["a\nb"]}])],
+            "analyze_tabs[0].buckets[0].all_of[0]: must be a non-empty",
+        ),
+        ("RAG", "analyze_tabs: must be a list"),
+    ],
+)
+def test_analyze_tabs_rejected(tabs, problem):
+    config = stored_c(annotation_span_categories=[CODED_CATEGORY], text_lists=[CODED_LIST], analyze_tabs=tabs)
+    problems = problems_of(config, "crowdsourcing")
+    assert len(problems) == 1, problems
+    assert problems[0].startswith(problem)
+
+
+def test_analyze_tab_problems_of_a_hand_broken_config_never_raise():
+    problems = cc.analyze_tab_problems({"analyze_tabs": [3, {"title": "T", "type": "buckets", "buckets": "x"}]})
+    assert problems == ["analyze_tabs[0]: must be a mapping", "analyze_tabs[1].buckets: must be a list"]
+    assert cc.analyze_tab_problems(None) == []
+    assert cc.analyze_tab_problems({"analyze_tabs": None}) == []
+    broken = {"analyze_tabs": [tab(buckets=[{"label": "A", "all_of": ["Gone"]}])]}
+    assert cc.analyze_tab_problems(broken) == ["analyze_tabs[0].buckets[0].all_of: unknown code 'Gone'"]
+
+
+def test_analyze_tabs_survive_the_form_and_an_unknown_code_blocks_it():
+    tabs = [tab(buckets=[{"label": "A", "all_of": ["Typo"]}])]
+    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    form = {**FORM_C, "annotationSpanCategories": [category]}
+    assert from_form(copy.deepcopy(form), "crowdsourcing", {"analyze_tabs": tabs})["analyze_tabs"] == tabs
+    with pytest.raises(ConfigError, match="unknown code 'Typo'"):
+        from_form(copy.deepcopy(FORM_C), "crowdsourcing", {"analyze_tabs": tabs})
+
+
+def test_analyze_tabs_go_to_an_llm_config():
+    config = normalize(coded_c(tab()), "crowdsourcing")
+    subset, _ = llm_subset(config)
+    assert subset["analyze_tabs"] == [tab()]
+    # the LLM categories lose their presets in the subset, so the code is unknown there
+    with pytest.raises(ConfigError, match="unknown code 'NotInSeafile'"):
+        normalize({**copy.deepcopy(UPSTREAM_E), **subset}, "llm_eval")
