@@ -13,6 +13,7 @@ camelCase, and `from_form` is the one place that translates it.
 - `dataset_rendering(dataset_config, warnings=None)`: the rendering keys of a `datasets.yml` entry.
 - `preset_code(preset)`, `preset_problems(category, codes)`: reason presets of a category and the codes on a span.
 - `list_answer_code(group, option)`, `campaign_codes(config)`: the code of a text list answer; every code of a campaign.
+- `analyze_tab_problems(config)`: what is wrong with the extra Analyze tabs of a config (also run by `normalize`).
 
 `from_form` and `normalize` collect every problem and raise one `ConfigError`. Unknown keys are not problems: they
 are kept (or ignored, for a form key) and reported as "<path>: unknown key" in the optional `warnings` list.
@@ -476,6 +477,76 @@ def _categories(value, path, report):
     return value
 
 
+# The types of an extra Analyze tab (`analyze_tabs.TYPES` computes each).
+ANALYZE_TAB_TYPES = ("buckets",)
+
+_bucket = _element(
+    {
+        "label": (_non_empty_string, True),
+        "short": (_string, False),
+        "description": (_string, False),
+        "all_of": (_list_of(_code), False),
+        "any_of": (_list_of(_code), False),
+    }
+)
+_analyze_tab = _element(
+    {
+        "title": (_non_empty_string, True),
+        "type": (_non_empty_string, True),
+        "categories": (_string_list, False),
+        "lists": (_string_list, False),
+        "buckets": (_list_of(_bucket), True),
+        "unclassified": (_non_empty_string, False),
+    }
+)
+_analyze_tabs = _list_of(_analyze_tab)
+
+
+def analyze_tab_problems(config):
+    """
+    Problems of the `analyze_tabs` of a config against the rest of it, as "<path>: <message>": an unknown type, a
+    category or list the campaign does not have, a duplicate title or bucket label, a tab without buckets, a bucket
+    without rules, a code that no preset and no list answer of the campaign has. Shape errors are left to
+    `normalize`; a value of the wrong shape is skipped here. Empty when fine.
+    """
+    config = config if isinstance(config, dict) else {}
+    report = _Report(None)
+    tabs = config.get("analyze_tabs")
+    if not isinstance(tabs, list):
+        return []
+    codes = campaign_codes(config)
+    categories = {c.get("name") for c in _dicts(config.get("annotation_span_categories"))}
+    lists = {t.get("label") for t in _dicts(config.get("text_lists"))}
+    _duplicates([t.get("title") for t in _dicts(tabs)], "analyze_tabs", "title", report)
+    for i, tab in enumerate(tabs):
+        if not isinstance(tab, dict):
+            continue
+        path = f"analyze_tabs[{i}]"
+        if isinstance(tab.get("type"), str) and tab["type"] not in ANALYZE_TAB_TYPES:
+            report.problem(f"{path}.type", f"unknown type {tab['type']!r} (known: {', '.join(ANALYZE_TAB_TYPES)})")
+        for key, known, what in (("categories", categories, "span category"), ("lists", lists, "text list")):
+            for name in tab.get(key) if isinstance(tab.get(key), list) else []:
+                if name not in known:
+                    report.problem(f"{path}.{key}", f"{name!r} is not a {what} of the campaign")
+        buckets = tab.get("buckets")
+        if not isinstance(buckets, list):
+            continue
+        if not buckets:
+            report.problem(f"{path}.buckets", "needs at least one bucket")
+        _duplicates([b.get("label") for b in _dicts(buckets)], f"{path}.buckets", "label", report)
+        for j, bucket in enumerate(buckets):
+            if not isinstance(bucket, dict):
+                continue
+            rules = [(key, bucket.get(key)) for key in ("all_of", "any_of") if isinstance(bucket.get(key), list)]
+            if not any(values for _, values in rules):
+                report.problem(f"{path}.buckets[{j}]", "needs a code in all_of or any_of")
+            for key, values in rules:
+                for code in values:
+                    if code not in codes:
+                        report.problem(f"{path}.buckets[{j}].{key}", f"unknown code {code!r}")
+    return report.problems
+
+
 def _view_width(value, path, report):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 100:
         report.problem(path, f"must be a number above 0 and below 100 ({value!r})")
@@ -638,6 +709,7 @@ _ROWS = [
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
     Key("skip", "skip", C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option", form_parse=_form_skip),
     Key("span_matching", None, E, _one_of(("exact", "normalized", "fuzzy")), "exact", "YAML only"),
+    Key("analyze_tabs", None, CE, _analyze_tabs, [], "YAML only; extra Analyze tabs"),
     Key(
         "additional_context_sources",
         None,
@@ -703,6 +775,9 @@ def _normalize(config, report):
             out[row.name] = copy.deepcopy(default)
 
     _presets_without_reason(out, report)
+    # the tabs are checked against the rest of the config once their shape is right
+    if not any(p.startswith("analyze_tabs") for p in report.problems):
+        report.problems.extend(analyze_tab_problems(out))
     return out
 
 
