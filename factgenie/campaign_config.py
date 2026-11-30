@@ -506,14 +506,16 @@ def analyze_tab_problems(config):
     """
     Problems of the `analyze_tabs` of a config against the rest of it, as "<path>: <message>": an unknown type, a
     category or list the campaign does not have, a duplicate title or bucket label, a tab without buckets, a bucket
-    without rules, a code that no preset and no list answer of the campaign has. Shape errors are left to
-    `normalize`; a value of the wrong shape is skipped here. Empty when fine.
+    without rules, a code that no preset and no list answer of the campaign has. A tab list of the wrong shape (as a
+    hand-edited `metadata.json` may have) gives only its shape problems. Empty when fine; never raises.
     """
     config = config if isinstance(config, dict) else {}
     report = _Report(None)
-    tabs = config.get("analyze_tabs")
-    if not isinstance(tabs, list):
+    if config.get("analyze_tabs") is None:
         return []
+    tabs = _analyze_tabs(config["analyze_tabs"], "analyze_tabs", report)
+    if report.problems:
+        return report.problems
     codes = campaign_codes(config)
     categories = {c.get("name") for c in _dicts(config.get("annotation_span_categories"))}
     lists = {t.get("label") for t in _dicts(config.get("text_lists"))}

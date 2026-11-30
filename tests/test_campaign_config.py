@@ -712,8 +712,10 @@ def test_analyze_tabs_rejected(tabs, problem):
 
 
 def test_analyze_tab_problems_of_a_hand_broken_config_never_raise():
-    assert cc.analyze_tab_problems({"analyze_tabs": [3, {"buckets": "x"}, {"type": 1, "buckets": [None]}]}) == []
+    problems = cc.analyze_tab_problems({"analyze_tabs": [3, {"title": "T", "type": "buckets", "buckets": "x"}]})
+    assert problems == ["analyze_tabs[0]: must be a mapping", "analyze_tabs[1].buckets: must be a list"]
     assert cc.analyze_tab_problems(None) == []
+    assert cc.analyze_tab_problems({"analyze_tabs": None}) == []
     broken = {"analyze_tabs": [tab(buckets=[{"label": "A", "all_of": ["Gone"]}])]}
     assert cc.analyze_tab_problems(broken) == ["analyze_tabs[0].buckets[0].all_of: unknown code 'Gone'"]
 
