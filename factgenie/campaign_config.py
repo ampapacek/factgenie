@@ -12,6 +12,7 @@ camelCase, and `from_form` is the one place that translates it.
 - `llm_subset(config)`: the part of a crowdsourcing config an LLM evaluation campaign can use.
 - `dataset_rendering(dataset_config, warnings=None)`: the rendering keys of a `datasets.yml` entry.
 - `preset_code(preset)`, `preset_problems(category, codes)`: reason presets of a category and the codes on a span.
+- `list_answer_code(group, option)`, `campaign_codes(config)`: the code of a text list answer; every code of a campaign.
 
 `from_form` and `normalize` collect every problem and raise one `ConfigError`. Unknown keys are not problems: they
 are kept (or ignored, for a form key) and reported as "<path>: unknown key" in the optional `warnings` list.
@@ -233,13 +234,15 @@ def _identifier(value, path, report):
     return value
 
 
-def _preset_code(value, path, report):
-    if not isinstance(value, str) or not value or any(c.isspace() or c in "[]" for c in value):
-        report.problem(path, f"must be a non-empty string without whitespace and square brackets ({value!r})")
-    return value
+def _code(value, path, report):
+    """A code: any non-empty text without a line break, stored trimmed; codes are compared exactly."""
+    if not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value:
+        report.problem(path, f"must be a non-empty string without a line break ({value!r})")
+        return value
+    return value.strip()
 
 
-_preset = _element({"label": (_non_empty_string, True), "code": (_preset_code, False), "group": (_identifier, False)})
+_preset = _element({"label": (_non_empty_string, True), "code": (_code, False), "group": (_identifier, False)})
 
 
 def _reason_presets(value, path, report):
@@ -349,16 +352,47 @@ def _duplicates(labels, path, what, report):
         seen.add(label)
 
 
+def _code_or_null(value, path, report):
+    return value if value is None else _code(value, path, report)
+
+
 def _list_option(value, path, report):
     """An option of a choice group: a label, or {label, code}."""
     if isinstance(value, str):
         value = {"label": value}
-    out = _element({"label": (_non_empty_string, True), "code": (_text_or_null, False)})(value, path, report)
+    out = _element({"label": (_non_empty_string, True), "code": (_code_or_null, False)})(value, path, report)
     if isinstance(out, dict):
         out.setdefault("code", None)
-        if isinstance(out["code"], str) and not out["code"].strip():
-            report.problem(f"{path}.code", "must be a non-empty string or null")
     return out
+
+
+def list_answer_code(group, option):
+    """The code a list item carries when this answer is chosen: the option's `code`, else "<group label>=<option label>".
+    `group` is a choice group (or its label), `option` one of its options (a mapping or a label)."""
+    group_label = group.get("label") if isinstance(group, dict) else group
+    if isinstance(option, dict):
+        if option.get("code"):
+            return option["code"]
+        option = option.get("label")
+    return f"{group_label}={option}"
+
+
+def _dicts(value):
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def campaign_codes(config):
+    """Every code an item of the campaign can carry: the preset codes of every span category and the answer codes of
+    every choice group of every text list (the default code where an answer has none)."""
+    config = config if isinstance(config, dict) else {}
+    codes = set()
+    for category in _dicts(config.get("annotation_span_categories")):
+        codes.update(preset_code(p) for p in _dicts(category.get("reason_presets")) if preset_code(p))
+    for text_list in _dicts(config.get("text_lists")):
+        for group in _dicts(text_list.get("choice_groups")):
+            options = group.get("options") if isinstance(group.get("options"), list) else []
+            codes.update(list_answer_code(group, o) for o in options if isinstance(o, (dict, str)))
+    return codes
 
 
 def _choice_group(value, path, report):

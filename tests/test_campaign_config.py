@@ -494,8 +494,8 @@ def test_reason_presets_accepted():
 @pytest.mark.parametrize(
     "presets, problem",
     [
-        ([{"label": "A", "code": "a b"}], "[0].code: must be a non-empty string without whitespace"),
-        ([{"label": "A", "code": "a[1]"}], "[0].code: must be a non-empty string without whitespace"),
+        ([{"label": "A", "code": "a\nb"}], "[0].code: must be a non-empty string without a line break"),
+        ([{"label": "A", "code": "  "}], "[0].code: must be a non-empty string without a line break"),
         ([{"label": "A", "code": "x"}, {"label": "B", "code": "x"}], "[1]: code 'x' is already used by"),
         ([{"label": "A"}, {"label": "B", "code": "A"}], "[1]: code 'A' is already used by"),
         ([{"label": "A", "group": "two words"}], "[0].group: must be an identifier"),
@@ -508,6 +508,40 @@ def test_reason_presets_rejected(presets, problem):
     problems = problems_of(stored_c(annotation_span_categories=[category]), "crowdsourcing")
     assert len(problems) == 1
     assert problems[0].startswith("annotation_span_categories[0].reason_presets" + problem)
+
+
+def test_codes_may_have_spaces_and_brackets_and_are_trimmed():
+    presets = [{"label": "A", "code": " Top 10 [x] "}, {"label": "B", "code": "NotInTop10"}]
+    category = {**CATEGORY, "reason_presets": presets}
+    out = normalize(stored_c(annotation_span_categories=[category]), "crowdsourcing")
+    assert [p["code"] for p in out["annotation_span_categories"][0]["reason_presets"]] == ["Top 10 [x]", "NotInTop10"]
+
+
+def test_list_answer_code_defaults_to_group_and_answer_label():
+    group = {"label": "Top 10", "options": [{"label": "Ano", "code": None}, {"label": "Ne", "code": "NotInTop10"}]}
+    assert cc.list_answer_code(group, group["options"][0]) == "Top 10=Ano"
+    assert cc.list_answer_code(group, group["options"][1]) == "NotInTop10"
+    assert cc.list_answer_code("Top 10", "Ano") == "Top 10=Ano"
+
+
+def test_campaign_codes_collects_presets_and_list_answers():
+    config = {
+        "annotation_span_categories": [
+            {**CATEGORY, "reason_presets": [{"label": "Typo"}, {"label": "Wrong number", "code": "num"}]},
+            CATEGORY,
+        ],
+        "text_lists": [
+            {
+                "label": "L",
+                "choice_groups": [
+                    {"label": "Top 10", "options": [{"label": "Ano", "code": None}, {"label": "Ne", "code": "N"}]},
+                    {"label": "G", "options": ["X"]},
+                ],
+            }
+        ],
+    }
+    assert cc.campaign_codes(config) == {"Typo", "num", "Top 10=Ano", "N", "G=X"}
+    assert cc.campaign_codes({}) == set()
 
 
 def test_llm_subset_drops_skip_and_presets():
