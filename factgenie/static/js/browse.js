@@ -836,7 +836,9 @@ function updateDisplayedAnnotations() {
     // and a campaign takes a share of the row by the number of its columns shown
     $("#outputarea .output-campaign").each(function () {
         const shownBoxes = $(this).find(".output-box").toArray().filter((box) => box.style.display !== "none").length;
-        $(this).toggle(shownBoxes > 0).css("flex-grow", Math.max(shownBoxes, 1));
+        const n = Math.max(shownBoxes, 1);
+        // at least 18rem per column plus the gaps, the padding and the line, as #outputarea .output-box asks
+        $(this).toggle(shownBoxes > 0).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
     });
 
     restoreCollapsedStates();
