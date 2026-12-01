@@ -416,7 +416,13 @@ pre {
     cursor: help;
 }
 
-/* the campaign in the header of the one box of a campaign on a row */
+/* the campaign in the header of the one box of a campaign on a row (not .d-flex: its !important would beat hide()) */
+.box-campaign {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
 .box-campaign .campaign-heading {
     max-width: 12rem;
 }
