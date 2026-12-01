@@ -184,7 +184,7 @@ function createOutputBox(content, exampleLevelFields, column, setup_id) {
 
     const cardBody = $("<div>", { class: "card-body show", id: `out-${setup_id}-${domId}`, "aria-expanded": "true" });
     if (column !== null) {
-        const boxCampaign = $("<span>", { class: "box-campaign d-flex align-items-center gap-1" })
+        const boxCampaign = $("<span>", { class: "box-campaign" })
             .append(campaignHeading(column.campaign_id, ""), $("<span>", { class: "text-muted" }).text("\u203a"))
             .hide();
         const header = $("<div>", { class: "d-flex align-items-center flex-wrap gap-2" })
@@ -443,7 +443,8 @@ function setupLine(setup_id) {
             $("<i>", { class: "fa fa-chevron-down setup-line-chevron" }),
             $("<span>", { class: "output-setup-id fw-semibold" }).text(setup_id),
             $("<span>", { class: "setup-empty-note" }),
-            permalinkButton(setup_id, "original").addClass("ms-auto")
+            // a wrapper, as .permalink-btn clears its own margins
+            $("<span>", { class: "ms-auto" }).append(permalinkButton(setup_id, "original"))
         )
         .on("click", () => setSetupCollapsed(setup_id, !collapsed_setups.has(setup_id)));
 }
