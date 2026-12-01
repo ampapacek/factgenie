@@ -128,6 +128,12 @@ def _process_example(example_tuple, span_index, annotator_groups, metrics, match
     metrics["ref_count"] += example_ref_spans.shape[0]
     metrics["hyp_count"] += example_hyp_spans.shape[0]
 
+    # the lengths count on every example: a span the other side did not mark lowers precision or recall
+    for spans, key in ((example_ref_spans, "ref_length"), (example_hyp_spans, "hyp_length")):
+        for start, end, category in zip(spans["annotation_start"], spans["annotation_end"], spans["annotation_type"]):
+            metrics[key] += end - start
+            metrics["categories"][category][key] += end - start
+
     if not example_ref_spans.empty and not example_hyp_spans.empty:
         metrics = _process_overlaps_for_example(example_hyp_spans, example_ref_spans, metrics, match_mode)
 
@@ -139,35 +145,25 @@ def _process_overlaps_for_example(example_hyp_spans, example_ref_spans, metrics,
     # Track position pairs that have been matched to avoid double counting
     matched_pairs = set()  # Will store (hyp_pos, ref_id) pairs
 
-    # First, calculate all reference span lengths for metrics
-    for _, ref_row in example_ref_spans.iterrows():
-        ref_start = ref_row["annotation_start"]
-        ref_end = ref_row["annotation_end"]
-        ref_type = ref_row["annotation_type"]
-        ref_length = ref_end - ref_start
-
-        metrics["ref_length"] += ref_length
-        metrics["categories"][ref_type]["ref_length"] += ref_length
+    # plain tuples: iterrows inside the position loop made long spans very slow
+    refs = list(
+        zip(
+            example_ref_spans.index,
+            example_ref_spans["annotation_start"],
+            example_ref_spans["annotation_end"],
+            example_ref_spans["annotation_type"],
+        )
+    )
+    hyps = zip(
+        example_hyp_spans["annotation_start"], example_hyp_spans["annotation_end"], example_hyp_spans["annotation_type"]
+    )
 
     # Process each hypothesis span
-    for _, hyp_row in example_hyp_spans.iterrows():
-        hyp_start = hyp_row["annotation_start"]
-        hyp_end = hyp_row["annotation_end"]
-        hyp_type = hyp_row["annotation_type"]
-        hyp_length = hyp_end - hyp_start
-
-        # Update hypothesis length metrics
-        metrics["hyp_length"] += hyp_length
-        metrics["categories"][hyp_type]["hyp_length"] += hyp_length
-
+    for hyp_start, hyp_end, hyp_type in hyps:
         # For each position in the hypothesis span, try to find a matching reference position
         for hyp_pos in range(hyp_start, hyp_end):
             # Check all reference spans for potential matches at this position
-            for ref_id, ref_row in example_ref_spans.iterrows():
-                ref_start = ref_row["annotation_start"]
-                ref_end = ref_row["annotation_end"]
-                ref_type = ref_row["annotation_type"]
-
+            for ref_id, ref_start, ref_end, ref_type in refs:
                 # Check if this reference span covers this position
                 if ref_start <= hyp_pos < ref_end:
                     # For hard mode, categories must match

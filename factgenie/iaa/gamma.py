@@ -167,9 +167,9 @@ def _process_example_gamma(
 
 
 def compute_gamma_scores(
-    span_index, annotator_groups, example_list, alpha, beta, delta_empty, soft_gamma, save_plots_dir
+    span_index, annotator_groups, example_list, alpha, beta, delta_empty, soft_gamma, save_plots_dir, progress=True
 ):
-    """Compute gamma agreement score for the given examples."""
+    """Compute gamma agreement score for the given examples. `progress=False` hides the progress bar (web pages)."""
 
     # Import heavy dependencies here to avoid loading them if not needed
     # or if function exits early.
@@ -206,7 +206,7 @@ def compute_gamma_scores(
 
     logger.info(f"Computing gamma scores over {len(example_list)} examples.")
 
-    pbar = tqdm(total=len(example_list), desc="Computing gamma score")
+    pbar = tqdm(total=len(example_list), desc="Computing gamma score", disable=not progress)
 
     # Store original logging level to restore it later
     original_logging_level = logging.getLogger().getEffectiveLevel()
