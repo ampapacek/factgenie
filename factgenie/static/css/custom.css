@@ -383,14 +383,8 @@ pre {
     min-width: 0;
 }
 
-/* a campaign block with no box, only the names of annotators with nothing on this output: as narrow as its text */
-#outputarea .output-campaign.output-campaign-empty {
-    flex: 0 1 auto;
-    max-width: 18rem;
-}
-
-#outputarea .output-campaign.output-campaign-empty .output-campaign-heading {
-    flex-wrap: wrap;
+.setup-empty-note {
+    margin-bottom: 0.25rem;
 }
 
 /* a collapsed setup: its row hides and one line stands for it */

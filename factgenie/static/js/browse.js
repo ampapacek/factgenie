@@ -336,6 +336,8 @@ function createOutputBoxes(generated_outputs) {
             .on("click", () => setSetupCollapsed(setup_id, false))
             .hide()
             .appendTo("#outputarea");
+        // the selected annotators of campaigns with nothing at all on this output, in one line above the row
+        $("<div>", { class: "setup-empty-note small text-muted" }).attr("data-setup-id", setup_id).hide().appendTo("#outputarea");
         var groupDiv = $('<div>', { class: `output-group box-${output.setup_id} d-inline-flex gap-2` }).attr("data-setup-id", setup_id);
         groupDiv.appendTo("#outputarea");
 
@@ -375,11 +377,13 @@ function createOutputBoxes(generated_outputs) {
 }
 
 // The campaign blocks of every output row after a selection change. A block shows when one of its columns has a box
-// here or when a selected annotator has nothing on this output (its heading then names them); it takes a share of
-// the row by its number of boxes, at least 18rem each plus the gaps, the padding and the line, as
-// #outputarea .output-box asks. A block with only names is as narrow as its heading.
+// here; selected annotators of it with nothing on this output are named in its heading. A campaign whose selected
+// annotators have nothing at all on this output has no block: they are named in one line above the row. A block
+// takes a share of the row by its number of boxes, at least 18rem each plus the gaps, the padding and the line, as
+// #outputarea .output-box asks.
 function updateCampaignBlocks(shownIds) {
     const selected = new Set(shownIds ?? AnnotatorColumns.shownColumnIds(Array.from(current_columns.values()), selected_columns, campaignChoice));
+    const rowNotes = new Map();
     $("#outputarea .output-campaign").each(function () {
         const boxes = $(this).find(".output-box").toArray();
         const shownBoxes = boxes.filter((box) => box.style.display !== "none").length;
@@ -388,13 +392,23 @@ function updateCampaignBlocks(shownIds) {
             .map((box) => current_columns.get(box.getAttribute("data-ann-col")))
             .filter(Boolean)
             .map((column) => AnnotatorColumns.text(column));
-        $(this).find(".campaign-empty-note").text(empty.length ? `· no annotation: ${empty.join(", ")}` : "");
-        const n = shownBoxes;
-        $(this)
-            .toggle(shownBoxes > 0 || empty.length > 0)
-            .toggleClass("output-campaign-empty", shownBoxes === 0)
-            .css(n > 0 ? { "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` } : { "flex-grow": "", "min-width": "" });
+        const inRow = shownBoxes > 0;
+        $(this).find(".campaign-empty-note").text(inRow && empty.length ? `· no annotation: ${empty.join(", ")}` : "");
+        if (!inRow && empty.length) {
+            const setup_id = $(this).closest(".output-group").attr("data-setup-id");
+            if (!rowNotes.has(setup_id)) {
+                rowNotes.set(setup_id, []);
+            }
+            rowNotes.get(setup_id).push(`${empty.join(", ")} (${$(this).attr("data-campaign")})`);
+        }
+        const n = Math.max(shownBoxes, 1);
+        $(this).toggle(inRow).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
     });
+    $("#outputarea .setup-empty-note").each(function () {
+        const notes = rowNotes.get($(this).attr("data-setup-id")) ?? [];
+        $(this).text(notes.length ? `No annotation on this output: ${notes.join(" · ")}` : "").toggleClass("has-note", notes.length > 0);
+    });
+    updateCollapsedSetups();
 }
 
 // Shows each output row or, for a collapsed setup, its one-line bar.
@@ -404,6 +418,9 @@ function updateCollapsedSetups() {
     });
     $("#outputarea .setup-collapsed-bar").each(function () {
         $(this).toggle(collapsed_setups.has($(this).attr("data-setup-id")));
+    });
+    $("#outputarea .setup-empty-note").each(function () {
+        $(this).toggle($(this).hasClass("has-note") && !collapsed_setups.has($(this).attr("data-setup-id")));
     });
 }
 
@@ -901,7 +918,6 @@ function updateDisplayedAnnotations() {
         $(this).toggle(AnnotatorColumns.campaignShown(campaignChoice, $(this).attr("data-campaign")));
     });
     updateCampaignBlocks(shown);
-    updateCollapsedSetups();
 
     restoreCollapsedStates();
     updateColumnsHint();
