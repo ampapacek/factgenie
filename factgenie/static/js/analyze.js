@@ -372,6 +372,37 @@ const Analyze = {
         }).join('');
     },
 
+    // The items of a bucket tab as export rows, one per item of the shown setups; annotators by the names setting.
+    bucketItemRows(tab, shown, page) {
+        const header = ['Bucket', 'Setup', 'Dataset', 'Split', page.example_label || 'Example', 'Annotator', 'Kind',
+            'Category or list', 'Text', 'Detail'];
+        const rows = [];
+        for (const b of tab.buckets) {
+            for (const e of b.entries.filter(x => shown.includes(x.setup_id))) {
+                const annotator = AnnotatorColumns.text(this.columnOf(page.annotators, e.annotator_key));
+                for (const i of e.items) {
+                    rows.push([b.label, e.setup_id, e.dataset, e.split, e.example_idx, annotator,
+                        i.kind === 'span' ? 'span' : 'list item', i.source, i.text, i.detail || '']);
+                }
+            }
+        }
+        return { header, rows };
+    },
+
+    // Downloads the items of a bucket tab (`csv` or `excel`) through a table that exists only for the export.
+    exportBucketItems(tabId, type) {
+        const tab = (window.statistics.custom_tabs || []).find(t => t.id === tabId);
+        if (!tab) return;
+        const shown = tab.setups.filter(s => (this.state.tabSetups[tab.id] || new Set(tab.setups)).has(s));
+        const { header, rows } = this.bucketItemRows(tab, shown, window.page);
+        const cell = (tag, v) => `<${tag}>${this.escape(v)}</${tag}>`;
+        const table = $(`<table style="position:absolute;left:-10000px"><thead><tr>${header.map(h => cell('th', h)).join('')}</tr></thead>` +
+            `<tbody>${rows.map(r => `<tr>${r.map(v => cell('td', v)).join('')}</tr>`).join('')}</tbody></table>`).appendTo('body');
+        const title = String(tab.title || tab.id).replace(/[^\p{L}\p{N}_-]+/gu, '-');
+        table.tableExport({ type: type, fileName: `${window.metadata.id}-${title}-items` });
+        table.remove();
+    },
+
     // ----- the page -----
 
     state: { transposed: false, setups: null, tabSetups: {} },
@@ -542,6 +573,9 @@ $(document).ready(function () {
         });
         $('#coverage-csv').on('click', () => Analyze.exportCoverage('csv'));
         $('#coverage-excel').on('click', () => Analyze.exportCoverage('excel'));
+        $('.bucket-export').on('click', function () {
+            Analyze.exportBucketItems($(this).attr('data-tab'), $(this).attr('data-type'));
+        });
     }
 });
 

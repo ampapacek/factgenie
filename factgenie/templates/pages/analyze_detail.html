@@ -258,7 +258,19 @@
         {% else %}
         <div id="{{ custom.id }}-setups" class="d-flex flex-wrap gap-1 mb-2"></div>
         <div id="{{ custom.id }}-table"></div>
-        <h5 class="mt-4">Items</h5>
+        <div class="d-flex align-items-center gap-2 mt-4 mb-2">
+          <h5 class="mb-0">Items</h5>
+          <div class="dropdown ms-auto">
+            <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown"
+              aria-expanded="false" title="The items of the shown setups, one row each">Export</button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><button type="button" class="dropdown-item bucket-export" data-tab="{{ custom.id }}"
+                  data-type="csv">CSV</button></li>
+              <li><button type="button" class="dropdown-item bucket-export" data-tab="{{ custom.id }}"
+                  data-type="excel">Excel</button></li>
+            </ul>
+          </div>
+        </div>
         <div id="{{ custom.id }}-cards"></div>
         {% endif %}
       </div>
