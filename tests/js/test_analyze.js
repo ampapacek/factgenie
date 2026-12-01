@@ -25,12 +25,14 @@ test('a link without a column has no filter', () => {
     const url = Analyze.browseUrl('/pre', row);
     assertEqual(url, '/pre/browse?dataset=d&split=test&example_idx=4&setup_id=s%201');
     assertEqual(filtersOf(url), null);
+    assertEqual(new URL(url, 'http://x').searchParams.get('ann_campaign'), null);
 });
 
-test('a link with a column filters on the key-based id, never on a label', () => {
+test('a link with a column opens and filters on the key-based id, never on a label', () => {
     for (const column of [annotators[0], { id: 'llm-camp', key: '', kind: 'llm', label: 'model' }]) {
         const url = Analyze.browseUrl('', row, column);
         assertEqual(filtersOf(url).conditions.map(c => [c.field, c.op, c.value]), [['annotator', 'eq', column.id]]);
+        assertEqual(new URL(url, 'http://x').searchParams.get('ann_campaign'), column.id);
         if (url.includes('real.one') || url.includes('Annotator')) throw new Error('a name is in the link');
     }
 });

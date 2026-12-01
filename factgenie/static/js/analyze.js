@@ -194,12 +194,13 @@ const Analyze = {
         return (annotators || []).find(a => a.key === key) ?? { id: '', key: key, kind: 'human', label: '?', alias: null };
     },
 
-    // The one place that builds a link to Browse. With a column (a cell with a saved record) it adds a filter on that
-    // annotator, so Browse opens the example with that annotator's output selected.
+    // The one place that builds a link to Browse. With a column (a cell with a saved record) it names that column
+    // (`ann_campaign`: Browse opens it and marks the output) and adds a filter on that annotator.
     browseUrl(prefix, row, column) {
         const part = (name, value) => `${name}=${encodeURIComponent(value)}`;
         let url = `${prefix}/browse?${part('dataset', row.dataset)}&${part('split', row.split)}&${part('example_idx', row.example_idx)}&${part('setup_id', row.setup_id)}`;
         if (column && column.id) {
+            url += `&${part('ann_campaign', column.id)}`;
             const filters = BrowseFilters.serialize([{ field: 'annotator', op: 'eq', value: column.id }], 'all');
             url += `&${part(BrowseFilters.URL_KEY, filters)}`;
         }
