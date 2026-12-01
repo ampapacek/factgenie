@@ -1298,7 +1298,8 @@ function loadFilterSchema(dataset, split) {
 }
 
 function runFilter(dataset, split, filter) {
-    const body = { dataset: dataset, splits: [split], conditions: filter.conditions, mode: filter.mode };
+    // typed text on the annotator searches the names on screen
+    const body = { dataset: dataset, splits: [split], conditions: filter.conditions, mode: filter.mode, show_names: AnnotatorColumns.showNames() };
     const campaigns = AnnotatorColumns.campaignsParam(campaignChoice);
     if (campaigns) {
         body.campaigns = campaigns;
@@ -1488,13 +1489,41 @@ function randomBtn() {
     }
 }
 
-// The names toggle: the same condition keys with the other labels (nothing is dropped).
+// The names toggle: the same condition keys with the other labels (nothing is dropped). An applied filter with typed
+// text on the annotator runs again, as that text searches the names on screen.
 function relabelFilter() {
     if (filterSchemaRaw) {
         applySchemaLabels();
         updateStaleMarker();
     }
     renderMatchList();
+    const typedAnnotator = (appliedFilter?.conditions || []).some((c) => c.field === "annotator" && !["eq", "neq"].includes(c.op));
+    if (typedAnnotator) {
+        rerunApplied();
+    }
+}
+
+function rerunApplied() {
+    const filter = appliedFilter;
+    const dataset = currentDataset();
+    const split = currentSplit();
+    const scope = filterScope;
+    filterPending = true;
+    refreshMatchView();
+    runFilter(dataset, split, filter)
+        .done((data) => {
+            if (data.success && scope === filterScope && appliedFilter === filter) {
+                storeApplied(filter, data.rows);
+                refreshMatchView();
+            }
+        })
+        .fail((xhr) => {
+            if (appliedFilter === filter) {
+                filterPending = false;
+                setFilterStatus(filterError(xhr), true);
+                refreshMatchView();
+            }
+        });
 }
 
 // The match list: one row per match of the open example.

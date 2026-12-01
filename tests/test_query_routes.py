@@ -7,7 +7,7 @@ import pytest
 
 import factgenie.utils as utils
 import factgenie.workflows as workflows
-from factgenie import annotation_tables
+from factgenie import annotation_tables, querying
 from factgenie.annotators import Registry
 from factgenie.app import app
 
@@ -209,7 +209,29 @@ def test_free_text_on_annotator_does_not_search_hidden_ids(setup):
     by_alias = [{"field": "annotator", "op": "contains", "value": "annotator 2"}]
     assert run(setup, by_alias, campaigns=["human"]).get_json()["count"] == 1
     login(setup)
-    assert run(setup, by_id, campaigns=["human"]).get_json()["count"] == 1
+    assert run(setup, by_id, campaigns=["human"], show_names=True).get_json()["count"] == 1
+
+
+def test_typed_text_on_annotator_searches_only_the_names_on_screen(setup):
+    login(setup)
+    by_id = [{"field": "annotator", "op": "contains", "value": "zoë"}]
+    by_alias = [{"field": "annotator", "op": "contains", "value": "annotator 2"}]
+    # aliases on screen (the default): the real ID is not searched, so a search cannot tie an alias to it
+    assert run(setup, by_id, campaigns=["human"]).get_json()["count"] == 0
+    assert run(setup, by_alias, campaigns=["human"]).get_json()["count"] == 1
+    # real IDs on screen: both
+    assert run(setup, by_id, campaigns=["human"], show_names=True).get_json()["count"] == 1
+    assert run(setup, by_alias, campaigns=["human"], show_names=True).get_json()["count"] == 1
+    # only a viewer who gets the real IDs can ask for them
+    setup.delete_cookie("auth")
+    assert run(setup, by_id, campaigns=["human"], show_names=True).get_json()["count"] == 0
+
+
+def test_state_fields_take_only_is_and_is_not(setup):
+    fields = {f["name"]: f for f in schema(setup).get_json()["schema"]["fields"]}
+    assert [o["name"] for o in fields["annotation_state"]["ops"]] == ["eq", "neq"]
+    typed = [{"field": "annotation_state", "op": "contains", "value": "skip"}]
+    assert querying.normalize_conditions(typed) == []
 
 
 def test_input_text_comes_from_the_rendered_input(setup):
