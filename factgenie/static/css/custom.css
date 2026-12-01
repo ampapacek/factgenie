@@ -373,10 +373,46 @@ pre {
     white-space: nowrap;
 }
 
-.output-campaign-heading,
 .ann-campaign-heading {
     display: block;
     margin-bottom: 0.25rem;
+}
+
+.output-campaign-heading {
+    margin-bottom: 0.25rem;
+    min-width: 0;
+}
+
+/* a campaign block with no box, only the names of annotators with nothing on this output: as narrow as its text */
+#outputarea .output-campaign.output-campaign-empty {
+    flex: 0 1 auto;
+    max-width: 18rem;
+}
+
+#outputarea .output-campaign.output-campaign-empty .output-campaign-heading {
+    flex-wrap: wrap;
+}
+
+/* a collapsed setup: its row hides and one line stands for it */
+#outputarea .output-group.setup-collapsed {
+    display: none !important;
+}
+
+.setup-collapsed-bar {
+    cursor: pointer;
+    padding: 0.25rem 0.5rem;
+    margin-bottom: 0.5rem;
+    border: 1px dashed var(--bs-border-color);
+    border-radius: 0.25rem;
+}
+
+.setup-collapse-btn {
+    font-size: inherit;
+    line-height: 1;
+}
+
+.min-w-0 {
+    min-width: 0;
 }
 
 /* the annotator buttons of each campaign under its ID, campaigns side by side with a line between them */

@@ -3,6 +3,8 @@ var current_example_id = null;
 var selected_columns = [];
 var current_columns = new Map();
 var collapsed_boxes = [];
+// the setups whose whole row of outputs is collapsed; kept between examples, cleared on a dataset or split change
+var collapsed_setups = new Set();
 // the campaigns of the open dataset and split the viewer chose to see (AnnotatorColumns.campaignChoice)
 var campaignChoice = AnnotatorColumns.campaignChoice([]);
 const DEFAULT_SPLIT_SIZES = [50, 50];
@@ -86,6 +88,7 @@ function dismissNotice() {
 
 function changeDataset() {
     dismissNotice();
+    collapsed_setups.clear();
     $("#dataset-spinner").show();
     const dataset = $('#dataset-select').val();
 
@@ -103,6 +106,7 @@ function changeDataset() {
 
 function changeSplit() {
     dismissNotice();
+    collapsed_setups.clear();
     $("#dataset-spinner").show();
     const dataset = $('#dataset-select').val();
     const split = $('#split-select').val();
@@ -178,7 +182,15 @@ function createOutputBox(content, exampleLevelFields, column, setup_id) {
     }
     right.append(permalinkButton);
     const setupLabel = $("<span>", { class: "small output-setup-id", title: setup_id }).text(setup_id);
-    const header = $("<div>", { class: "d-flex justify-content-between flex-wrap gap-1" }).append(setupLabel, right);
+    // collapses the whole row of this output, every column of it (the rest of the header collapses this box only)
+    const rowButton = $("<button>", { type: "button", class: "btn btn-link p-0 me-1 text-muted setup-collapse-btn", title: "Collapse all columns of this output" })
+        .append($("<i>", { class: "fa fa-angle-double-up" }))
+        .on("click", function (e) {
+            e.stopPropagation();
+            setSetupCollapsed(setup_id, true);
+        });
+    const left = $("<div>", { class: "d-flex align-items-center min-w-0" }).append(rowButton, setupLabel);
+    const header = $("<div>", { class: "d-flex justify-content-between flex-wrap gap-1" }).append(left, right);
 
     const cardHeader = $("<div>", { class: "card-header card-header-collapse small", "data-bs-toggle": "collapse", "data-bs-target": `#out-${setup_id}-${domId}` }).append(header);
     const cardBody = $("<div>", { class: "card-body show", id: `out-${setup_id}-${domId}`, "aria-expanded": "true" });
@@ -261,6 +273,7 @@ function relabelColumns() {
 
 function toggleNames() {
     AnnotatorColumns.setShowNames(!AnnotatorColumns.showNames());
+    updateCampaignBlocks();
     $("#toggle-names-btn small").text(AnnotatorColumns.showNames() ? "Show aliases" : "Show annotator IDs");
     relabelColumns();
     relabelFilter();
@@ -315,7 +328,15 @@ function createOutputBoxes(generated_outputs) {
 
     // add the annotated outputs
     for (const output of generated_outputs) {
-        var groupDiv = $('<div>', { class: `output-group box-${output.setup_id} d-inline-flex gap-2` });
+        // the one line that stands for the row while it is collapsed
+        const setup_id = output.setup_id;
+        $("<div>", { class: "setup-collapsed-bar small text-muted", title: "Show all columns of this output" })
+            .attr("data-setup-id", setup_id)
+            .append($("<i>", { class: "fa fa-angle-double-down me-1" }), $("<span>").text(setup_id))
+            .on("click", () => setSetupCollapsed(setup_id, false))
+            .hide()
+            .appendTo("#outputarea");
+        var groupDiv = $('<div>', { class: `output-group box-${output.setup_id} d-inline-flex gap-2` }).attr("data-setup-id", setup_id);
         groupDiv.appendTo("#outputarea");
 
         const plain_output = getAnnotatedOutput(output, "original", null);
@@ -324,9 +345,14 @@ function createOutputBoxes(generated_outputs) {
 
         // the plain output first, then one wrapper per campaign with its ID and the boxes of its columns
         for (const group of groups) {
+            // the campaign ID, then the annotators selected here with nothing on this output
+            const heading = $("<div>", { class: "output-campaign-heading d-flex gap-1 small text-muted" }).append(
+                campaignHeading(group.campaign_id, ""),
+                $("<span>", { class: "campaign-empty-note" })
+            );
             const wrapper = $("<div>", { class: "output-campaign" })
                 .attr("data-campaign", group.campaign_id)
-                .append(campaignHeading(group.campaign_id, "output-campaign-heading"));
+                .append(heading);
             const boxes = $("<div>", { class: "output-campaign-boxes" }).appendTo(wrapper);
             wrapper.appendTo(groupDiv);
 
@@ -337,11 +363,58 @@ function createOutputBoxes(generated_outputs) {
                 const exampleLevelFields = getExampleLevelFields(annotations);
 
                 card = createOutputBox(annotated_output, exampleLevelFields, column, output.setup_id);
+                if (!annotations) {
+                    // no record of this annotator for this output: the box would only repeat the plain output
+                    card.attr("data-empty", "1");
+                }
                 card.appendTo(boxes);
                 card.hide();
             }
         }
     }
+}
+
+// The campaign blocks of every output row after a selection change. A block shows when one of its columns has a box
+// here or when a selected annotator has nothing on this output (its heading then names them); it takes a share of
+// the row by its number of boxes, at least 18rem each plus the gaps, the padding and the line, as
+// #outputarea .output-box asks. A block with only names is as narrow as its heading.
+function updateCampaignBlocks(shownIds) {
+    const selected = new Set(shownIds ?? AnnotatorColumns.shownColumnIds(Array.from(current_columns.values()), selected_columns, campaignChoice));
+    $("#outputarea .output-campaign").each(function () {
+        const boxes = $(this).find(".output-box").toArray();
+        const shownBoxes = boxes.filter((box) => box.style.display !== "none").length;
+        const empty = boxes
+            .filter((box) => box.hasAttribute("data-empty") && selected.has(box.getAttribute("data-ann-col")))
+            .map((box) => current_columns.get(box.getAttribute("data-ann-col")))
+            .filter(Boolean)
+            .map((column) => AnnotatorColumns.text(column));
+        $(this).find(".campaign-empty-note").text(empty.length ? `· no annotation: ${empty.join(", ")}` : "");
+        const n = shownBoxes;
+        $(this)
+            .toggle(shownBoxes > 0 || empty.length > 0)
+            .toggleClass("output-campaign-empty", shownBoxes === 0)
+            .css(n > 0 ? { "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` } : { "flex-grow": "", "min-width": "" });
+    });
+}
+
+// Shows each output row or, for a collapsed setup, its one-line bar.
+function updateCollapsedSetups() {
+    $("#outputarea .output-group").each(function () {
+        $(this).toggleClass("setup-collapsed", collapsed_setups.has($(this).attr("data-setup-id")));
+    });
+    $("#outputarea .setup-collapsed-bar").each(function () {
+        $(this).toggle(collapsed_setups.has($(this).attr("data-setup-id")));
+    });
+}
+
+function setSetupCollapsed(setup_id, collapsed) {
+    if (collapsed) {
+        collapsed_setups.add(setup_id);
+    } else {
+        collapsed_setups.delete(setup_id);
+    }
+    updateCollapsedSetups();
+    updateColumnsHint();
 }
 
 // The ID of a campaign above its columns, cut by CSS when long (in full in the tooltip).
@@ -393,6 +466,9 @@ function highlightSetup() {
     // If no highlight parameters are set, exit early
     if (!window.highlight_setup_id) {
         return;
+    }
+    if (collapsed_setups.has(window.highlight_setup_id)) {
+        setSetupCollapsed(window.highlight_setup_id, false);
     }
 
     // Get all output groups that match the highlighted setup_id
@@ -824,14 +900,8 @@ function updateDisplayedAnnotations() {
     $("#annotations-select .ann-campaign-group").each(function () {
         $(this).toggle(AnnotatorColumns.campaignShown(campaignChoice, $(this).attr("data-campaign")));
     });
-    // a campaign with no box shown in a setup leaves no empty heading there
-    // and a campaign takes a share of the row by the number of its columns shown
-    $("#outputarea .output-campaign").each(function () {
-        const shownBoxes = $(this).find(".output-box").toArray().filter((box) => box.style.display !== "none").length;
-        const n = Math.max(shownBoxes, 1);
-        // at least 18rem per column plus the gaps, the padding and the line, as #outputarea .output-box asks
-        $(this).toggle(shownBoxes > 0).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
-    });
+    updateCampaignBlocks(shown);
+    updateCollapsedSetups();
 
     restoreCollapsedStates();
     updateColumnsHint();
@@ -1444,6 +1514,10 @@ function focusMatch(index) {
         return;
     }
     const scroll = () => target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const row = $(target).closest(".output-group");
+    if (row.hasClass("setup-collapsed")) {
+        setSetupCollapsed(row.attr("data-setup-id"), false);
+    }
     const body = $(target).closest(".output-box").find(".card-body")[0];
     if (body && !body.classList.contains("show")) {
         // a collapsed card has no height yet: scroll once it is open
