@@ -351,9 +351,11 @@ pre {
 }
 
 /* Browse: the columns of one campaign, under its ID, with a line between campaigns */
+/* the basis is 0, not the content: with "auto" a box would be as wide as its text on one line. The grow factor is
+   the number of shown columns (browse.js); min-content keeps every column at least its 18rem. */
 #outputarea .output-campaign {
-    flex: 1 0 auto;
-    min-width: 0;
+    flex: 1 0 0;
+    min-width: min-content;
     padding-left: 0.5rem;
     border-left: 2px solid var(--bs-border-color);
 }
@@ -371,9 +373,20 @@ pre {
     white-space: nowrap;
 }
 
-.output-campaign-heading {
+.output-campaign-heading,
+.ann-campaign-heading {
     display: block;
     margin-bottom: 0.25rem;
+}
+
+/* the annotator buttons of each campaign under its ID, campaigns side by side with a line between them */
+.ann-campaign-group {
+    min-width: 0;
+}
+
+.ann-campaign-group + .ann-campaign-group {
+    padding-left: 0.5rem;
+    border-left: 2px solid var(--bs-border-color);
 }
 
 #campaign-select .form-check {
