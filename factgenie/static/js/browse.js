@@ -681,7 +681,7 @@ function fetchExample(dataset, split, example_idx) {
     });
 }
 
-// The Instructions button: the instructions of each campaign the viewer may see that annotated this dataset and split.
+// The Instructions button: the instructions (or the LLM prompts) of each campaign the viewer may see that annotated this dataset and split.
 // With one campaign the button opens its instructions; with several it opens a menu of the campaigns,
 // and the dialog shows the instructions of the one picked.
 // `browseInstructionsRequest` drops the answer for a dataset or split the viewer has already left.
@@ -690,19 +690,13 @@ var browseInstructionsScope = null;
 
 function instructionsSection(item) {
     const section = $("<section>");
-    section.append($("<div>").html(item.html));
-    if (item.categories.length) {
-        section.append($("<h6>", { class: "mt-3" }).text("Annotation categories"));
-        const list = $("<ul>", { class: "list-unstyled" });
-        for (const category of item.categories) {
-            const entry = $("<li>", { class: "mb-2" });
-            entry.append($("<span>", { class: "d-inline-block border rounded me-2", "aria-hidden": "true" })
-                .css({ backgroundColor: category.color, width: "1em", height: "1em" }));
-            entry.append($("<strong>").text(category.name || ""));
-            entry.append(document.createTextNode(` \u2014 ${category.description || ""}`));
-            list.append(entry);
-        }
-        section.append(list);
+    if (item.html !== undefined) {
+        return section.append($("<div>").html(item.html));
+    }
+    // an LLM campaign: its prompts as the model got them, with the {placeholders} of the example's fields
+    for (const prompt of item.prompts) {
+        section.append($("<h6>", { class: "mt-3" }).text(prompt.label));
+        section.append($("<pre>", { class: "border rounded p-2 bg-light", style: "white-space: pre-wrap;" }).text(prompt.text));
     }
     return section;
 }
@@ -742,7 +736,8 @@ function loadBrowseInstructions(dataset, split) {
 }
 
 function showBrowseInstructions(item) {
-    $("#browse-instructions-title").text(`Annotation instructions: ${item.campaign_id}`);
+    const what = item.html !== undefined ? "Annotation instructions" : "LLM prompts";
+    $("#browse-instructions-title").text(`${what}: ${item.campaign_id}`);
     $("#browse-instructions-body").empty().append(instructionsSection(item));
 }
 

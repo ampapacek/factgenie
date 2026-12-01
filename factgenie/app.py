@@ -476,8 +476,9 @@ def browse_find_example():
 @app.route("/browse/instructions")
 @login_required
 def browse_instructions():
-    """The annotator instructions and span categories of every campaign the viewer may see that has saved annotations
-    for this dataset and split. They are as public as Browse is. An empty list for a dataset the viewer may not see."""
+    """What each campaign the viewer may see that has saved annotations for this dataset and split asked of its
+    annotators: the instructions of a human campaign as HTML, the prompts of an LLM evaluation campaign as text.
+    They are as public as Browse is. An empty list for a dataset the viewer may not see."""
     dataset_id = request.args.get("dataset")
     split = request.args.get("split")
     viewer = access.viewer(app, request)
@@ -497,19 +498,31 @@ def browse_instructions():
     instructions = []
     for campaign_id in sorted(scoped["campaign_id"].unique()):
         campaign = campaigns.get(campaign_id)
-        if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        if campaign is None or not campaign_visible_to(viewer, campaign):
             continue
-        if not campaign_visible_to(viewer, campaign):
-            continue
+        item = {"campaign_id": campaign.metadata.get("id", campaign_id)}
         config = campaign.metadata.get("config", {})
-        text = config.get("annotator_instructions") or ""
-        categories = config.get("annotation_span_categories") or []
-        if not text.strip() and not categories:
+        mode = campaign.metadata.get("mode")
+        if mode == CampaignMode.CROWDSOURCING:
+            text = config.get("annotator_instructions") or ""
+            if not text.strip():
+                continue
+            item["html"] = crowdsourcing.link_static_files(markdown.markdown(text), app.config["host_prefix"])
+        elif mode == CampaignMode.LLM_EVAL:
+            prompts = [
+                ("System message", config.get("system_msg")),
+                ("Prompt", config.get("prompt_template")),
+            ]
+            if extra_fields.enabled(config):
+                prompts.append(
+                    ("Follow-up prompt", extra_fields.followup_prompt(config, annotations_field="annotations"))
+                )
+            item["prompts"] = [{"label": label, "text": text} for label, text in prompts if str(text or "").strip()]
+            if not item["prompts"]:
+                continue
+        else:
             continue
-        html = crowdsourcing.link_static_files(markdown.markdown(text), app.config["host_prefix"])
-        instructions.append(
-            {"campaign_id": campaign.metadata.get("id", campaign_id), "html": html, "categories": categories}
-        )
+        instructions.append(item)
     return jsonify(success=True, instructions=instructions)
 
 
