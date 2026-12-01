@@ -402,9 +402,13 @@ function highlightSetup() {
     matchingGroups.css({ animation: 'jump-out 0.5s ease' });
 
     if (window.highlight_ann_campaign) {
-        // If both setup_id and campaign are highlighted, highlight that specific box
+        // If both setup_id and campaign are highlighted, highlight that specific box; a link with a filter only opens
+        // the column: its matches are marked and focused instead (focusOnLoad)
         const specificBox = boxesOf(window.highlight_setup_id, window.highlight_ann_campaign);
-        specificBox.addClass('border border-primary border-2');
+        const focusesMatch = focusOnLoad;
+        if (!focusesMatch) {
+            specificBox.addClass('border border-primary border-2');
+        }
 
         // Make sure the highlighted campaign is visible if not already
         if (!specificBox.is(":visible")) {
@@ -422,6 +426,9 @@ function highlightSetup() {
 
         // Scroll to the specific highlighted box after a brief delay to ensure it's visible
         setTimeout(function () {
+            if (focusesMatch) {
+                return;
+            }
             if (specificBox.is(":visible")) {
                 specificBox[0].scrollIntoView({
                     behavior: 'smooth',
@@ -1425,13 +1432,20 @@ function markDetail(detail, focus) {
 }
 
 // Draws the matches of the open example (the one at `focusIndex`, if any, as the focus) and clears the old marks.
+// A whole card is outlined (an annotator's record, a setup) only when nothing narrower matched, or as the focus.
 function drawHighlights(focusIndex) {
     MatchHighlights.clear(document.getElementById("examplearea"));
     MatchHighlights.clear(document.getElementById("outputarea"));
     if (!appliedFilter || !exampleLoaded) {
         return;
     }
-    currentMatches().forEach((detail, i) => markDetail(detail, i === focusIndex));
+    const matches = currentMatches();
+    const narrower = matches.some((d) => !BrowseFilters.isBoxMatch(d));
+    matches.forEach((detail, i) => {
+        if (i === focusIndex || !narrower || !BrowseFilters.isBoxMatch(detail)) {
+            markDetail(detail, i === focusIndex);
+        }
+    });
 }
 
 // A click on a match: shows the annotator's column, expands the card, marks the match as the focus and scrolls to it.
