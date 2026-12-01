@@ -284,11 +284,12 @@ function createOutputBoxes(generated_outputs) {
     const selectBox = $("#annotations-select");
     selectBox.empty();
 
-    // one row per campaign: its ID, then the buttons of its columns
+    // the campaigns side by side, each with its ID above the buttons of its columns
     for (const group of groups) {
-        const row = $("<div>", { class: "ann-campaign-group d-flex flex-wrap align-items-center gap-1" })
+        const group_div = $("<div>", { class: "ann-campaign-group" })
             .attr("data-campaign", group.campaign_id)
-            .append(campaignHeading(group.campaign_id, "ann-campaign-heading me-1"));
+            .append(campaignHeading(group.campaign_id, "ann-campaign-heading"));
+        const row = $("<div>", { class: "d-flex flex-wrap gap-1" }).appendTo(group_div);
         for (const column of group.columns) {
             const button = $("<button>", { type: "button", class: "btn btn-sm btn-outline-primary btn-ann-select" })
                 .attr("data-ann", column.id)
@@ -299,7 +300,7 @@ function createOutputBoxes(generated_outputs) {
             });
             row.append(button);
         }
-        selectBox.append(row);
+        selectBox.append(group_div);
     }
     if (columns.length > 0) {
         $("#setuparea").show();
@@ -832,9 +833,10 @@ function updateDisplayedAnnotations() {
         $(this).toggle(AnnotatorColumns.campaignShown(campaignChoice, $(this).attr("data-campaign")));
     });
     // a campaign with no box shown in a setup leaves no empty heading there
+    // and a campaign takes a share of the row by the number of its columns shown
     $("#outputarea .output-campaign").each(function () {
-        const any = $(this).find(".output-box").toArray().some((box) => box.style.display !== "none");
-        $(this).toggle(any);
+        const shownBoxes = $(this).find(".output-box").toArray().filter((box) => box.style.display !== "none").length;
+        $(this).toggle(shownBoxes > 0).css("flex-grow", Math.max(shownBoxes, 1));
     });
 
     restoreCollapsedStates();
