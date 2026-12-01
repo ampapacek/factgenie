@@ -149,15 +149,15 @@ def test_llm_campaign_has_no_annotator_tabs_and_no_controls(setup):
     page = page_of(html)
     assert page["tabs"] == ["spans"] and page["tab"] == "spans" and page["can_filter"] is False
     assert "analyze-filter" not in html
-    assert page["annotators"] == [{"id": "llm/g0", "key": "g0", "kind": "llm", "label": "model-x"}]
+    assert page["annotators"] == [{"id": "llm/g0", "key": "g0", "kind": "llm", "label": "Judge 1"}]
     assert page["can_show_names"] is False
 
 
 def test_llm_judges_are_annotators_that_can_be_filtered(setup):
     page = page_of(setup.get("/analyze/detail/judges").get_data(as_text=True))
     assert page["annotators"] == [
-        {"id": "judges/g0", "key": "g0", "kind": "llm", "label": "model-a"},
-        {"id": "judges/g1", "key": "g1", "kind": "llm", "label": "model-b"},
+        {"id": "judges/g0", "key": "g0", "kind": "llm", "label": "Judge 1"},
+        {"id": "judges/g1", "key": "g1", "kind": "llm", "label": "Judge 2"},
     ]
     assert page["can_filter"] is True and page["can_show_names"] is False
     assert page["tabs"] == ["spans", "annotators"]
@@ -167,6 +167,23 @@ def test_llm_judges_are_annotators_that_can_be_filtered(setup):
     statistics = json.loads(re.search(r"window\.statistics = (\{.*\});", html).group(1))
     assert sum(r["ann_count"] for r in statistics["ann_counts"]["full"]) == 2  # model-b's two spans
     assert [r["key"] for r in statistics["by_annotator"]] == ["g0", "g1"]
+
+
+def test_llm_judges_show_their_model_to_a_logged_in_viewer_and_when_real_ids_are_open(setup):
+    login(setup)
+    page = page_of(setup.get("/analyze/detail/judges").get_data(as_text=True))
+    assert [(a["label"], a["alias"]) for a in page["annotators"]] == [("model-a", "Judge 1"), ("model-b", "Judge 2")]
+    setup.delete_cookie("auth")
+    for campaign in (workflows.load_campaign(None, "judges"),):
+        campaign.metadata["config"]["pseudonymize_annotators"] = False
+    page = page_of(setup.get("/analyze/detail/judges").get_data(as_text=True))
+    assert [a["label"] for a in page["annotators"]] == ["model-a", "model-b"]
+    assert all("alias" not in a for a in page["annotators"])
+
+
+def test_logged_out_analyze_page_never_names_the_model(setup):
+    html = setup.get("/analyze/detail/judges").get_data(as_text=True)
+    assert "model-a" not in html and "model-b" not in html and "Judge 1" in html
 
 
 def test_annotator_filter_is_read_from_the_url(setup):

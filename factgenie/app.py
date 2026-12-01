@@ -186,14 +186,12 @@ def analyze_annotators(viewer, campaign, tables):
     An LLM campaign has one entry per judge, named after its model. No real ID but the one `access` allows."""
     campaign_id = campaign.metadata["id"]
     if campaign.metadata["mode"] != CampaignMode.CROWDSOURCING:
-        config = campaign.metadata.get("config") or {}
         groups = sorted({int(g) for g in tables.assignments["annotator_group"]}) or [0]
         return [
             {
                 "id": f"{campaign_id}/{campaign_config.judge_key(g)}",
-                "key": campaign_config.judge_key(g),
                 "kind": "llm",
-                "label": campaign_config.judge_label(config, g, campaign_id),
+                **access.judge_for(viewer, campaign.metadata, g, campaign_id),
             }
             for g in groups
         ]
@@ -267,6 +265,7 @@ def analyze_detail(campaign_id):
         "pages/analyze_detail.html",
         statistics=statistics,
         campaign=campaign,
+        public_metadata=access.public_metadata(viewer, campaign.metadata),
         logged_in=viewer.logged_in,
         page={
             "tabs": tabs,
@@ -913,8 +912,12 @@ def _query_scope(viewer, dataset_id, splits, campaign_ids=None, show_names=False
         else:
             config = campaign.metadata.get("config") or {}
             for group in range(len(config.get("models") or [None])):
-                label = campaign_config.judge_label(config, group, campaign_id)
-                names[querying.annotator_value(campaign_id, campaign_config.judge_key(group))] = [label]
+                judge = access.judge_for(viewer, campaign.metadata, group, campaign_id)
+                value = querying.annotator_value(campaign_id, judge["key"])
+                if "alias" in judge and not show_names:
+                    names[value] = [judge["alias"]]
+                else:
+                    names[value] = sorted({judge["label"], judge.get("alias", judge["label"])})
 
     scope = querying.Scope(
         dataset=dataset_id,
@@ -934,12 +937,8 @@ def _annotator_label(viewer, context, campaign_id, key, group=None):
     campaign = context["campaigns"].get(campaign_id)
     if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
         # an LLM column of Browse is named like access.example_for_viewer names it: its judge's key and model
-        config = (campaign.metadata.get("config") or {}) if campaign is not None else {}
-        return {
-            "campaign_id": campaign_id,
-            "key": "" if group is None else campaign_config.judge_key(group),
-            "label": campaign_config.judge_label(config, group, campaign_id),
-        }
+        metadata = campaign.metadata if campaign is not None else {}
+        return {"campaign_id": campaign_id, **access.judge_for(viewer, metadata, group, campaign_id)}
     entry = context["entries"].get((campaign_id, key))
     if entry is None:
         # the same label and key as access.example_for_viewer gives an ID that is not in the registry

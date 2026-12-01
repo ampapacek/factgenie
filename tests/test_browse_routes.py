@@ -118,7 +118,7 @@ def test_every_annotation_has_a_kind_and_an_annotator(annotated):
     assert [a["kind"] for a in annotations] == ["human", "human", "llm"]
     assert annotations[0]["annotator"]["label"].startswith("Annotator ")
     assert annotations[1]["annotator"] == {"key": "g1", "label": "Annotator (group 1)"}
-    assert annotations[2]["annotator"] == {"key": "g0", "label": "model-x"}
+    assert annotations[2]["annotator"] == {"key": "g0", "label": "Judge 1"}
     assert not data["can_show_names"]
 
 
