@@ -681,14 +681,15 @@ function fetchExample(dataset, split, example_idx) {
     });
 }
 
-// The Instructions button: one section per campaign the viewer may see that annotated this dataset and split.
+// The Instructions button: the instructions of each campaign the viewer may see that annotated this dataset and split.
+// With one campaign the button opens its instructions; with several it opens a menu of the campaigns,
+// and the dialog shows the instructions of the one picked.
 // `browseInstructionsRequest` drops the answer for a dataset or split the viewer has already left.
 var browseInstructionsRequest = 0;
 var browseInstructionsScope = null;
 
 function instructionsSection(item) {
-    const section = $("<section>", { class: "mb-4" });
-    section.append($("<h6>", { class: "text-muted" }).text(`Campaign: ${item.campaign_id}`));
+    const section = $("<section>");
     section.append($("<div>").html(item.html));
     if (item.categories.length) {
         section.append($("<h6>", { class: "mt-3" }).text("Annotation categories"));
@@ -708,16 +709,41 @@ function instructionsSection(item) {
 
 function loadBrowseInstructions(dataset, split) {
     const request = ++browseInstructionsRequest;
-    $("#browse-instructions-button").closest(".page-item").hide();
+    const button = $("#browse-instructions-button");
+    const menu = $("#browse-instructions-menu");
+    button.closest(".page-item").hide();
     bootstrap.Modal.getInstance(document.getElementById("browse-instructions-modal"))?.hide();
+    bootstrap.Dropdown.getInstance(button[0])?.hide();
     $("#browse-instructions-body").empty();
+    menu.empty();
     $.get(`${url_prefix}/browse/instructions`, { dataset: dataset, split: split }, function (data) {
         if (request !== browseInstructionsRequest || !data.success || data.instructions.length === 0) {
             return;
         }
-        $("#browse-instructions-body").append(data.instructions.map(instructionsSection));
-        $("#browse-instructions-button").closest(".page-item").show();
+        const items = data.instructions;
+        if (items.length === 1) {
+            // Bootstrap reads `data-bs-toggle` on each click, so the button opens the dialog straight away
+            button.attr("data-bs-toggle", "modal");
+            button.off("click.instructions").on("click.instructions", () => showBrowseInstructions(items[0]));
+        } else {
+            button.attr("data-bs-toggle", "dropdown").off("click.instructions");
+            for (const item of items) {
+                const link = $("<a>", { class: "dropdown-item", href: "#" }).text(item.campaign_id);
+                link.on("click", (event) => {
+                    event.preventDefault();
+                    showBrowseInstructions(item);
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById("browse-instructions-modal")).show();
+                });
+                menu.append($("<li>").append(link));
+            }
+        }
+        button.closest(".page-item").show();
     });
+}
+
+function showBrowseInstructions(item) {
+    $("#browse-instructions-title").text(`Annotation instructions: ${item.campaign_id}`);
+    $("#browse-instructions-body").empty().append(instructionsSection(item));
 }
 
 // "<last index> · <example ID>" next to the example number; the tooltip names the example with the dataset's word
