@@ -25,6 +25,7 @@ from slugify import slugify
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import factgenie.access as access
+import factgenie.agreement as agreement
 import factgenie.analysis as analysis
 import factgenie.analyze_tabs as analyze_tabs
 import factgenie.annotation_tables as annotation_tables
@@ -177,7 +178,7 @@ def analyze():
     )
 
 
-ANALYZE_TABS = ("spans", "sliders", "annotators", "coverage")
+ANALYZE_TABS = ("spans", "sliders", "annotators", "coverage", "agreement")
 
 
 def analyze_annotators(viewer, campaign, tables):
@@ -203,24 +204,36 @@ def analyze_annotators(viewer, campaign, tables):
     ]
 
 
-@app.route("/analyze/detail/<campaign_id>", methods=["GET", "POST"])
-@login_required
-def analyze_detail(campaign_id):
-    viewer = access.viewer(app, request)
+def analyze_selection(viewer, campaign, tables):
+    """`(annotators, keys, selected)` of an Analyze request: the annotators as `analyze_annotators` gives them, their
+    keys and the keys of the `annotator` arguments. All are selected by default; a submitted form (`filter=1`) may
+    untick all of them."""
+    annotators_here = analyze_annotators(viewer, campaign, tables)
+    keys = [a["key"] for a in annotators_here if a["key"]]
+    selected = [k for k in request.args.getlist("annotator") if k in keys]
+    if not selected and request.args.get("filter") != "1":
+        selected = keys
+    return annotators_here, keys, selected
+
+
+def analyze_campaign(viewer, campaign_id):
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
     # a hidden campaign is answered like an unknown one
     if campaign is None or not campaign_visible_to(viewer, campaign):
         abort(404)
+    return campaign
+
+
+@app.route("/analyze/detail/<campaign_id>", methods=["GET", "POST"])
+@login_required
+def analyze_detail(campaign_id):
+    viewer = access.viewer(app, request)
+    campaign = analyze_campaign(viewer, campaign_id)
 
     config = campaign.metadata["config"]
     human = campaign.metadata["mode"] == CampaignMode.CROWDSOURCING
     tables = campaign_tables(campaign)
-    annotators_here = analyze_annotators(viewer, campaign, tables)
-    keys = [a["key"] for a in annotators_here if a["key"]]
-    # all annotators are ticked by default; a submitted form (`filter=1`) may untick all of them
-    selected = [k for k in request.args.getlist("annotator") if k in keys]
-    if not selected and request.args.get("filter") != "1":
-        selected = keys
+    annotators_here, keys, selected = analyze_selection(viewer, campaign, tables)
     none_selected = len(keys) >= 2 and not selected
     tab = request.args.get("tab")
     slider_order = [s["label"] for s in config.get("sliders") or [] if isinstance(s, dict) and "label" in s]
@@ -255,6 +268,12 @@ def analyze_detail(campaign_id):
         tabs.append("annotators")
     if statistics.get("coverage"):
         tabs.append("coverage")
+    # always shown: when nothing can be compared, the tab says why
+    if not none_selected:
+        statistics["agreement"] = agreement.agreement(
+            tables, config["annotation_span_categories"], selected, slider_order
+        )
+    tabs.append("agreement")
     # the extra tabs of the config come after the built-in ones
     custom_tabs = analyze_tabs.custom_tabs(analysis.select_annotators(tables, selected), config)
     if custom_tabs:
@@ -280,6 +299,20 @@ def analyze_detail(campaign_id):
         },
         host_prefix=app.config["host_prefix"],
     )
+
+
+@app.route("/analyze/agreement/gamma/<campaign_id>", methods=["GET"])
+@login_required
+def analyze_agreement_gamma(campaign_id):
+    """Gamma of the Agreement tab, asked by the page when the tab is opened (it takes seconds): `agreement.gamma_scores`
+    for the annotator selection of the request, or `null`."""
+    viewer = access.viewer(app, request)
+    campaign = analyze_campaign(viewer, campaign_id)
+    tables = campaign_tables(campaign)
+    _, _, selected = analyze_selection(viewer, campaign, tables)
+    if not selected:
+        return jsonify(None)
+    return jsonify(agreement.gamma_scores(tables, campaign.metadata["config"]["annotation_span_categories"], selected))
 
 
 def annotator_registry(campaign):
