@@ -165,6 +165,16 @@ function columnBadge(column) {
     return badge;
 }
 
+function permalinkButton(setup_id, columnId) {
+    return $("<button>", { class: "btn btn-link p-0 text-muted permalink-btn", title: "Copy permalink to clipboard" })
+        .attr("data-setup-id", setup_id)
+        .attr("data-ann-col", columnId)
+        .append($("<i>", { class: "fa fa-link" }));
+}
+
+// One output box. An annotator's box has a header on the left: the campaign (shown only when the box is the one box
+// of its campaign on the row, see updateCampaignBlocks), the annotator and the permalink; clicking the header
+// collapses the box. The plain output has no header: its setup line names it and holds its permalink.
 function createOutputBox(content, exampleLevelFields, column, setup_id) {
     const columnId = column === null ? "original" : column.id;
     const domId = column === null ? "original" : columnDomId(column.id);
@@ -172,24 +182,16 @@ function createOutputBox(content, exampleLevelFields, column, setup_id) {
         .attr("data-setup-id", setup_id)
         .attr("data-ann-col", columnId);
 
-    const permalinkButton = $("<button>", { class: "btn btn-link p-0 text-muted permalink-btn", title: "Copy permalink to clipboard" })
-        .attr("data-setup-id", setup_id)
-        .attr("data-ann-col", columnId)
-        .append($("<i>", { class: "fa fa-link" }));
-    const right = $("<div>", { class: "d-flex align-items-center gap-2 flex-shrink-0" });
-    if (column !== null) {
-        right.append(columnBadge(column));
-    }
-    right.append(permalinkButton);
-    // the setup ID is on the line above the row (setupLine), not repeated in every box
-    const header = $("<div>", { class: "d-flex justify-content-end flex-wrap gap-1" }).append(right);
-
-    const cardHeader = $("<div>", { class: "card-header card-header-collapse small", "data-bs-toggle": "collapse", "data-bs-target": `#out-${setup_id}-${domId}` }).append(header);
     const cardBody = $("<div>", { class: "card-body show", id: `out-${setup_id}-${domId}`, "aria-expanded": "true" });
-    const cardText = $("<div>", { class: "card-text mt-2" }).html(content);
-
-    cardBody.append(cardText);
-    card.append(cardHeader);
+    if (column !== null) {
+        const boxCampaign = $("<span>", { class: "box-campaign d-flex align-items-center gap-1" })
+            .append(campaignHeading(column.campaign_id, ""), $("<span>", { class: "text-muted" }).text("\u203a"))
+            .hide();
+        const header = $("<div>", { class: "d-flex align-items-center flex-wrap gap-2" })
+            .append(boxCampaign, columnBadge(column), permalinkButton(setup_id, columnId));
+        card.append($("<div>", { class: "card-header card-header-collapse small", "data-bs-toggle": "collapse", "data-bs-target": `#out-${setup_id}-${domId}` }).append(header));
+    }
+    cardBody.append($("<div>", { class: column === null ? "card-text" : "card-text mt-2" }).html(content));
     card.append(cardBody);
 
     if (exampleLevelFields !== null) {
@@ -331,10 +333,9 @@ function createOutputBoxes(generated_outputs) {
 
         // the plain output first, then one wrapper per campaign with its ID and the boxes of its columns
         for (const group of groups) {
-            // the campaign ID, then the annotators selected here with nothing on this output
-            const heading = $("<div>", { class: "output-campaign-heading d-flex gap-1 small text-muted" }).append(
-                campaignHeading(group.campaign_id, ""),
-                $("<span>", { class: "campaign-empty-note" })
+            // the campaign ID above its boxes, when it has more than one on the row
+            const heading = $("<div>", { class: "output-campaign-heading d-flex small text-muted" }).append(
+                campaignHeading(group.campaign_id, "")
             );
             const wrapper = $("<div>", { class: "output-campaign" })
                 .attr("data-campaign", group.campaign_id)
@@ -349,9 +350,13 @@ function createOutputBoxes(generated_outputs) {
                 const exampleLevelFields = getExampleLevelFields(annotations);
 
                 card = createOutputBox(annotated_output, exampleLevelFields, column, output.setup_id);
-                if (!annotations) {
-                    // no record of this annotator for this output: the box would only repeat the plain output
-                    card.attr("data-empty", "1");
+                if (!annotations || annotations.state === "skipped") {
+                    // no record of this annotator for this output, or a skip: the box would only repeat the plain
+                    // output, so it never shows and the annotator is named on the setup line
+                    card.attr("data-empty", annotations ? "skipped" : "missing");
+                    if (annotations?.skip_reason) {
+                        card.attr("data-skip-reason", annotations.skip_reason);
+                    }
                 }
                 card.appendTo(boxes);
                 card.hide();
@@ -361,49 +366,84 @@ function createOutputBoxes(generated_outputs) {
 }
 
 // The campaign blocks of every output row after a selection change. A block shows when one of its columns has a box
-// here; selected annotators of it with nothing on this output are named in its heading. A campaign whose selected
-// annotators have nothing at all on this output has no block: they are named in one line above the row. A block
+// here. With one box its ID moves into that box's header; with more it stands above them. Selected annotators with
+// no record on this output, or who skipped it, have no box: they are named on the setup line, by campaign. A block
 // takes a share of the row by its number of boxes, at least 18rem each plus the gaps, the padding and the line, as
 // #outputarea .output-box asks.
 function updateCampaignBlocks(shownIds) {
     const selected = new Set(shownIds ?? AnnotatorColumns.shownColumnIds(Array.from(current_columns.values()), selected_columns, campaignChoice));
-    const rowNotes = new Map();
+    const rowNotes = new Map(); // setup ID -> {missing: [[campaign, names]], skipped: [...]}
     $("#outputarea .output-campaign").each(function () {
         const boxes = $(this).find(".output-box").toArray();
-        const shownBoxes = boxes.filter((box) => box.style.display !== "none").length;
-        const empty = boxes
-            .filter((box) => box.hasAttribute("data-empty") && selected.has(box.getAttribute("data-ann-col")))
-            .map((box) => current_columns.get(box.getAttribute("data-ann-col")))
-            .filter(Boolean)
-            .map((column) => AnnotatorColumns.text(column));
-        const inRow = shownBoxes > 0;
-        $(this).find(".campaign-empty-note").text(inRow && empty.length ? `· no annotation: ${empty.join(", ")}` : "");
-        if (!inRow && empty.length) {
-            const setup_id = $(this).closest(".output-group").attr("data-setup-id");
-            if (!rowNotes.has(setup_id)) {
-                rowNotes.set(setup_id, []);
+        const shown = boxes.filter((box) => box.style.display !== "none");
+        const setup_id = $(this).closest(".output-group").attr("data-setup-id");
+        const campaign_id = $(this).attr("data-campaign");
+        for (const kind of ["missing", "skipped"]) {
+            const names = boxes
+                .filter((box) => box.getAttribute("data-empty") === kind && selected.has(box.getAttribute("data-ann-col")))
+                .map((box) => ({ column: current_columns.get(box.getAttribute("data-ann-col")), reason: box.getAttribute("data-skip-reason") }))
+                .filter((entry) => entry.column);
+            if (names.length) {
+                if (!rowNotes.has(setup_id)) {
+                    rowNotes.set(setup_id, { missing: [], skipped: [] });
+                }
+                rowNotes.get(setup_id)[kind].push([campaign_id, names]);
             }
-            rowNotes.get(setup_id).push(`${empty.join(", ")} (${$(this).attr("data-campaign")})`);
         }
-        const n = Math.max(shownBoxes, 1);
-        $(this).toggle(inRow).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
+        const merged = shown.length === 1;
+        $(this).children(".output-campaign-heading").toggle(!merged);
+        $(this).find(".box-campaign").each(function () {
+            $(this).toggle(merged && $(this).closest(".output-box")[0] === shown[0]);
+        });
+        const n = Math.max(shown.length, 1);
+        $(this).toggle(shown.length > 0).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
     });
     $("#outputarea .setup-line").each(function () {
-        const notes = rowNotes.get($(this).attr("data-setup-id")) ?? [];
-        $(this).find(".setup-empty-note").text(notes.length ? `· no annotation: ${notes.join(" · ")}` : "");
+        const notes = rowNotes.get($(this).attr("data-setup-id"));
+        const note = $(this).find(".setup-empty-note").empty();
+        if (notes) {
+            setupNote(note, "no annotation", notes.missing);
+            setupNote(note, "skipped", notes.skipped);
+        }
     });
     updateCollapsedSetups();
 }
 
+// "· <label>: Paris, Tokyo (campaign-a); Tokyo (campaign-b)"; a skip reason is the tooltip of its annotator's name.
+function setupNote(note, label, byCampaign) {
+    if (!byCampaign.length) {
+        return;
+    }
+    note.append(document.createTextNode(` \u00b7 ${label}: `));
+    byCampaign.forEach(([campaign_id, names], i) => {
+        if (i > 0) {
+            note.append(document.createTextNode("; "));
+        }
+        names.forEach((entry, j) => {
+            if (j > 0) {
+                note.append(document.createTextNode(", "));
+            }
+            const name = $("<span>").text(AnnotatorColumns.text(entry.column));
+            if (entry.reason) {
+                name.addClass("skip-reason").attr("title", entry.reason);
+            }
+            note.append(name);
+        });
+        note.append(document.createTextNode(` (${campaign_id})`));
+    });
+}
+
 // The line above the row of one output: a chevron and the setup ID, which collapse or open every column of the row,
-// then the annotators selected with nothing on this output. A box's own header collapses that box only.
+// then the annotators selected with nothing on this output, and the permalink of the plain output. A box's own
+// header collapses that box only.
 function setupLine(setup_id) {
     return $("<div>", { class: "setup-line small text-muted d-flex align-items-baseline gap-1", title: "Collapse or show all columns of this output" })
         .attr("data-setup-id", setup_id)
         .append(
             $("<i>", { class: "fa fa-chevron-down setup-line-chevron" }),
             $("<span>", { class: "output-setup-id fw-semibold" }).text(setup_id),
-            $("<span>", { class: "setup-empty-note" })
+            $("<span>", { class: "setup-empty-note" }),
+            permalinkButton(setup_id, "original").addClass("ms-auto")
         )
         .on("click", () => setSetupCollapsed(setup_id, !collapsed_setups.has(setup_id)));
 }

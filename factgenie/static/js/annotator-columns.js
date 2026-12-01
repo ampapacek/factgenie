@@ -139,7 +139,8 @@ const AnnotatorColumns = {
     // Shows the output boxes of the selected columns inside `root` (a jQuery object). Boxes carry `data-ann-col`
     // ("original" for the plain output). Without a selection every plain output shows; a setup without a box for
     // any selected column keeps its plain output. A box marked `data-empty` (the annotator has no record for this
-    // output) never shows: it would only repeat the plain output. The ID is compared, never used in a selector.
+    // output, or skipped it) never shows: it would only repeat the plain output. The ID is compared, never used in a
+    // selector.
     applySelection(root, selectedIds) {
         const boxes = root.find(".output-box");
         const selected = new Set(selectedIds);
