@@ -233,9 +233,11 @@ test('an item link names the setup and the span or list item, and stays on the a
     const conditions = url => filtersOf(url).conditions.map(c => [c.field, c.op, c.value, c.spanGroup]);
     const span = Analyze.browseUrl('', row, annotators[0], { kind: 'span', source: 'Chybí', text: 'one' });
     assertEqual(conditions(span), [['annotator', 'eq', 'camp/a1', ''], ['setup', 'eq', 's 1', ''],
-        ['span_category', 'eq', 'Chybí', ''], ['span_text', 'contains', 'one', '']]);
+        ['span_category', 'eq', 'Chybí', ''], ['span_text', 'regex', '^one$', '']]);
     const item = Analyze.browseUrl('', row, annotators[0], { kind: 'item', source: 'List', text: 'two' });
-    assertEqual(conditions(item).slice(1), [['setup', 'eq', 's 1', ''], ['list_item', 'contains', 'two', '']]);
+    assertEqual(conditions(item).slice(1), [['setup', 'eq', 's 1', ''], ['list_item', 'regex', '^two$', '']]);
+    const odd = Analyze.browseUrl('', row, annotators[0], { kind: 'item', source: 'List', text: '[^Z10] (a+b)? $5.' });
+    assertEqual(filtersOf(odd).conditions[2].value, '^\\[\\^Z10\\] \\(a\\+b\\)\\? \\$5\\.$');
     assertEqual(conditions(Analyze.browseUrl('', row, annotators[0], { kind: 'span', source: 'C', text: ' ' })), [['annotator', 'eq', 'camp/a1', '']]);
     assertEqual(filtersOf(Analyze.browseUrl('', row, null, { kind: 'span', source: 'C', text: 'x' })), null);
 });
