@@ -351,11 +351,11 @@ pre {
 }
 
 /* Browse: the columns of one campaign, under its ID, with a line between campaigns */
-/* the basis is 0, not the content: with "auto" a box would be as wide as its text on one line. The grow factor is
-   the number of shown columns (browse.js); min-content keeps every column at least its 18rem. */
+/* the basis is 0, not the content: with "auto" a box would be as wide as its text on one line. The grow factor and
+   the minimum width follow the number of shown columns (browse.js). */
 #outputarea .output-campaign {
     flex: 1 0 0;
-    min-width: min-content;
+    min-width: 0;
     padding-left: 0.5rem;
     border-left: 2px solid var(--bs-border-color);
 }
