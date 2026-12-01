@@ -104,6 +104,18 @@ def test_edit_keeps_unknown_key_and_returns_warning(client, tmp_campaign):
         assert json.load(f)["config"]["save_mod"] == "x"
 
 
+def test_edit_refuses_other_models(client, tmp_campaign):
+    metadata_path = os.path.join(tmp_campaign, "metadata.json")
+    with open(metadata_path) as f:
+        before = f.read()
+    for models in (["llama3", "other"], ["other"]):
+        answer = client.post("/llm_campaign/update_metadata", json=edit_payload({**UPSTREAM_E, "models": models}))
+        assert answer.get_json()["success"] is False
+        assert "cannot be changed" in answer.get_json()["error"]
+    with open(metadata_path) as f:
+        assert f.read() == before
+
+
 def test_load_fills_defaults_and_leaves_the_file_alone(tmp_campaign):
     metadata_path = os.path.join(tmp_campaign, "metadata.json")
     with open(metadata_path) as f:

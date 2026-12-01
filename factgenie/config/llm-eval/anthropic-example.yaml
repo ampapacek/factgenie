@@ -17,7 +17,8 @@ api_url: ''
 extra_args:
   with_reason: true
   with_occurence_index: true
-model: claude-3-5-haiku-20241022
+models:
+- claude-3-5-haiku-20241022
 model_args:
   max_tokens: 1024
   temperature: 0.0

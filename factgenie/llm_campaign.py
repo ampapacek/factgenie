@@ -34,7 +34,9 @@ def create_llm_campaign(app, mode, campaign_id, config, campaign_data, datasets,
         if not overwrite:
             raise ValueError(f"Campaign {campaign_id} already exists")
         else:
-            from factgenie import llm_runs  # imported here: llm_runs imports this module
+            from factgenie import (
+                llm_runs,  # imported here: llm_runs imports this module
+            )
 
             llm_runs.remove_campaign_dir(os.path.join(CAMPAIGN_DIR, campaign_id))
 
@@ -42,7 +44,7 @@ def create_llm_campaign(app, mode, campaign_id, config, campaign_data, datasets,
         os.makedirs(os.path.join(CAMPAIGN_DIR, campaign_id, "files"), exist_ok=True)
 
         # create the annotation CSV
-        db = generate_llm_campaign_db(app, mode, datasets, campaign_id, campaign_data)
+        db = generate_llm_campaign_db(app, mode, datasets, campaign_id, campaign_data, config)
         db_path = os.path.join(CAMPAIGN_DIR, campaign_id, "db.csv")
         logger.info(f"DB with {len(db)} free examples created for {campaign_id} at {db_path}")
         db.to_csv(db_path, index=False)
@@ -108,8 +110,10 @@ def duplicate_llm_campaign(app, mode, campaign_id, new_campaign_id):
     return utils.success()
 
 
-def generate_llm_campaign_db(app, mode, datasets, campaign_id, campaign_data):
-    # load all outputs
+def generate_llm_campaign_db(app, mode, datasets, campaign_id, campaign_data, config):
+    """One free row per example (llm_gen) or per output and judge (llm_eval). A judge is an annotator group: the row
+    of `models[i]` has `annotator_group` i (`campaign_config.judge_config`)."""
+    judges = len(config["models"]) if mode == CampaignMode.LLM_EVAL else 1
     all_examples = []
 
     for c in campaign_data:
@@ -123,21 +127,23 @@ def generate_llm_campaign_db(app, mode, datasets, campaign_id, campaign_data):
             setup_id = campaign_id
             ids = list(range(dataset.get_example_count(c["split"])))
 
-        for i in ids:
-            record = {
-                "dataset": c["dataset"],
-                "split": c["split"],
-                "example_idx": i,
-            }
-            record["setup_id"] = setup_id
-
-            all_examples.append(record)
+        for group in range(judges):
+            for i in ids:
+                all_examples.append(
+                    {
+                        "dataset": c["dataset"],
+                        "split": c["split"],
+                        "example_idx": i,
+                        "setup_id": setup_id,
+                        "annotator_group": group,
+                    }
+                )
 
     df = pd.DataFrame.from_records(all_examples)
+    groups = df.pop("annotator_group") if not df.empty else 0
 
-    # create a column for batch index and assign each example to a batch
     df["annotator_id"] = ""
-    df["annotator_group"] = 0
+    df["annotator_group"] = groups
     df["status"] = ExampleStatus.FREE
     df["start"] = None
     df["end"] = None

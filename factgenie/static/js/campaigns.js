@@ -26,38 +26,49 @@ function clearOpenRouterModelStatus() {
         .text("");
 }
 
+// The models of the form: one per line (an LLM evaluation campaign has one judge per model).
+function modelNames() {
+    return ($("#model-name").val() || "").split("\n").map((name) => name.trim()).filter((name) => name.length > 0);
+}
+
 function scheduleOpenRouterValidation() {
     if (openRouterValidationTimer) {
         clearTimeout(openRouterValidationTimer);
     }
 
     const provider = $("#api-provider").val();
-    const modelName = $("#model-name").val().trim();
+    const names = modelNames();
 
     if (provider !== "openrouter") {
         clearOpenRouterModelStatus();
         return;
     }
 
-    if (modelName.length === 0) {
+    if (names.length === 0) {
         setOpenRouterModelStatus("Enter an OpenRouter model name to validate it while typing.", "text-muted");
         return;
     }
 
     setOpenRouterModelStatus("Checking OpenRouter model availability...", "text-muted");
     openRouterValidationTimer = setTimeout(function () {
-        validateOpenRouterModel(
-            {
-                apiProvider: provider,
-                modelName: modelName,
-            },
-            {
-                showAlerts: false,
-                allowLookupFailure: false,
-                updateStatus: true,
-            }
-        );
+        validateOpenRouterModels(provider, names, {
+            showAlerts: false,
+            allowLookupFailure: false,
+            updateStatus: true,
+        });
     }, 350);
+}
+
+// Checks the models one after another; `options.onValid` runs once all of them passed (or were accepted).
+function validateOpenRouterModels(provider, names, options) {
+    const next = (i) => {
+        if (i >= names.length) {
+            if (options.onValid) options.onValid();
+            return;
+        }
+        validateOpenRouterModel({ apiProvider: provider, modelName: names[i] }, { ...options, onValid: () => next(i + 1) });
+    };
+    next(0);
 }
 
 function submitLLMCampaignCreate(campaignId, campaignData, config) {
@@ -193,7 +204,8 @@ function clearCampaign(campaignId) {
 
 function clearOutput(campaignId, mode, idx) {
     // ask for confirmation
-    if (!confirm(`Are you sure you want to free the batch id ${idx}? All related outputs will be deleted.`)) {
+    const what = mode === "crowdsourcing" ? `the batch id ${idx}` : "this example";
+    if (!confirm(`Are you sure you want to free ${what}? All related outputs will be deleted.`)) {
         return;
     }
     $.post({
@@ -237,7 +249,8 @@ function createLLMCampaign() {
     }
 
     if (config.apiProvider === "openrouter") {
-        validateOpenRouterModel(config, {
+        const names = mode === "llm_eval" ? config.models : [config.modelName];
+        validateOpenRouterModels(config.apiProvider, names, {
             showAlerts: true,
             allowLookupFailure: true,
             updateStatus: true,
@@ -418,7 +431,11 @@ function gatherConfig() {
         } : null;
     } else if (window.mode == "llm_eval" || window.mode == "llm_gen") {
         config.promptStrat = $("#prompt-strat").val();
-        config.modelName = $("#model-name").val();
+        if (window.mode == "llm_eval") {
+            config.models = modelNames();
+        } else {
+            config.modelName = $("#model-name").val();
+        }
         config.apiProvider = $("#api-provider").val();
         config.promptTemplate = $("#prompt-template").val();
         config.systemMessage = $("#system-message").val();
@@ -682,7 +699,7 @@ function stopLLMCampaignPolling(campaignId) {
 
 // Shows one finished example in its row of the detail page (the rows exist only on that page).
 function showResult(example) {
-    const rowId = `${example.dataset}-${example.split}-${example.setup_id}-${example.example_idx}`;
+    const rowId = `${example.dataset}-${example.split}-${example.setup_id}-${example.example_idx}-${example.annotator_group}`;
     $(`#annotPre${CSS.escape(rowId)}`).text(example.record);
     $(`#annotCard${CSS.escape(rowId)}`).show();
     $(`#clearOutput${CSS.escape(rowId)}`).show();
@@ -915,7 +932,7 @@ function fillLLMForm(cfg, partial) {
     // Supporting a deprecated `type` field
     const api_provider = cfg.api_provider || cfg.type;
     const prompt_strat = cfg.prompt_strat;
-    const model_name = cfg.model;
+    const model_name = mode === "llm_eval" ? (cfg.models || []).join("\n") : cfg.model;
     const prompt_template = cfg.prompt_template;
     const system_msg = cfg.system_msg;
     const annotation_overlap_allowed = cfg.annotation_overlap_allowed;
@@ -926,7 +943,7 @@ function fillLLMForm(cfg, partial) {
     // for metric, we need to select the appropriate one from the values in the select box
     if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
     if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
-    if (has("model")) $("#model-name").val(model_name);
+    if (has(mode === "llm_eval" ? "models" : "model")) $("#model-name").val(model_name);
     if (has("prompt_template")) $("#prompt-template").val(prompt_template);
     if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);

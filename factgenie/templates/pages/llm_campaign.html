@@ -58,7 +58,7 @@
                   metadata.id }}</a></td>
               <td>{{ metadata.created }}</td>
               <td class="small font-monospace">{{ metadata.config.api_provider }}</td>
-              <td class="small font-monospace">{{ metadata.config.model }}</td>
+              <td class="small font-monospace">{% if metadata.config.models %}{{ metadata.config.models|join(', ') }}{% else %}{{ metadata.config.model }}{% endif %}</td>
               <td><span id="metadata-status-{{ campaign_id }}" class="badge bg-{{ metadata.status }}">{{ metadata.status
                   }}</span></td>
               <!-- <td></td> -->

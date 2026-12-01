@@ -27,6 +27,7 @@ import traceback
 import uuid
 from types import SimpleNamespace
 
+import factgenie.campaign_config as campaign_config
 import factgenie.workflows as workflows
 from factgenie import OUTPUT_DIR
 from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
@@ -114,10 +115,11 @@ def status(app, campaign):
     }
 
 
-def _row_key(mode, row):
+def _row_key(mode, row, group):
+    """The key of a db row or a record; `group` is a callable that reads its annotator group (the judge)."""
     setup_id = str(row.get("setup_id", ""))
     if mode == CampaignMode.LLM_EVAL:
-        return (row["dataset"], row["split"], setup_id, row["example_idx"])
+        return (row["dataset"], row["split"], setup_id, row["example_idx"], int(group()))
     return (row["dataset"], row["split"], row["example_idx"])
 
 
@@ -138,13 +140,13 @@ def finished_results(campaign):
     records = {}
     for record in campaign.get_finished_examples():
         value = str(record.get("annotations", [])) if mode == CampaignMode.LLM_EVAL else str(record.get("output", ""))
-        records[_row_key(mode, record)] = value
+        records[_row_key(mode, record, lambda: record["metadata"]["annotator_group"])] = value
 
     finished = db[db["status"] == ExampleStatus.FINISHED].sort_values("end", kind="stable", na_position="last")
 
     results = []
     for _, row in finished.iterrows():
-        key = _row_key(mode, row)
+        key = _row_key(mode, row, lambda: row["annotator_group"])
         if key not in records:
             break
         results.append(
@@ -153,6 +155,7 @@ def finished_results(campaign):
                 "split": row["split"],
                 "setup_id": str(row.get("setup_id", "")),
                 "example_idx": int(row["example_idx"]),
+                "annotator_group": int(row["annotator_group"]),
                 "record": records[key],
             }
         )
@@ -322,17 +325,26 @@ def start(app, campaign, mode, background=True):
     # so that requests reading the cached object do not share it with the thread
     campaign = campaign.__class__(campaign.campaign_id)
 
-    model = ModelFactory.from_config(campaign.metadata["config"], mode=mode)
+    models = [
+        ModelFactory.from_config(config, mode=mode) for config in judge_configs(campaign.metadata["config"], mode)
+    ]
     run_id = _claim(campaign)
 
     if not background:
-        return run_loop(app, campaign, mode, model, run_id)
+        return run_loop(app, campaign, mode, models, run_id)
 
     thread = threading.Thread(
-        target=run_loop, args=(app, campaign, mode, model, run_id), daemon=True, name=f"llm-run-{campaign.campaign_id}"
+        target=run_loop, args=(app, campaign, mode, models, run_id), daemon=True, name=f"llm-run-{campaign.campaign_id}"
     )
     thread.start()
     return thread
+
+
+def judge_configs(config, mode):
+    """The config of each model of the campaign, by annotator group: one per judge (llm_eval), or the config itself."""
+    if mode == CampaignMode.LLM_EVAL:
+        return [campaign_config.judge_config(config, group) for group in range(len(config["models"]))]
+    return [config]
 
 
 def pause(app, campaign):
@@ -386,8 +398,9 @@ def format_error(row, error):
     return message
 
 
-def run_loop(app, campaign, mode, model, run_id):
-    """Process all free examples of a claimed campaign. Returns the final campaign status."""
+def run_loop(app, campaign, mode, models, run_id):
+    """Process all free examples of a claimed campaign; a row is run by `models[annotator_group]`.
+    Returns the final campaign status."""
     campaign_id = campaign.campaign_id
     config = campaign.metadata["config"]
     datasets = app.db["datasets_obj"]
@@ -395,7 +408,8 @@ def run_loop(app, campaign, mode, model, run_id):
 
     logger.info(f"Starting LLM campaign \033[1m{campaign_id}\033[0m | {config.get('api_provider', None)}")
     logger.info(f"=" * 50)
-    logger.info(f"\033[1mModel\033[0m: {config['model']}")
+    judges = [judge["model"] for judge in judge_configs(config, mode)]
+    logger.info(f"\033[1mModel\033[0m: {', '.join(judges)}")
     logger.info(f"\033[1mAPI URL\033[0m: {config.get('api_url')}")
     logger.info(f"\033[1mModel args\033[0m: {config.get('model_args')}")
     logger.info(f"\033[1mSystem message\033[0m: \"{config.get('system_msg')}\"")
@@ -416,8 +430,10 @@ def run_loop(app, campaign, mode, model, run_id):
             if not _beat(campaign, run_id):
                 break
 
+            group = int(row["annotator_group"])
+            model = models[group]
             db.loc[i, "start"] = float(time.time())
-            db.loc[i, "annotator_id"] = config["model"] + "-" + campaign_id
+            db.loc[i, "annotator_id"] = judges[group]
 
             with _keep_beating(campaign, run_id):
                 res = _process_example(app, mode, campaign_id, row, datasets, model, config)
