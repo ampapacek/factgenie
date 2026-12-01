@@ -334,7 +334,7 @@ function createOutputBoxes(generated_outputs) {
         // the plain output first, then one wrapper per campaign with its ID and the boxes of its columns
         for (const group of groups) {
             // the campaign ID above its boxes, when it has more than one on the row
-            const heading = $("<div>", { class: "output-campaign-heading d-flex small text-muted" }).append(
+            const heading = $("<div>", { class: "output-campaign-heading small text-muted" }).append(
                 campaignHeading(group.campaign_id, "")
             );
             const wrapper = $("<div>", { class: "output-campaign" })
