@@ -180,13 +180,18 @@ def judge_for(v, campaign_metadata, group, fallback):
     return judge
 
 
-def public_metadata(v, campaign_metadata):
-    """The campaign metadata as a page may embed it: without the `models` (the judges' names) unless the viewer may see
-    real IDs. The input is not changed."""
-    if can_see_real_ids(v, campaign_metadata) or "models" not in (campaign_metadata.get("config") or {}):
-        return campaign_metadata
-    config = {k: value for k, value in campaign_metadata["config"].items() if k != "models"}
-    return {**campaign_metadata, "config": config}
+ANALYZE_PAGE_CONFIG_KEYS = ("annotation_span_categories", "text_lists")
+
+
+def analyze_page_metadata(campaign_metadata):
+    """The campaign metadata the Analyze page embeds for its scripts: the ID, the mode and the config keys they read.
+    Nothing else of the config (prompts, API settings, the judges' models) reaches the page."""
+    config = campaign_metadata.get("config") or {}
+    return {
+        "id": campaign_metadata.get("id"),
+        "mode": campaign_metadata.get("mode"),
+        "config": {k: config[k] for k in ANALYZE_PAGE_CONFIG_KEYS if k in config},
+    }
 
 
 # -----------------

@@ -265,7 +265,7 @@ def analyze_detail(campaign_id):
         "pages/analyze_detail.html",
         statistics=statistics,
         campaign=campaign,
-        public_metadata=access.public_metadata(viewer, campaign.metadata),
+        page_metadata=access.analyze_page_metadata(campaign.metadata),
         logged_in=viewer.logged_in,
         page={
             "tabs": tabs,

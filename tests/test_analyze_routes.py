@@ -181,6 +181,18 @@ def test_llm_judges_show_their_model_to_a_logged_in_viewer_and_when_real_ids_are
     assert all("alias" not in a for a in page["annotators"])
 
 
+def test_analyze_page_embeds_only_the_config_keys_its_scripts_read(setup):
+    workflows.load_campaign(None, "judges").metadata["config"]["system_msg"] = "secret system message"
+    for logged_in in (False, True):
+        if logged_in:
+            login(setup)
+        html = setup.get("/analyze/detail/judges").get_data(as_text=True)
+        embedded = json.loads(re.search(r"window\.metadata = (\{.*\});", html).group(1))
+        assert embedded["id"] == "judges"
+        assert set(embedded["config"]) <= {"annotation_span_categories", "text_lists"}
+        assert "secret system message" not in html
+
+
 def test_logged_out_analyze_page_never_names_the_model(setup):
     html = setup.get("/analyze/detail/judges").get_data(as_text=True)
     assert "model-a" not in html and "model-b" not in html and "Judge 1" in html
