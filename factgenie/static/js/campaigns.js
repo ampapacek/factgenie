@@ -31,6 +31,18 @@ function modelNames() {
     return ($("#model-name").val() || "").split("\n").map((name) => name.trim()).filter((name) => name.length > 0);
 }
 
+// The models listed more than once (a judge per model, so each may be listed once).
+function repeatedModels(names) {
+    return [...new Set(names.filter((name, i) => names.indexOf(name) !== i))];
+}
+
+// Shown while typing, so a repeated model is seen before the campaign is created (the server refuses it too).
+function showRepeatedModels() {
+    const repeated = window.mode === "llm_eval" ? repeatedModels(modelNames()) : [];
+    $("#model-names-status").toggleClass("d-none", repeated.length === 0)
+        .text(repeated.length ? `Listed more than once: ${repeated.join(", ")}. Each model may be listed once.` : "");
+}
+
 function scheduleOpenRouterValidation() {
     if (openRouterValidationTimer) {
         clearTimeout(openRouterValidationTimer);
@@ -943,7 +955,10 @@ function fillLLMForm(cfg, partial) {
     // for metric, we need to select the appropriate one from the values in the select box
     if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
     if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
-    if (has(mode === "llm_eval" ? "models" : "model")) $("#model-name").val(model_name);
+    if (has(mode === "llm_eval" ? "models" : "model")) {
+        $("#model-name").val(model_name);
+        showRepeatedModels();
+    }
     if (has("prompt_template")) $("#prompt-template").val(prompt_template);
     if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
@@ -1150,3 +1165,4 @@ $(document).ready(function () {
 
 $("#api-provider").on("change", scheduleOpenRouterValidation);
 $("#model-name").on("input", scheduleOpenRouterValidation);
+$("#model-name").on("input", showRepeatedModels);
