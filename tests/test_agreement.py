@@ -1,0 +1,136 @@
+"""The Agreement tab of Analyze: `factgenie.agreement` on temporary campaigns."""
+
+import pytest
+
+from factgenie import agreement, annotation_tables
+from factgenie.annotators import Registry
+from tests.analysis_helpers import CATEGORIES, make_campaign, record, sliders
+
+
+@pytest.fixture
+def tables_of(tmp_path):
+    made = []
+
+    def build(records, mode="crowdsourcing"):
+        campaign = make_campaign(tmp_path / f"c{len(made)}", records, mode=mode)
+        made.append(campaign)
+        registry = Registry(campaign.dir) if mode == "crowdsourcing" else None
+        return annotation_tables.tables(campaign.dir, campaign.metadata, registry)
+
+    yield build
+    for campaign in made:
+        annotation_tables.drop(campaign.dir)
+
+
+def keys_of(tables):
+    return sorted(set(tables.submissions["annotator_key"]))
+
+
+def test_reasons_of_the_campaign(tables_of):
+    assert agreement.agreement(tables_of([]), CATEGORIES) == {"reason": agreement.NO_ANNOTATIONS}
+    assert agreement.agreement(tables_of([record(0, "a", [0])]), CATEGORIES)["reason"] == agreement.ONE_ANNOTATOR
+    one_each = tables_of([record(0, "a", [0]), record(1, "b", [0])])
+    assert agreement.agreement(one_each, CATEGORIES)["reason"] == agreement.NO_SHARED
+    # a skipped record is no shared output
+    skipped = tables_of([record(0, "a", [0]), record(0, "b", [], skipped=True)])
+    assert agreement.agreement(skipped, CATEGORIES)["reason"] == agreement.ONE_ANNOTATOR
+    skipped_one = tables_of([record(0, "a", [0]), record(1, "b", [0]), record(0, "b", [], skipped=True)])
+    assert agreement.agreement(skipped_one, CATEGORIES)["reason"] == agreement.NO_SHARED
+
+
+def test_reasons_of_the_selection(tables_of):
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0]), record(1, "c", [0])])
+    a, b, c = keys_of(tables)
+    assert agreement.agreement(tables, CATEGORIES, [a])["reason"] == agreement.SELECT_TWO
+    assert agreement.agreement(tables, CATEGORIES, [a, c])["reason"] == agreement.NO_SHARED_SELECTED
+    result = agreement.agreement(tables, CATEGORIES, [a, b])
+    assert result["reason"] is None and result["pairs"] == 1 and result["shared_outputs"] == 1
+
+
+def test_identical_spans_agree_and_an_unused_category_is_undefined(tables_of):
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0]), record(1, "a", []), record(1, "b", [])])
+    result = agreement.agreement(tables, CATEGORIES)
+    assert result["reason"] is None and result["shared_outputs"] == 2 and result["raters"] == 2
+    spans = result["spans"]
+    assert spans["average"]["f1"] == {"value": 1.0, "pairs": 1}
+    assert spans["average"]["f1_any"] == {"value": 1.0, "pairs": 1}
+    assert spans["categories"] == [
+        {"category": 0, "value": 1.0, "pairs": 1},
+        {"category": 1, "value": None, "pairs": 0},
+    ]
+    assert spans["pairs"][0]["shared"] == 2
+
+
+def test_a_span_only_one_side_marked_counts_against_f1(tables_of):
+    # output 0: same span; output 1: only `a` marks one; F1 must drop below 1 (it used to ignore output 1)
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0]), record(1, "a", [0]), record(1, "b", [])])
+    f1 = agreement.agreement(tables, CATEGORIES)["spans"]["average"]["f1"]["value"]
+    assert 0 < f1 < 1
+    one_sided = tables_of([record(0, "a", [0]), record(0, "b", [])])
+    assert agreement.agreement(one_sided, CATEGORIES)["spans"]["average"]["f1"] == {"value": 0.0, "pairs": 1}
+
+
+def test_categories_differ_same_is_zero_any_is_one(tables_of):
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [1])])
+    average = agreement.agreement(tables, CATEGORIES)["spans"]["average"]
+    assert average["f1"]["value"] == 0.0 and average["f1_any"]["value"] == 1.0
+
+
+def test_no_spans_on_shared_outputs_is_no_span_table(tables_of):
+    tables = tables_of([record(0, "a", []), record(0, "b", []), record(1, "a", [0])])
+    result = agreement.agreement(tables, CATEGORIES)
+    assert result["reason"] is None and result["spans"] is None and result["gamma"] is False
+    assert result["sliders"] is None
+
+
+def test_slider_numbers(tables_of):
+    records = [record(i, "a", [], sliders=sliders(Q=x, Flat=5)) for i, x in enumerate([1, 2, 3])]
+    records += [record(i, "b", [], sliders=sliders(Q=y, Flat=y)) for i, y in enumerate([2, 4, 6])]
+    result = agreement.agreement(tables_of(records), CATEGORIES, slider_order=["Q"])
+    by_label = {r["label"]: r for r in result["sliders"]["average"]}
+    assert [r["label"] for r in result["sliders"]["average"]] == ["Q", "Flat"]
+    assert by_label["Q"] == {"label": "Q", "pairs": 1, "mad": 2.0, "r": 1.0, "r_pairs": 1}
+    # `a` always gives 5: no correlation, but a difference
+    assert by_label["Flat"]["r"] is None and by_label["Flat"]["mad"] == 1.667 and by_label["Flat"]["r_pairs"] == 0
+
+
+def test_one_shared_slider_value_has_a_difference_but_no_correlation(tables_of):
+    tables = tables_of([record(0, "a", [], sliders=sliders(Q=1)), record(0, "b", [], sliders=sliders(Q=4))])
+    (row,) = agreement.agreement(tables, CATEGORIES)["sliders"]["pairs"]
+    assert row["shared"] == 1 and row["mad"] == 3.0 and row["r"] is None
+
+
+def test_averages_are_over_pairs_and_pairs_without_shared_outputs_are_left_out(tables_of):
+    # a-b share output 0 (same span), a-c share output 1 (different categories), b-c share nothing
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0]), record(1, "a", [0]), record(1, "c", [1])])
+    result = agreement.agreement(tables, CATEGORIES)
+    assert result["pairs"] == 2 and result["raters"] == 3 and result["shared_outputs"] == 2
+    assert result["spans"]["average"]["f1"] == {"value": 0.5, "pairs": 2}
+
+
+def test_llm_judges_are_raters(tables_of):
+    tables = tables_of([record(0, "m1", [0]), record(0, "m2", [0])], mode="llm_eval")
+    result = agreement.agreement(tables, CATEGORIES, ["g0", "g1"])
+    assert result["reason"] is None
+    assert (result["spans"]["pairs"][0]["a"], result["spans"]["pairs"][0]["b"]) == ("g0", "g1")
+
+
+def test_gamma_scores(tables_of):
+    pytest.importorskip("pygamma_agreement")
+    tables = tables_of([record(0, "a", [0, 1]), record(0, "b", [0, 1]), record(1, "a", [0]), record(1, "b", [])])
+    assert agreement.agreement(tables, CATEGORIES)["gamma"] is True
+    result = agreement.gamma_scores(tables, CATEGORIES)
+    assert result["average"]["pairs"] == 1 and result["average"]["value"] is not None
+    (pair,) = result["pairs"]
+    assert pair["gamma"] is not None and pair["gamma"] > 0.5
+
+    one_sided = tables_of([record(0, "a", [0]), record(0, "b", [])])
+    assert agreement.gamma_scores(one_sided, CATEGORIES)["pairs"][0]["gamma"] is None
+    assert agreement.gamma_scores(tables_of([record(0, "a", [0])]), CATEGORIES) is None
+
+
+def test_gamma_is_left_out_without_the_package(tables_of, monkeypatch):
+    monkeypatch.setattr(agreement, "gamma_available", lambda: False)
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0])])
+    assert agreement.agreement(tables, CATEGORIES)["gamma"] is False
+    assert agreement.gamma_scores(tables, CATEGORIES) is None

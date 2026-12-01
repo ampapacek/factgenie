@@ -451,6 +451,33 @@ const Analyze = {
         this.renderCustomTabs();
     },
 
+    // Gamma takes seconds, so the Agreement tab asks for it when it is first shown (same annotator selection).
+    loadGamma() {
+        const agreement = window.statistics.agreement;
+        if (!agreement || !agreement.gamma || this.state.gammaAsked) return;
+        this.state.gammaAsked = true;
+        const params = new URLSearchParams(window.location.search);
+        params.delete('tab');
+        const url = `${window.url_prefix}/analyze/agreement/gamma/${encodeURIComponent(window.metadata.id)}?${params}`;
+        const dash = why => `<span class="text-muted" title="${this.escape(why)}">—</span>`;
+        const value = (v, why) => (v === null || v === undefined) ? dash(why) : this.escape(v);
+        const noGamma = 'No shared output where both marked spans.';
+        $.getJSON(url).done(result => {
+            if (!result) {
+                $('#agreement-gamma-value, .agreement-gamma-cell').html(dash('Gamma could not be computed.'));
+                return;
+            }
+            $('#agreement-gamma-value').html(value(result.average.value, noGamma));
+            $('#agreement-gamma-pairs').text(result.average.pairs);
+            $('.agreement-gamma-cell').each((_, el) => {
+                const pair = result.pairs.find(p => p.a === el.getAttribute('data-a') && p.b === el.getAttribute('data-b'));
+                $(el).html(value(pair ? pair.gamma : null, noGamma));
+            });
+        }).fail(() => {
+            $('#agreement-gamma-value, .agreement-gamma-cell').html(dash('Gamma could not be computed.'));
+        });
+    },
+
     renderSliders() {
         const sliders = window.statistics.sliders;
         if (!sliders || $('#slider-overall').length === 0) return;
@@ -586,6 +613,8 @@ $(document).ready(function () {
         Analyze.renderAnnotators();
         Analyze.renderCoverage();
         Analyze.renderCustomTabs();
+        if ($('#tab-agreement').hasClass('active')) Analyze.loadGamma();
+        $('#tab-agreement').on('shown.bs.tab', () => Analyze.loadGamma());
         $('#coverage-transpose').on('click', () => {
             Analyze.state.transposed = !Analyze.state.transposed;
             Analyze.renderCoverage();

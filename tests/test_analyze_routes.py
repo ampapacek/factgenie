@@ -138,7 +138,7 @@ def test_tabs_follow_the_data_and_tab_opens_one(setup):
     login(setup)
     html = setup.get("/analyze/detail/human?tab=coverage").get_data(as_text=True)
     page = page_of(html)
-    assert page["tabs"] == ["spans", "sliders", "annotators", "coverage"] and page["tab"] == "coverage"
+    assert page["tabs"] == ["spans", "sliders", "annotators", "coverage", "agreement"] and page["tab"] == "coverage"
     assert re.search(r'class="nav-link active" id="tab-coverage"', html)
     assert page_of(setup.get("/analyze/detail/human?tab=nonsense").get_data(as_text=True))["tab"] == "spans"
     assert page["can_filter"] is True
@@ -147,7 +147,7 @@ def test_tabs_follow_the_data_and_tab_opens_one(setup):
 def test_llm_campaign_has_no_annotator_tabs_and_no_controls(setup):
     html = setup.get("/analyze/detail/llm?tab=coverage").get_data(as_text=True)
     page = page_of(html)
-    assert page["tabs"] == ["spans"] and page["tab"] == "spans" and page["can_filter"] is False
+    assert page["tabs"] == ["spans", "agreement"] and page["tab"] == "spans" and page["can_filter"] is False
     assert "analyze-filter" not in html
     assert page["annotators"] == [{"id": "llm/g0", "key": "g0", "kind": "llm", "label": "Judge 1"}]
     assert page["can_show_names"] is False
@@ -160,7 +160,7 @@ def test_llm_judges_are_annotators_that_can_be_filtered(setup):
         {"id": "judges/g1", "key": "g1", "kind": "llm", "label": "Judge 2"},
     ]
     assert page["can_filter"] is True and page["can_show_names"] is False
-    assert page["tabs"] == ["spans", "annotators"]
+    assert page["tabs"] == ["spans", "annotators", "agreement"]
 
     html = setup.get("/analyze/detail/judges?annotator=g1").get_data(as_text=True)
     assert page_of(html)["selected"] == ["g1"]
@@ -225,7 +225,7 @@ def test_all_annotators_are_ticked_by_default_and_none_ticked_shows_a_message(se
     html = setup.get("/analyze/detail/human?filter=1&tab=sliders").get_data(as_text=True)
     page = page_of(html)
     assert page["none_selected"] is True and page["selected"] == []
-    assert "sliders" in page["tabs"] and html.count("No annotator selected.") == 2
+    assert "sliders" in page["tabs"] and html.count("No annotator selected.") == 3  # Spans, Sliders, Agreement
     assert "full-table" not in html and 'id="slider-overall"' not in html
 
 
@@ -279,7 +279,7 @@ def test_custom_tab_comes_after_the_built_in_ones_and_opens_by_url(setup, tmp_pa
     login(setup)
     html = setup.get("/analyze/detail/rag?tab=custom-1").get_data(as_text=True)
     page = page_of(html)
-    assert page["tabs"] == ["spans", "annotators", "coverage", "custom-1"] and page["tab"] == "custom-1"
+    assert page["tabs"] == ["spans", "annotators", "coverage", "agreement", "custom-1"] and page["tab"] == "custom-1"
     assert re.search(r'class="nav-link active" id="tab-custom-1"', html)
     assert "RAG &lt;errors&gt;" in html and "RAG <errors>" not in html.split("<script>")[0]
     tab = statistics_of(html)["custom_tabs"][0]
@@ -305,3 +305,37 @@ def test_custom_tab_has_no_real_annotator_id_for_a_public_viewer(setup, tmp_path
     assert "custom-1" in page_of(html)["tabs"]
     for real_id in REAL_IDS:
         assert real_id not in html
+
+
+def test_agreement_tab_is_always_shown_and_says_why_it_is_empty(setup):
+    html = setup.get("/analyze/detail/llm?tab=agreement").get_data(as_text=True)
+    assert page_of(html)["tab"] == "agreement"
+    assert statistics_of(html)["agreement"] == {"reason": "one_annotator"}
+    assert 'data-reason="one_annotator"' in html and "Only one judge has annotated" in html
+
+    html = setup.get("/analyze/detail/judges?annotator=g1&tab=agreement").get_data(as_text=True)
+    assert statistics_of(html)["agreement"] == {"reason": "select_two"}
+    assert "Select at least two judges" in html
+
+
+def test_agreement_tab_compares_the_shared_output_without_real_ids(setup):
+    html = setup.get("/analyze/detail/human?tab=agreement").get_data(as_text=True)
+    result = statistics_of(html)["agreement"]
+    assert result["reason"] is None and result["pairs"] == 1 and result["shared_outputs"] == 1
+    assert "agreement-summary" in html and "agreement-span-pairs" in html and "agreement-sliders" in html
+    for real_id in REAL_IDS:
+        assert real_id not in html
+
+
+def test_agreement_tab_with_no_annotator_selected(setup):
+    html = setup.get("/analyze/detail/human?tab=agreement&filter=1").get_data(as_text=True)
+    assert "agreement" not in statistics_of(html) and "No annotator selected." in html
+
+
+def test_gamma_route_follows_the_selection_and_names_only_keys(setup):
+    pytest.importorskip("pygamma_agreement")
+    result = setup.get("/analyze/agreement/gamma/judges").get_json()
+    assert [(p["a"], p["b"]) for p in result["pairs"]] == [("g0", "g1")]
+    assert setup.get("/analyze/agreement/gamma/judges?annotator=g1").get_json() is None
+    assert setup.get("/analyze/agreement/gamma/judges?filter=1").get_json() is None
+    assert setup.get("/analyze/agreement/gamma/nonexistent").status_code == 404
