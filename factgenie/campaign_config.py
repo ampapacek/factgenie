@@ -14,6 +14,8 @@ camelCase, and `from_form` is the one place that translates it.
 - `preset_code(preset)`, `preset_problems(category, codes)`: reason presets of a category and the codes on a span.
 - `list_answer_code(group, option)`, `campaign_codes(config)`: the code of a text list answer; every code of a campaign.
 - `analyze_tab_problems(config)`: what is wrong with the extra Analyze tabs of a config (also run by `normalize`).
+- `judge_config(config, group)`, `judge_key(group)`, `judge_label(config, group, fallback)`: one judge (model) of an LLM evaluation
+  campaign.
 
 `from_form` and `normalize` collect every problem and raise one `ConfigError`. Unknown keys are not problems: they
 are kept (or ignored, for a form key) and reported as "<path>: unknown key" in the optional `warnings` list.
@@ -549,6 +551,34 @@ def analyze_tab_problems(config):
     return report.problems
 
 
+def _models(value, path, report):
+    out = _list_of(_non_empty_string)(value, path, report)
+    if isinstance(out, list):
+        if not out:
+            report.problem(path, "must name at least one model")
+        _duplicates(out, path, "model", report)
+    return out
+
+
+def judge_config(config, group):
+    """The config one judge of an LLM evaluation campaign runs with: the campaign config with `model` set to the
+    judge's model. A judge is the annotator group of the campaign's `db.csv` rows; group i is `models[i]`."""
+    out = copy.deepcopy({k: v for k, v in config.items() if k != "models"})
+    out["model"] = config["models"][group]
+    return out
+
+
+def judge_key(group):
+    """The annotator key of judge `group` in Browse, Analyze and Filters (`g0` is the first model)."""
+    return f"g{group}"
+
+
+def judge_label(config, group, fallback):
+    """The model of judge `group` (its name on pages), or `fallback` when the config names none."""
+    models = (config or {}).get("models") or []
+    return models[group] if isinstance(group, int) and 0 <= group < len(models) else fallback
+
+
 def _view_width(value, path, report):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 100:
         report.problem(path, f"must be a number above 0 and below 100 ({value!r})")
@@ -722,7 +752,8 @@ _ROWS = [
     ),
     Key("api_provider", "apiProvider", EG, _api_provider, REQUIRED),
     Key("type", None, EG, _non_empty_string, ABSENT, "deprecated", alias_of="api_provider"),
-    Key("model", "modelName", EG, _non_empty_string, REQUIRED),
+    Key("model", "modelName", (LLM_GEN,), _non_empty_string, REQUIRED),
+    Key("models", "models", E, _models, REQUIRED, "one judge per model; each annotates every output"),
     Key("prompt_template", "promptTemplate", EG, _non_empty_string, REQUIRED),
     Key("prompt_strat", "promptStrat", EG, _prompt_strat, "default"),
     Key("system_msg", "systemMessage", EG, _text_or_null, None),

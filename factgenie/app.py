@@ -1394,6 +1394,9 @@ def llm_campaign_update_config():
         config = campaign_config.normalize(config, campaign.metadata["mode"], warnings)
     except campaign_config.ConfigError as e:
         return utils.error(str(e))
+    # the rows of db.csv belong to the judges by position, so the model list stays as it was created
+    if config.get("models") != campaign.metadata["config"].get("models"):
+        return utils.error("The models of a campaign cannot be changed. Duplicate the campaign to use other models.")
 
     # re-reads the file under the run lock: another worker may have changed the run state since caching
     llm_runs.update_config(campaign, config)

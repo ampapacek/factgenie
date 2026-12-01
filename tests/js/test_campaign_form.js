@@ -4,14 +4,14 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
     w.document.body.innerHTML = `
       <select id="crowdsourcingImportConfig"><option value="cs-config" selected>cs-config</option></select>
       <div id="crowdsourcingImportNotice"></div>
-      <select id="api-provider"></select><input id="model-name"><select id="prompt-strat"><option value="default" selected>default</option></select>
+      <select id="api-provider"></select><textarea id="model-name"></textarea><select id="prompt-strat"><option value="default" selected>default</option></select>
       <textarea id="prompt-template"></textarea><textarea id="system-message"></textarea>
       <div id="model-arguments"></div><div id="extra-arguments"></div>
       <input type="checkbox" id="annotation-field-reason"><input type="checkbox" id="annotation-field-occurrence">
@@ -77,6 +77,15 @@ test('a config import with its own follow-up prompt replaces an edited one', () 
     importedConfig = { flags: ['Is it fluent?'], extra_fields_prompt_template: 'Imported prompt' };
     window.importCrowdsourcingConfig();
     assertEqual($("#extra-fields-prompt-template").val(), 'Imported prompt', 'follow-up prompt');
+});
+
+test('the models of an LLM evaluation are one per line, empty lines left out', () => {
+    window.fillLLMForm({ models: ['model-a', 'org/model-b'] }, true);
+    assertEqual($("#model-name").val(), 'model-a\norg/model-b', 'filled');
+    $("#model-name").val(' model-a \n\norg/model-b\n');
+    assertEqual(window.modelNames(), ['model-a', 'org/model-b'], 'read');
+    window.fillLLMForm({ system_msg: 'x' }, true);
+    assertEqual($("#model-name").val(), ' model-a \n\norg/model-b\n', 'a partial fill without models keeps them');
 });
 
 finish();
