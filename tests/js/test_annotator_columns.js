@@ -103,6 +103,17 @@ test('a setup without a box for the selection keeps its plain output', () => {
     assertEqual(shown(root, 1), ['original']);
 });
 
+test('a selected column with no record for an output shows no box there; the plain output stands in', () => {
+    const root = $('<div><div class="output-group"><div class="output-box" data-ann-col="original"></div>'
+        + '<div class="output-box" data-ann-col="a/x" data-empty="1"></div>'
+        + '<div class="output-box" data-ann-col="b/y"></div></div>'
+        + '<div class="output-group"><div class="output-box" data-ann-col="original"></div>'
+        + '<div class="output-box" data-ann-col="a/x" data-empty="1"></div></div></div>');
+    C.applySelection(root, ['a/x', 'b/y']);
+    assertEqual(shown(root, 0), ['b/y']);
+    assertEqual(shown(root, 1), ['original']);
+});
+
 test('boxes inside campaign wrappers are selected like direct ones', () => {
     const root = $('<div><div class="output-group"><div class="output-box" data-ann-col="original"></div>'
         + '<div class="output-campaign"><div class="output-box" data-ann-col="a/x"></div></div>'
