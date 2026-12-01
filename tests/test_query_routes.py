@@ -227,3 +227,15 @@ def test_external_campaigns_are_queried(setup):
     assert [o["label"] for o in category["options"]] == ["Incorrect"]
     response = run(setup, [{"field": "span_reason", "op": "contains", "value": "reason"}], dataset="ext")
     assert response.get_json()["count"] == 2
+
+
+def test_schema_lists_the_campaigns_of_the_dataset_the_viewer_may_see(setup):
+    assert schema(setup).get_json()["campaigns"] == ["human", "llm", "open-names"]
+    assert schema(setup, "ext").get_json()["campaigns"] == ["ext-camp"]
+    restricted = setup.get("/browse/query/schema?dataset=demo&split=test&campaign=llm").get_json()
+    assert restricted["campaigns"] == ["llm"]
+
+    workflows.generate_campaign_index(app)["human"].metadata["hidden_from_regular_users"] = True
+    assert schema(setup).get_json()["campaigns"] == ["llm", "open-names"]
+    login(setup)
+    assert schema(setup).get_json()["campaigns"] == ["human", "llm", "open-names"]

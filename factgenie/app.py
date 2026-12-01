@@ -928,7 +928,10 @@ def browse_query_schema():
     if scope is None:
         return jsonify(success=False, error="This dataset is not available."), 404
 
-    return jsonify(success=True, schema=_labelled_schema(viewer, scope, context))
+    # the campaigns with annotations here that the viewer may see: Browse offers them as a choice
+    return jsonify(
+        success=True, schema=_labelled_schema(viewer, scope, context), campaigns=sorted(context["campaigns"])
+    )
 
 
 def _labelled_schema(viewer, scope, context):
