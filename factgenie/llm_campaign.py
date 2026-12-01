@@ -240,6 +240,10 @@ def parse_llm_eval_config(config, base=None, warnings=None):
 
 def parse_campaign_config(config):
     def parse_value(value):
+        # the edit dialog sends text: true/false in any case are yes/no values, as a JSON-like
+        # spelling is easy to type and Python's literal syntax only knows True/False
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
         try:
             # Try to parse the value as a literal (int, list, dict, etc.)
             parsed_value = ast.literal_eval(value)

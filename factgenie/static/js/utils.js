@@ -178,19 +178,22 @@ function createAnnotationSpanCategoryElem(name, description) {
     const newCategory = $(`
         <div class="row mt-1">
         <div class="col-3">
-        <input type="text" class="form-control" name="annotationSpanCategoryName" value="${name}" placeholder="Category name">
+        <input type="text" class="form-control" name="annotationSpanCategoryName" placeholder="Category name">
         </div>
         <div class="col-1">
         <a class="form-control color-input" name="annotationSpanCategoryColor"></a>
         </div>
         <div class="col-7">
-        <input type="text" class="form-control" name="annotationSpanCategoryDescription" placeholder="Description" value="${description}">
+        <input type="text" class="form-control" name="annotationSpanCategoryDescription" placeholder="Description">
         </div>
         <div class="col-1">
         <button type="button" class="btn btn-danger" onclick="deleteRow(this);">x</button>
         </div>
         </div>
     `);
+    // set as values, not in the markup: a quote, < or & in the text would break the row
+    newCategory.find("input[name='annotationSpanCategoryName']").val(name);
+    newCategory.find("input[name='annotationSpanCategoryDescription']").val(description);
     return newCategory;
 }
 
