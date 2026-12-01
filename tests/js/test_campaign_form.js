@@ -4,14 +4,14 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
     w.document.body.innerHTML = `
       <select id="crowdsourcingImportConfig"><option value="cs-config" selected>cs-config</option></select>
       <div id="crowdsourcingImportNotice"></div>
-      <select id="api-provider"></select><textarea id="model-name"></textarea><select id="prompt-strat"><option value="default" selected>default</option></select>
+      <select id="api-provider"></select><textarea id="model-name"></textarea><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
       <textarea id="prompt-template"></textarea><textarea id="system-message"></textarea>
       <div id="model-arguments"></div><div id="extra-arguments"></div>
       <input type="checkbox" id="annotation-field-reason"><input type="checkbox" id="annotation-field-occurrence">
@@ -86,6 +86,14 @@ test('the models of an LLM evaluation are one per line, empty lines left out', (
     assertEqual(window.modelNames(), ['model-a', 'org/model-b'], 'read');
     window.fillLLMForm({ system_msg: 'x' }, true);
     assertEqual($("#model-name").val(), ' model-a \n\norg/model-b\n', 'a partial fill without models keeps them');
+});
+
+test('a model listed twice is reported while typing and the note goes when it is fixed', () => {
+    $("#model-name").val('model-a\nmodel-b\n model-a').trigger('input');
+    assertEqual($("#model-names-status").hasClass('d-none'), false, 'shown');
+    assertEqual($("#model-names-status").text().includes('model-a'), true, 'names the model');
+    $("#model-name").val('model-a\nmodel-b').trigger('input');
+    assertEqual($("#model-names-status").hasClass('d-none'), true, 'hidden');
 });
 
 finish();
