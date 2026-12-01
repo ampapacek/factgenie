@@ -150,8 +150,8 @@ def test_judges_are_separate_annotators_in_the_tables_and_on_pages(campaign):
 
     viewer = SimpleNamespace(logged_in=False)
     assert analyze_annotators(viewer, campaign.campaign, tables) == [
-        {"id": f"{CAMPAIGN_ID}/g0", "key": "g0", "kind": "llm", "label": "model-a"},
-        {"id": f"{CAMPAIGN_ID}/g1", "key": "g1", "kind": "llm", "label": "model-b"},
+        {"id": f"{CAMPAIGN_ID}/g0", "key": "g0", "kind": "llm", "label": "Judge 1"},
+        {"id": f"{CAMPAIGN_ID}/g1", "key": "g1", "kind": "llm", "label": "Judge 2"},
     ]
 
     example = {
@@ -172,4 +172,4 @@ def test_judges_are_separate_annotators_in_the_tables_and_on_pages(campaign):
         lambda campaign_id, annotator_id: None,
     )
     annotators = [a["annotator"] for a in payload["generated_outputs"][0]["annotations"]]
-    assert annotators == [{"key": "g0", "label": "model-a"}, {"key": "g1", "label": "model-b"}]
+    assert annotators == [{"key": "g0", "label": "Judge 1"}, {"key": "g1", "label": "Judge 2"}]

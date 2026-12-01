@@ -159,6 +159,36 @@ def annotator_for(v, campaign_metadata, entry):
     return annotator
 
 
+def judge_alias(group):
+    """The pseudonym of judge `group` (the model of an LLM campaign): `Judge 1` for the first model."""
+    return f"Judge {group + 1}"
+
+
+def judge_for(v, campaign_metadata, group, fallback):
+    """What this viewer gets of one judge: `{key, label}`, the label being the model name only when the viewer may see
+    real IDs (like `label_for`), else `judge_alias`. A logged-in viewer also gets `alias` (like `annotator_for`).
+    A `group` that is no judge of the config (`None`) is named `fallback`, which is no secret, and has no alias."""
+    config = (campaign_metadata or {}).get("config")
+    key = "" if group is None else campaign_config.judge_key(group)
+    if group is None:
+        return {"key": key, "label": fallback}
+    judge = {"key": key, "label": judge_alias(group)}
+    if can_see_real_ids(v, campaign_metadata or {}):
+        judge["label"] = campaign_config.judge_label(config, group, fallback)
+    if v.logged_in:
+        judge["alias"] = judge_alias(group)
+    return judge
+
+
+def public_metadata(v, campaign_metadata):
+    """The campaign metadata as a page may embed it: without the `models` (the judges' names) unless the viewer may see
+    real IDs. The input is not changed."""
+    if can_see_real_ids(v, campaign_metadata) or "models" not in (campaign_metadata.get("config") or {}):
+        return campaign_metadata
+    config = {k: value for k, value in campaign_metadata["config"].items() if k != "models"}
+    return {**campaign_metadata, "config": config}
+
+
 # -----------------
 # /example
 # -----------------
@@ -216,11 +246,9 @@ def example_payload(v, example_data, campaign_metadata_by_id, login_config, entr
                 can_show_names = can_show_names or v.logged_in
             elif human:  # a record whose ID is not in the registry
                 annotation["annotator"] = {"key": f"g{group}", "label": f"Annotator (group {group})"}
-            else:  # a model is not a person: its name is no secret and it has no alias
-                label = campaign_config.judge_label(
-                    (metadata or {}).get("config"), group, annotation.get("campaign_id")
-                )
-                annotation["annotator"] = {"key": campaign_config.judge_key(group), "label": label}
+            else:
+                annotation["annotator"] = judge_for(v, metadata, group, annotation.get("campaign_id"))
+                can_show_names = can_show_names or v.logged_in
             kept.append(annotation)
         output["annotations"] = kept
 

@@ -99,6 +99,7 @@ def setup(tmp_path, monkeypatch):
         "secret-camp": write_campaign(tmp_path / "secret", "secret-camp", "crowdsourcing", "secret"),
         "ext-camp": write_campaign(tmp_path / "ext", "ext-camp", "external", "ext"),
     }
+    campaigns["llm"].metadata["config"]["models"] = ["vendor/model-x", "vendor/model-y"]
     outputs = pd.DataFrame(
         [
             {"dataset": d, "split": "test", "setup_id": "s1", "example_idx": i, "output": f"Output text {i}"}
@@ -172,13 +173,13 @@ def test_logged_out_viewer_gets_aliases_where_pseudonymized_and_ids_where_not(se
     options = annotator_options(setup)
     assert options["human/a1"]["label"] == "Annotator 1" and "alias" not in options["human/a1"]
     assert options["open-names/a1"]["label"] == "real.person.one"
-    assert options["llm/g0"]["label"] == "llm"  # a config without models: the judge is named by the campaign
+    assert options["llm/g0"]["label"] == "Judge 1" and "alias" not in options["llm/g0"]
     assert "secret-camp/a1" not in options
 
     rows = run(setup, [{"field": "span_text", "op": "contains", "value": "output"}]).get_json()["rows"]
     labels = {(d["annotator"]["campaign_id"], d["annotator"]["label"]) for r in rows for d in r["matches"]}
     assert ("human", "Annotator 1") in labels and ("open-names", "real.person.one") in labels
-    assert ("llm", "llm") in labels
+    assert ("llm", "Judge 1") in labels
 
 
 def test_logged_in_viewer_gets_alias_as_well(setup):
@@ -225,6 +226,41 @@ def test_typed_text_on_annotator_searches_only_the_names_on_screen(setup):
     # only a viewer who gets the real IDs can ask for them
     setup.delete_cookie("auth")
     assert run(setup, by_id, campaigns=["human"], show_names=True).get_json()["count"] == 0
+
+
+def test_judges_are_pseudonymized_like_human_annotators(setup):
+    options = annotator_options(setup)
+    assert options["llm/g0"]["label"] == "Judge 1" and options["llm/g1"]["label"] == "Judge 2"
+    text = setup.get("/browse/query/schema?dataset=demo&split=test&campaign=llm").get_data(as_text=True)
+    text += run(setup, [], campaigns=["llm"]).get_data(as_text=True)
+    assert "model-x" not in text and "model-y" not in text
+
+    by_model = [{"field": "annotator", "op": "contains", "value": "model-x"}]
+    by_alias = [{"field": "annotator", "op": "contains", "value": "judge 1"}]
+    assert run(setup, by_model, campaigns=["llm"]).get_json()["count"] == 0
+    assert run(setup, by_alias, campaigns=["llm"]).get_json()["count"] == 1
+    assert run(setup, by_model, campaigns=["llm"], show_names=True).get_json()["count"] == 0
+
+
+def test_judges_show_their_model_when_the_campaign_shows_real_ids(setup):
+    for campaign in workflows.generate_campaign_index(app).values():
+        if campaign.campaign_id == "llm":
+            campaign.metadata["config"]["pseudonymize_annotators"] = False
+    options = annotator_options(setup)
+    assert options["llm/g0"]["label"] == "vendor/model-x" and "alias" not in options["llm/g0"]
+    by_model = [{"field": "annotator", "op": "contains", "value": "model-x"}]
+    assert run(setup, by_model, campaigns=["llm"]).get_json()["count"] == 1
+
+
+def test_logged_in_viewer_sees_the_model_and_can_switch_to_the_alias(setup):
+    login(setup)
+    option = annotator_options(setup)["llm/g0"]
+    assert option["label"] == "vendor/model-x" and option["alias"] == "Judge 1"
+    by_model = [{"field": "annotator", "op": "contains", "value": "model-x"}]
+    by_alias = [{"field": "annotator", "op": "contains", "value": "judge 1"}]
+    assert run(setup, by_model, campaigns=["llm"]).get_json()["count"] == 0  # aliases on screen
+    assert run(setup, by_alias, campaigns=["llm"]).get_json()["count"] == 1
+    assert run(setup, by_model, campaigns=["llm"], show_names=True).get_json()["count"] == 1
 
 
 def test_state_fields_take_only_is_and_is_not(setup):

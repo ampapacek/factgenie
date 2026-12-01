@@ -137,6 +137,19 @@ def test_label_for():
     assert access.label_for(OUT, {"config": {"pseudonymize_annotators": False}}, entry)["label"] == "real.name"
 
 
+def test_judge_for_follows_the_real_id_rule_of_humans():
+    campaign = {"config": {"models": ["vendor/a", "vendor/b"]}}
+    assert access.judge_for(OUT, campaign, 1, "c") == {"key": "g1", "label": "Judge 2"}
+    assert access.judge_for(IN, campaign, 1, "c") == {"key": "g1", "label": "vendor/b", "alias": "Judge 2"}
+    open_ids = {"config": {"models": ["vendor/a"], "pseudonymize_annotators": False}}
+    assert access.judge_for(OUT, open_ids, 0, "c") == {"key": "g0", "label": "vendor/a"}
+    assert access.judge_for(IN, open_ids, 0, "c") == {"key": "g0", "label": "vendor/a", "alias": "Judge 1"}
+
+
+def test_judge_for_a_column_without_a_judge_is_named_by_the_fallback():
+    assert access.judge_for(OUT, {"config": {}}, None, "c") == {"key": "", "label": "c"}
+
+
 def test_annotator_for_adds_the_alias_only_for_a_logged_in_viewer():
     entry = {"id": "real.name", "key": "a1", "alias": "Annotator 1"}
     assert access.annotator_for(OUT, {"config": {}}, entry) == {"key": "a1", "label": "Annotator 1"}
@@ -230,7 +243,8 @@ def test_payload_open_browse_logged_out_uses_aliases_and_allowed_real_ids():
     annotations = data["generated_outputs"][0]["annotations"]
     assert annotations[0]["annotator"] == {"key": "a1", "label": "Annotator 1"}
     assert annotations[1]["annotator"]["label"] == "Eve"  # pseudonymize_annotators: false
-    assert annotations[2]["annotator"] == {"key": "g0", "label": "model-x"}
+    assert annotations[2]["annotator"] == {"key": "g0", "label": "Judge 1"}  # a model is pseudonymized too
+    assert "model-x" not in json.dumps(data)
     assert "Bob" not in json.dumps(data)
     assert "annotator_id" not in json.dumps(data)
     assert not data["can_show_names"]  # a logged-out viewer gets no toggle
@@ -249,8 +263,23 @@ def test_payload_unregistered_human_and_unnamed_model_get_labels_of_their_own():
     out = access.example_payload(IN, data, metadata, cfg([]), entry_for)
     first, _, llm = out["generated_outputs"][0]["annotations"]
     assert first["annotator"] == {"key": "g3", "label": "Annotator (group 3)"}
-    assert llm["annotator"] == {"key": "g0", "label": "llm"}
+    assert llm["annotator"] == {"key": "g0", "label": "llm", "alias": "Judge 1"}
     assert "Zed" not in json.dumps(out)
+
+
+def test_payload_logged_in_gets_the_model_name_and_alias_of_a_judge():
+    llm = payload(IN, [])["generated_outputs"][0]["annotations"][2]
+    assert llm["annotator"] == {"key": "g0", "label": "model-x", "alias": "Judge 1"}
+    assert payload(IN, [])["can_show_names"]
+
+
+def test_payload_judge_shows_its_model_when_the_campaign_shows_real_ids():
+    metadata = {
+        **METADATA,
+        "llm": {"mode": "llm_eval", "config": {"models": ["model-x"], "pseudonymize_annotators": False}},
+    }
+    data = access.example_payload(OUT, example(), metadata, cfg(["browse"]), entry_for)
+    assert data["generated_outputs"][0]["annotations"][2]["annotator"] == {"key": "g0", "label": "model-x"}
 
 
 def test_payload_logged_out_all_pseudonymized_has_no_names_toggle():

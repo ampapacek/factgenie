@@ -282,7 +282,7 @@
 <script>
   window.url_prefix = "{{ host_prefix }}";
   window.mode = "analyze";
-  window.metadata = {{ campaign.metadata | tojson | safe }};
+  window.metadata = {{ public_metadata | tojson | safe }};
   window.statistics = {{ statistics | tojson | safe }};
   window.page = {{ page | tojson | safe }};
 </script>
