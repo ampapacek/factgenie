@@ -195,23 +195,29 @@ const Analyze = {
     },
 
     // The one place that builds a link to Browse. With a column (a cell with a saved record) it names that column
-    // (`ann_campaign`: Browse opens it and marks the output) and adds a filter on that annotator. With an `item` of a
-    // bucket tab (`{kind, source, text}`) the filter also names its setup and the span (category and exact text, one
-    // span group) or list item (exact text, as an anchored regex), and Browse focuses that match.
-    browseUrl(prefix, row, column, item = null) {
+    // (`ann_campaign`: Browse opens it) and adds a filter on that annotator. With `items` of a bucket tab (one
+    // `{kind, source, text}` or a list of them) the filter also names their setup and each span (category and exact
+    // text, a span group of its own) or list item (exact text, as an anchored regex): Browse marks those items only
+    // and focuses the first.
+    browseUrl(prefix, row, column, items = null) {
         const part = (name, value) => `${name}=${encodeURIComponent(value)}`;
         let url = `${prefix}/browse?${part('dataset', row.dataset)}&${part('split', row.split)}&${part('example_idx', row.example_idx)}&${part('setup_id', row.setup_id)}`;
         if (column && column.id) {
             url += `&${part('ann_campaign', column.id)}`;
             const conditions = [{ field: 'annotator', op: 'eq', value: column.id }];
-            if (item && String(item.text ?? '').trim()) {
-                const exact = `^${String(item.text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+            const named = (Array.isArray(items) ? items : items ? [items] : []).filter(i => i && String(i.text ?? '').trim());
+            if (named.length) {
                 conditions.push({ field: 'setup', op: 'eq', value: row.setup_id });
-                if (item.kind === 'span') {
-                    conditions.push({ field: 'span_category', op: 'eq', value: item.source });
-                    conditions.push({ field: 'span_text', op: 'regex', value: exact });
-                } else {
-                    conditions.push({ field: 'list_item', op: 'regex', value: exact });
+                let group = 0;
+                for (const item of named) {
+                    const exact = `^${String(item.text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+                    if (item.kind === 'span') {
+                        group += 1;
+                        conditions.push({ field: 'span_category', op: 'eq', value: item.source, spanGroup: String(group) });
+                        conditions.push({ field: 'span_text', op: 'regex', value: exact, spanGroup: String(group) });
+                    } else {
+                        conditions.push({ field: 'list_item', op: 'regex', value: exact });
+                    }
                 }
             }
             url += `&${part(BrowseFilters.URL_KEY, BrowseFilters.serialize(conditions, 'all'))}`;
@@ -377,7 +383,7 @@ const Analyze = {
                     (i.detail ? ` <small class="text-muted">${this.escape(i.detail)}</small>` : '') + '</li>').join('');
                 return `<div class="border rounded p-2 mb-2 bucket-entry"><div><b>${this.escape(`${page.example_label} ${e.example_idx}`)}</b> ` +
                     `<small>${this.escape(e.setup_id)}</small> · <span class="bucket-annotator">${this.escape(AnnotatorColumns.text(column))}</span> · ` +
-                    `<a href="${this.escape(this.browseUrl(prefix, e, column))}">Open in Browse</a></div><ul class="mb-0">${items}</ul></div>`;
+                    `<a href="${this.escape(this.browseUrl(prefix, e, column, e.items))}" title="Show the items of this bucket in Browse">Open in Browse</a></div><ul class="mb-0">${items}</ul></div>`;
             }).join('');
             const description = b.description ? `<p class="small text-muted mb-2">${this.escape(b.description)}</p>` : '';
             return `<details class="mb-2 bucket-card"><summary>${this.escape(b.label)}</summary>` +

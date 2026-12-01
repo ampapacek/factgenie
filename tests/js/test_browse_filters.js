@@ -93,4 +93,10 @@ test('a link opens on the first match inside the output, else on the record', ()
     assertEqual(B.focusIndex(null), -1);
 });
 
+test('only a record or setup match outlines a whole card', () => {
+    assertEqual(['annotation', 'setup', 'span', 'list_item', 'slider', 'output'].map(t => B.isBoxMatch({ target: t })),
+        [true, true, false, false, false, false]);
+    assertEqual(B.isBoxMatch(null), false);
+});
+
 finish();
