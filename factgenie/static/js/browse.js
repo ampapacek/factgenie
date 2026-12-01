@@ -398,19 +398,27 @@ function updateCampaignBlocks(shownIds) {
         const n = Math.max(shown.length, 1);
         $(this).toggle(shown.length > 0).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
     });
+    // with one campaign shown, its ID after every name would say nothing
+    const shownCampaigns = new Set(
+        Array.from(current_columns.values())
+            .map((column) => column.campaign_id)
+            .filter((campaign_id) => AnnotatorColumns.campaignShown(campaignChoice, campaign_id))
+    );
+    const withCampaign = shownCampaigns.size > 1;
     $("#outputarea .setup-line").each(function () {
         const notes = rowNotes.get($(this).attr("data-setup-id"));
         const note = $(this).find(".setup-empty-note").empty();
         if (notes) {
-            setupNote(note, "no annotation", notes.missing);
-            setupNote(note, "skipped", notes.skipped);
+            setupNote(note, "no annotation", notes.missing, withCampaign);
+            setupNote(note, "skipped", notes.skipped, withCampaign);
         }
     });
     updateCollapsedSetups();
 }
 
-// "· <label>: Paris, Tokyo (campaign-a); Tokyo (campaign-b)"; a skip reason is the tooltip of its annotator's name.
-function setupNote(note, label, byCampaign) {
+// "· <label>: Paris, Tokyo (campaign-a); Tokyo (campaign-b)", without the campaigns when `withCampaign` is false;
+// a skip reason is the tooltip of its annotator's name.
+function setupNote(note, label, byCampaign, withCampaign) {
     if (!byCampaign.length) {
         return;
     }
@@ -429,7 +437,9 @@ function setupNote(note, label, byCampaign) {
             }
             note.append(name);
         });
-        note.append(document.createTextNode(` (${campaign_id})`));
+        if (withCampaign) {
+            note.append(document.createTextNode(` (${campaign_id})`));
+        }
     });
 }
 
