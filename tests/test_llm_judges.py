@@ -8,7 +8,7 @@ import pytest
 
 import factgenie.campaign as campaign_module
 import factgenie.workflows as workflows
-from factgenie import llm_campaign, llm_runs
+from factgenie import access, annotation_tables, llm_campaign, llm_runs
 from factgenie.campaign import (
     CampaignMode,
     CampaignStatus,
@@ -137,3 +137,39 @@ def test_clearing_one_row_keeps_the_other_judge(campaign):
     assert left == {(0, 0), (1, 0), (1, 1)}
     db = pd.read_csv(campaign.dir / "db.csv")
     assert list(db["status"]) == [ExampleStatus.FINISHED] * 2 + [ExampleStatus.FREE, ExampleStatus.FINISHED]
+
+
+def test_judges_are_separate_annotators_in_the_tables_and_on_pages(campaign):
+    llm_runs.start(campaign.app, campaign.campaign, CampaignMode.LLM_EVAL, background=False)
+    annotation_tables.drop(str(campaign.dir))
+    tables = annotation_tables.tables(campaign.dir, campaign.campaign.metadata)
+    assert sorted(set(tables.submissions["annotator_key"])) == ["g0", "g1"]
+    assert sorted(set(tables.assignments["annotator_key"])) == ["g0", "g1"]
+
+    from factgenie.app import analyze_annotators
+
+    viewer = SimpleNamespace(logged_in=False)
+    assert analyze_annotators(viewer, campaign.campaign, tables) == [
+        {"id": f"{CAMPAIGN_ID}/g0", "key": "g0", "kind": "llm", "label": "model-a"},
+        {"id": f"{CAMPAIGN_ID}/g1", "key": "g1", "kind": "llm", "label": "model-b"},
+    ]
+
+    example = {
+        "generated_outputs": [
+            {
+                "annotations": [
+                    {"campaign_id": CAMPAIGN_ID, "annotator_id": MODELS[g], "annotator_group": g} for g in (0, 1)
+                ]
+            }
+        ]
+    }
+    login = {"active": True, "public_pages": ["browse"]}
+    payload = access.example_payload(
+        access.Viewer(logged_in=False),
+        example,
+        {CAMPAIGN_ID: campaign.campaign.metadata},
+        login,
+        lambda campaign_id, annotator_id: None,
+    )
+    annotators = [a["annotator"] for a in payload["generated_outputs"][0]["annotations"]]
+    assert annotators == [{"key": "g0", "label": "model-a"}, {"key": "g1", "label": "model-b"}]
