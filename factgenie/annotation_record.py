@@ -139,7 +139,7 @@ def _checked_text_list(sent, definition, path, ids, problems):
     return {"label": label, "empty_confirmed": confirmed, "items": items}
 
 
-def _checked_text_lists(text_lists, config, problems):
+def checked_text_lists(text_lists, config, problems):
     """
     The text lists of a submission: one entry per configured list in config order, then any unknown list as sent.
     Rule breaks (the page prevents them) are reported and saved as sent.
@@ -192,7 +192,7 @@ def from_submission(submission, output, config, problems=None):
             "options": submission.get("options", []),
             "sliders": submission.get("sliders", []),
             "text_fields": submission.get("textFields", []),
-            "text_lists": _checked_text_lists(submission.get("textLists"), config, problems),
+            "text_lists": checked_text_lists(submission.get("textLists"), config, problems),
             "time_last_saved": submission.get("timeLastSaved"),
             "time_last_accessed": submission.get("timeLastAccessed"),
             "output": output,

@@ -792,6 +792,8 @@ class ExtraFieldsUnreadable(ValueError):
 
 class ParseExtraFields(Transform):
     SECTIONS = ("flags", "options", "sliders", "text_fields")
+    TEXT_LISTS = "text_lists"
+    TEXT_LISTS_PROBLEMS = "text_lists_problems"
 
     def __init__(
         self,
@@ -800,12 +802,18 @@ class ParseExtraFields(Transform):
         options: list[dict] | None = None,
         sliders: list[dict] | None = None,
         text_fields: list[str] | None = None,
+        text_lists: list[dict] | None = None,
     ):
+        """
+        `text_lists` are the lists as `extra_fields` cleans them: `[{label, max_items, empty_confirmation,
+        choice_groups: [{label, options: [str], multiple, default_values}]}]`.
+        """
         self.input_field = input_field
         self.flags = flags or []
         self.options = options or []
         self.sliders = sliders or []
         self.text_fields = text_fields or []
+        self.text_lists = text_lists or []
 
     @property
     def requires_fields(self) -> list[str]:
@@ -813,7 +821,7 @@ class ParseExtraFields(Transform):
 
     @property
     def outputs_fields(self) -> list[str]:
-        return list(self.SECTIONS)
+        return list(self.SECTIONS) + ([self.TEXT_LISTS, self.TEXT_LISTS_PROBLEMS] if self.text_lists else [])
 
     @classmethod
     def _section_to_mapping(cls, value):
@@ -921,7 +929,117 @@ class ParseExtraFields(Transform):
 
         text_fields = [{"label": label, "value": str(texts_map.get(label, "") or "")} for label in self.text_fields]
 
-        return {"flags": flags, "options": options, "sliders": sliders, "text_fields": text_fields}
+        parsed = {"flags": flags, "options": options, "sliders": sliders, "text_fields": text_fields}
+        if self.text_lists:
+            problems = []
+            parsed[self.TEXT_LISTS] = self.parse_text_lists(payload.get(self.TEXT_LISTS), self.text_lists, problems)
+            parsed[self.TEXT_LISTS_PROBLEMS] = problems
+        return parsed
+
+    @classmethod
+    def parse_text_lists(cls, answer, definitions: list[dict], problems: list[str]) -> list[dict]:
+        """
+        The model's `{"List label": [{"text", "choices": {"Choice label": value or [values]}}]}` in the shape the
+        annotation page sends (`[{label, empty_confirmed, items: [{text, choices: [{label, values}]}]}]`), one entry
+        per configured list in config order. A bad answer is cleaned, not refused; each fix is appended to `problems`.
+        """
+        if answer is None:
+            answer = {}
+            problems.append("text_lists: missing from the answer")
+        elif not isinstance(answer, dict):
+            problems.append("text_lists: not an object, every list saved empty")
+            answer = {}
+        by_label = {str(k).strip().casefold(): (k, v) for k, v in answer.items()}
+        known = {d["label"].casefold() for d in definitions}
+        for key, (label, _) in by_label.items():
+            if key not in known:
+                problems.append(f"text_lists[{label!r}]: not a list of the campaign, dropped")
+
+        out = []
+        for definition in definitions:
+            path = f"text_lists[{definition['label']!r}]"
+            found = by_label.get(definition["label"].casefold())
+            items_raw = found[1] if found else None
+            if found is None:
+                problems.append(f"{path}: missing from the answer, saved empty")
+                out.append({"label": definition["label"], "empty_confirmed": False, "items": []})
+                continue
+            if not isinstance(items_raw, list):
+                problems.append(f"{path}: not a list, saved empty")
+                out.append({"label": definition["label"], "empty_confirmed": False, "items": []})
+                continue
+            items = []
+            for i, item in enumerate(items_raw):
+                parsed_item = cls._parse_list_item(item, definition, f"{path}[{i}]", problems)
+                if parsed_item is not None:
+                    items.append(parsed_item)
+            max_items = definition.get("max_items")
+            if max_items is not None and len(items) > max_items:
+                problems.append(f"{path}: {len(items)} items, the first {max_items} kept")
+                items = items[:max_items]
+            confirmed = not items and definition.get("empty_confirmation") is True
+            out.append({"label": definition["label"], "empty_confirmed": confirmed, "items": items})
+        return out
+
+    @classmethod
+    def _parse_list_item(cls, item, definition: dict, path: str, problems: list[str]):
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict):
+            problems.append(f"{path}: not an item, dropped")
+            return None
+        text = item.get("text")
+        text = str(text).strip() if isinstance(text, (str, int, float)) and not isinstance(text, bool) else ""
+        if not text:
+            problems.append(f"{path}: no text, dropped")
+            return None
+        choices_raw = item.get("choices")
+        if choices_raw is None:
+            choices_raw = {}
+        elif not isinstance(choices_raw, dict):
+            problems.append(f"{path}.choices: not an object, ignored")
+            choices_raw = {}
+        by_label = {str(k).strip().casefold(): (k, v) for k, v in choices_raw.items()}
+        groups = definition.get("choice_groups") or []
+        for key, (label, _) in by_label.items():
+            if key not in {g["label"].casefold() for g in groups}:
+                problems.append(f"{path}.choices[{label!r}]: not a choice of the list, dropped")
+        choices = []
+        for group in groups:
+            where = f"{path}.choices[{group['label']!r}]"
+            found = by_label.get(group["label"].casefold())
+            if found is None or found[1] is None or found[1] == [] or found[1] == "":
+                values = list(group.get("default_values") or [])
+                if values:
+                    problems.append(f"{where}: no value, the default {', '.join(values)} filled in")
+                choices.append({"label": group["label"], "values": values})
+                continue
+            raw_values = found[1] if isinstance(found[1], list) else [found[1]]
+            values = []
+            for raw in raw_values:
+                value = cls._match_list_answer(raw, group["options"])
+                if value is None:
+                    problems.append(f"{where}: {raw!r} is not one of its values, dropped")
+                elif value not in values:
+                    values.append(value)
+            if not group.get("multiple") and len(values) > 1:
+                problems.append(f"{where}: {len(values)} values for a single choice, the first kept")
+                values = values[:1]
+            choices.append({"label": group["label"], "values": values})
+        return {"text": text, "choices": choices}
+
+    @classmethod
+    def _match_list_answer(cls, raw, options: list[str]):
+        if not isinstance(raw, str):
+            return None
+        stripped = raw.strip()
+        for option in options:
+            if option == stripped:
+                return option
+        for option in options:
+            if option.casefold() == stripped.casefold():
+                return option
+        return None
 
     def __call__(self, current: list[dict], api: ModelAPI) -> list[dict]:
         return derive_and_upsert_fields(current, api, self.parse_extra_fields)
