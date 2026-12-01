@@ -206,15 +206,15 @@ test('the setup chips of a bucket tab hide columns and entries, and leave the co
     assertEqual(Analyze.coverageSetupsKey('camp'), 'analyze-coverage-setups-camp');
 });
 
-test('an entry names the output and the annotator by alias and links to Browse with the annotator filter', () => {
+test('an entry names the output and the annotator by alias and links to Browse with its items', () => {
     mountBucketTab();
     Analyze.renderCustomTabs();
     const entry = $('#custom-1-cards .bucket-entry:first');
     if (!entry.text().includes('story 0')) throw new Error(entry.text());
     assertEqual(entry.find('.bucket-annotator').text(), 'Annotator 1');
     if ($('#custom-1-cards').html().includes('real.')) throw new Error('a real ID is in the cards');
-    const href = entry.find('a').attr('href');
-    assertEqual(filtersOf(href).conditions.map(c => c.value), ['camp/a1']);
+    const href = entry.find('a').not('.bucket-item-link').attr('href');
+    assertEqual(filtersOf(href).conditions.map(c => c.value), ['camp/a1', 's1', 'Missing', '^one$']);
     if (!href.includes('example_idx=0') || !href.includes('setup_id=s1')) throw new Error(href);
 });
 
@@ -233,13 +233,24 @@ test('an item link names the setup and the span or list item, and stays on the a
     const conditions = url => filtersOf(url).conditions.map(c => [c.field, c.op, c.value, c.spanGroup]);
     const span = Analyze.browseUrl('', row, annotators[0], { kind: 'span', source: 'Chybí', text: 'one' });
     assertEqual(conditions(span), [['annotator', 'eq', 'camp/a1', ''], ['setup', 'eq', 's 1', ''],
-        ['span_category', 'eq', 'Chybí', ''], ['span_text', 'regex', '^one$', '']]);
+        ['span_category', 'eq', 'Chybí', '1'], ['span_text', 'regex', '^one$', '1']]);
     const item = Analyze.browseUrl('', row, annotators[0], { kind: 'item', source: 'List', text: 'two' });
     assertEqual(conditions(item).slice(1), [['setup', 'eq', 's 1', ''], ['list_item', 'regex', '^two$', '']]);
     const odd = Analyze.browseUrl('', row, annotators[0], { kind: 'item', source: 'List', text: '[^Z10] (a+b)? $5.' });
     assertEqual(filtersOf(odd).conditions[2].value, '^\\[\\^Z10\\] \\(a\\+b\\)\\? \\$5\\.$');
     assertEqual(conditions(Analyze.browseUrl('', row, annotators[0], { kind: 'span', source: 'C', text: ' ' })), [['annotator', 'eq', 'camp/a1', '']]);
     assertEqual(filtersOf(Analyze.browseUrl('', row, null, { kind: 'span', source: 'C', text: 'x' })), null);
+});
+
+test('an entry link names every item, each span in a span group of its own', () => {
+    const conditions = url => filtersOf(url).conditions.map(c => [c.field, c.value, c.spanGroup]);
+    const url = Analyze.browseUrl('', row, annotators[0], [
+        { kind: 'span', source: 'Chybí', text: '①' }, { kind: 'span', source: 'Chybí', text: '②' },
+        { kind: 'item', source: 'List', text: 'two' }, { kind: 'span', source: 'C', text: '' }]);
+    assertEqual(conditions(url), [['annotator', 'camp/a1', ''], ['setup', 's 1', ''],
+        ['span_category', 'Chybí', '1'], ['span_text', '^①$', '1'], ['span_category', 'Chybí', '2'], ['span_text', '^②$', '2'],
+        ['list_item', '^two$', '']]);
+    assertEqual(filtersOf(url).mode, 'all');
 });
 
 test('each item of a bucket card links to itself in Browse', () => {

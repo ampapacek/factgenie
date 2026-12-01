@@ -70,6 +70,11 @@ const BrowseFilters = {
         return Number(found ? found.example_idx : rows[0].example_idx);
     },
 
+    // True for a match that names a whole card (an annotator's record or a setup) rather than something inside it.
+    isBoxMatch(detail) {
+        return ['annotation', 'setup'].includes(detail && detail.target);
+    },
+
     // The match a link opens on: the first one inside the output (a span, list item, slider or text), else the first
     // that names an annotator's record, else the first; -1 without matches.
     focusIndex(details) {
