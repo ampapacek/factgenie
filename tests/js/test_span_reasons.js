@@ -316,6 +316,27 @@ test('a cancelled new span is not added and leaves no highlight', () => {
     cleanUp();
 });
 
+test('a cancelled new span leaves no undo step', () => {
+    const { annotator, paragraph } = reasonDoc('one two three');
+    annotator._createAnnotation('p0', atom(paragraph, 0), atom(paragraph, 0));
+    clickAction('save');
+    annotator._createAnnotation('p0', atom(paragraph, 4), atom(paragraph, 4));
+    clickAction('cancel');
+    annotator.undo('p0');
+    assertEqual(annotator.getAnnotations('p0'), []);
+    cleanUp();
+});
+
+test('a span refused as an exact duplicate leaves no undo step', () => {
+    const { annotator, paragraph } = reasonDoc('one two three');
+    annotator._createAnnotation('p0', atom(paragraph, 0), atom(paragraph, 0));
+    clickAction('save');
+    annotator._createAnnotation('p0', atom(paragraph, 0), atom(paragraph, 0));
+    annotator.undo('p0');
+    assertEqual(annotator.getAnnotations('p0'), []);
+    cleanUp();
+});
+
 test('an edit changes the span and Undo restores it', () => {
     const { annotator, paragraph } = reasonDoc('one two three');
     annotator.addAnnotations('p0', [{ type: 0, start: 4, text: 'two', reason: 'old', reason_presets: ['Typo'] }]);

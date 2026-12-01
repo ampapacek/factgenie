@@ -643,9 +643,8 @@ class SpanAnnotator {
         });
     }
 
+    // The undo step is saved only when the span is added: a refused or cancelled span leaves none.
     _createAnnotation(objectId, $start, $end) {
-        this._addToHistory(objectId);
-
         const doc = this.documents.get(objectId);
         const startIdx = parseInt($start.data('index'));
         const endIdx = parseInt($end.data('index')); // Remove the content length adjustment
@@ -684,6 +683,7 @@ class SpanAnnotator {
             this._openReasonDialog(objectId, annotation, false);
         } else {
             // Add annotation directly without reason
+            this._addToHistory(objectId);
             doc.annotations.push(annotation);
             this._renderAnnotations(objectId);
             this.emit('annotationAdded', { objectId, annotation });
@@ -738,10 +738,8 @@ class SpanAnnotator {
             shown: this._shownPieces(doc, annotation),
             isEdit,
             onSave: (result) => {
-                if (isEdit) {
-                    // Undo restores the old reason
-                    this._addToHistory(objectId);
-                }
+                // Undo removes the new span or restores the old reason
+                this._addToHistory(objectId);
                 delete annotation.reason;
                 delete annotation.reason_presets;
                 Object.assign(annotation, result);
