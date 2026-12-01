@@ -3,6 +3,8 @@ var current_example_id = null;
 var selected_columns = [];
 var current_columns = new Map();
 var collapsed_boxes = [];
+// the campaigns of the open dataset and split the viewer chose to see (AnnotatorColumns.campaignChoice)
+var campaignChoice = AnnotatorColumns.campaignChoice([]);
 const DEFAULT_SPLIT_SIZES = [50, 50];
 const SPLIT_STORAGE_KEY = "factgenie:panels:browse";
 
@@ -277,18 +279,27 @@ function createOutputBoxes(generated_outputs) {
     const columns = AnnotatorColumns.build(generated_outputs);
     current_columns = new Map(columns.map((column) => [column.id, column]));
 
+    const groups = AnnotatorColumns.groupByCampaign(columns);
+
     const selectBox = $("#annotations-select");
     selectBox.empty();
 
-    for (const column of columns) {
-        const button = $("<button>", { type: "button", class: "btn btn-sm btn-outline-primary btn-ann-select" })
-            .attr("data-ann", column.id)
-            .text(AnnotatorColumns.text(column));
-        button.on("click", function () {
-            setColumnButton($(this), !$(this).hasClass("active"));
-            updateDisplayedAnnotations();
-        });
-        selectBox.append(button);
+    // one row per campaign: its ID, then the buttons of its columns
+    for (const group of groups) {
+        const row = $("<div>", { class: "ann-campaign-group d-flex flex-wrap align-items-center gap-1" })
+            .attr("data-campaign", group.campaign_id)
+            .append(campaignHeading(group.campaign_id, "ann-campaign-heading me-1"));
+        for (const column of group.columns) {
+            const button = $("<button>", { type: "button", class: "btn btn-sm btn-outline-primary btn-ann-select" })
+                .attr("data-ann", column.id)
+                .text(AnnotatorColumns.text(column));
+            button.on("click", function () {
+                setColumnButton($(this), !$(this).hasClass("active"));
+                updateDisplayedAnnotations();
+            });
+            row.append(button);
+        }
+        selectBox.append(row);
     }
     if (columns.length > 0) {
         $("#setuparea").show();
@@ -310,17 +321,67 @@ function createOutputBoxes(generated_outputs) {
         card = createOutputBox(plain_output, null, null, output.setup_id);
         card.appendTo(groupDiv);
 
-        for (const column of columns) {
-            const annotations = AnnotatorColumns.annotationOf(output, column);
+        // the plain output first, then one wrapper per campaign with its ID and the boxes of its columns
+        for (const group of groups) {
+            const wrapper = $("<div>", { class: "output-campaign" })
+                .attr("data-campaign", group.campaign_id)
+                .append(campaignHeading(group.campaign_id, "output-campaign-heading"));
+            const boxes = $("<div>", { class: "output-campaign-boxes" }).appendTo(wrapper);
+            wrapper.appendTo(groupDiv);
 
-            const annotated_output = getAnnotatedOutput(output, columnDomId(column.id), annotations);
-            const exampleLevelFields = getExampleLevelFields(annotations);
+            for (const column of group.columns) {
+                const annotations = AnnotatorColumns.annotationOf(output, column);
 
-            card = createOutputBox(annotated_output, exampleLevelFields, column, output.setup_id);
-            card.appendTo(groupDiv);
-            card.hide();
+                const annotated_output = getAnnotatedOutput(output, columnDomId(column.id), annotations);
+                const exampleLevelFields = getExampleLevelFields(annotations);
+
+                card = createOutputBox(annotated_output, exampleLevelFields, column, output.setup_id);
+                card.appendTo(boxes);
+                card.hide();
+            }
         }
     }
+}
+
+// The ID of a campaign above its columns, cut by CSS when long (in full in the tooltip).
+function campaignHeading(campaign_id, extraClass) {
+    return $("<span>", { class: `small text-muted campaign-heading ${extraClass}`, title: campaign_id }).text(campaign_id);
+}
+
+// The checkboxes of the campaigns of the dataset and split, shown when there are two or more.
+function renderCampaignSelect() {
+    const area = $("#campaign-select-area");
+    const box = $("#campaign-select").empty();
+    if (campaignChoice.all.length < 2) {
+        area.hide();
+        return;
+    }
+    const lastChecked = campaignChoice.checked.length === 1;
+    campaignChoice.all.forEach((campaign_id, i) => {
+        const checked = campaignChoice.checked.includes(campaign_id);
+        const input = $("<input>", { type: "checkbox", class: "form-check-input", id: `campaign-check-${i}` })
+            .prop("checked", checked)
+            // the last checked campaign cannot be unchecked
+            .prop("disabled", checked && lastChecked)
+            .on("change", function () {
+                changeCampaign(campaign_id, this.checked);
+            });
+        const label = $("<label>", { class: "form-check-label small campaign-heading", for: `campaign-check-${i}`, title: campaign_id }).text(campaign_id);
+        box.append($("<div>", { class: "form-check form-check-inline me-0" }).append(input, label));
+    });
+    area.show();
+}
+
+// One checkbox changed: the columns of the campaigns left out hide, and the filter searches the chosen campaigns only.
+function changeCampaign(campaign_id, on) {
+    campaignChoice = AnnotatorColumns.toggleCampaign(campaignChoice, campaign_id, on);
+    renderCampaignSelect();
+    if (window.generated_outputs) {
+        showSelectedCampaigns();
+        updateDisplayedAnnotations();
+        drawHighlights(-1);
+    }
+    reloadFilter(currentDataset(), currentSplit());
 }
 
 function highlightSetup() {
@@ -719,17 +780,37 @@ function showSelectedCampaigns() {
         setColumnButton($(this), selected_columns.includes($(this).attr("data-ann")));
     });
 
-    // a column named by a permalink is selected too
+    // a column named by a permalink is selected too, and its campaign is checked
     if (window.highlight_ann_campaign) {
+        showColumnCampaign(window.highlight_ann_campaign);
         buttons.filter(function () {
             return $(this).attr("data-ann") === window.highlight_ann_campaign;
         }).each(function () {
             setColumnButton($(this), true);
         });
     }
-    // if no column is selected, select the first one
-    if (!window.highlight_ann_campaign && buttons.length > 0 && $(".btn-ann-select.active").length == 0) {
-        setColumnButton(buttons.first(), true);
+    // if no column of the shown campaigns is selected, select the first column of the first one
+    const columns = Array.from(current_columns.values());
+    const active = $(".btn-ann-select.active").map(function () {
+        return $(this).attr("data-ann");
+    }).get();
+    if (!window.highlight_ann_campaign && AnnotatorColumns.shownColumnIds(columns, active, campaignChoice).length === 0) {
+        const first = AnnotatorColumns.defaultColumnId(columns, campaignChoice);
+        buttons.filter(function () {
+            return $(this).attr("data-ann") === first;
+        }).each(function () {
+            setColumnButton($(this), true);
+        });
+    }
+}
+
+// Checks the campaign of a column when it is unchecked (a permalink names a column of it).
+function showColumnCampaign(column_id) {
+    const column = current_columns.get(column_id);
+    if (column && !AnnotatorColumns.campaignShown(campaignChoice, column.campaign_id)) {
+        campaignChoice = AnnotatorColumns.toggleCampaign(campaignChoice, column.campaign_id, true);
+        renderCampaignSelect();
+        reloadFilter(currentDataset(), currentSplit());
     }
 }
 
@@ -744,7 +825,17 @@ function updateDisplayedAnnotations() {
     selected_columns = $(".btn-ann-select.active").map(function () {
         return $(this).attr("data-ann");
     }).get();
-    AnnotatorColumns.applySelection($("#outputarea"), selected_columns);
+    // the columns of unchecked campaigns keep their buttons' state but do not show
+    const shown = AnnotatorColumns.shownColumnIds(Array.from(current_columns.values()), selected_columns, campaignChoice);
+    AnnotatorColumns.applySelection($("#outputarea"), shown);
+    $("#annotations-select .ann-campaign-group").each(function () {
+        $(this).toggle(AnnotatorColumns.campaignShown(campaignChoice, $(this).attr("data-campaign")));
+    });
+    // a campaign with no box shown in a setup leaves no empty heading there
+    $("#outputarea .output-campaign").each(function () {
+        const any = $(this).find(".output-box").toArray().some((box) => box.style.display !== "none");
+        $(this).toggle(any);
+    });
 
     restoreCollapsedStates();
     updateColumnsHint();
@@ -1004,12 +1095,22 @@ function applySchemaLabels() {
     return dropped.map((c) => before.fields.find((f) => f.name === c.field)?.label || c.field);
 }
 
+// The schema of the chosen campaigns. Asked for all campaigns, it also gives the campaigns to choose from.
 function loadFilterSchema(dataset, split) {
     const request = ++filterSchemaRequest;
-    return $.get(`${url_prefix}/browse/query/schema`, { dataset: dataset, split: split })
+    const campaigns = AnnotatorColumns.campaignsParam(campaignChoice);
+    const params = { dataset: dataset, split: split };
+    if (campaigns) {
+        params.campaign = campaigns;
+    }
+    return $.ajax({ url: `${url_prefix}/browse/query/schema`, data: params, traditional: true })
         .done((data) => {
             if (request !== filterSchemaRequest || !data.success) {
                 return;
+            }
+            if (!campaigns) {
+                campaignChoice = AnnotatorColumns.campaignChoice(data.campaigns);
+                renderCampaignSelect();
             }
             filterSchemaRaw = data.schema;
             const dropped = applySchemaLabels();
@@ -1020,11 +1121,16 @@ function loadFilterSchema(dataset, split) {
 }
 
 function runFilter(dataset, split, filter) {
+    const body = { dataset: dataset, splits: [split], conditions: filter.conditions, mode: filter.mode };
+    const campaigns = AnnotatorColumns.campaignsParam(campaignChoice);
+    if (campaigns) {
+        body.campaigns = campaigns;
+    }
     return $.ajax({
         url: `${url_prefix}/browse/query/filter`,
         method: "POST",
         contentType: "application/json",
-        data: JSON.stringify({ dataset: dataset, splits: [split], conditions: filter.conditions, mode: filter.mode }),
+        data: JSON.stringify(body),
     });
 }
 
@@ -1101,14 +1207,28 @@ function resetFilters() {
     refreshMatchView();
 }
 
-// A dataset or split the filter was not built for: new fields, and the applied filter is run again on them.
+// A dataset or split the filter was not built for: all its campaigns are chosen, new fields, and the applied filter
+// is run again on them.
 function onFilterScopeChange(dataset, split) {
+    campaignChoice = AnnotatorColumns.campaignChoice([]);
+    renderCampaignSelect();
+    reloadFilter(dataset, split);
+}
+
+// New fields for the dataset, split and chosen campaigns; the applied filter is run again on them.
+var filterReload = 0;
+function reloadFilter(dataset, split) {
     const hadFilter = appliedFilter !== null;
     const scope = filterScope;
+    const reload = ++filterReload;
+    const current = () => scope === filterScope && reload === filterReload;
     matchRows = [];
     filterPending = hadFilter;
+    if (hadFilter) {
+        refreshMatchView();
+    }
     loadFilterSchema(dataset, split).always(() => {
-        if (!hadFilter || scope !== filterScope) {
+        if (!hadFilter || !current()) {
             return;
         }
         const filter = editedFilter();
@@ -1122,7 +1242,7 @@ function onFilterScopeChange(dataset, split) {
         }
         runFilter(dataset, split, filter)
             .done((data) => {
-                if (scope === filterScope && data.success) {
+                if (current() && data.success) {
                     storeApplied(filter, data.rows);
                     updateUrl();
                     updateStaleMarker();
@@ -1130,6 +1250,9 @@ function onFilterScopeChange(dataset, split) {
                 }
             })
             .fail((xhr) => {
+                if (!current()) {
+                    return;
+                }
                 filterPending = false;
                 setFilterStatus(filterError(xhr), true);
                 refreshMatchView();

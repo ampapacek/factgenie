@@ -64,6 +64,78 @@ const AnnotatorColumns = {
         );
     },
 
+    // The columns grouped by campaign: `[{campaign_id, columns}]`, the groups ordered by campaign ID, the columns of a
+    // group in the order of `columns`.
+    groupByCampaign(columns) {
+        const groups = new Map();
+        for (const column of columns ?? []) {
+            if (!groups.has(column.campaign_id)) {
+                groups.set(column.campaign_id, { campaign_id: column.campaign_id, columns: [] });
+            }
+            groups.get(column.campaign_id).columns.push(column);
+        }
+        return Array.from(groups.values()).sort((a, b) => String(a.campaign_id).localeCompare(String(b.campaign_id)));
+    },
+
+    // -- the campaign choice of a dataset and split: `{all: [campaign IDs], checked: [campaign IDs]}`
+
+    // A new choice with every campaign of the list checked.
+    campaignChoice(campaignIds) {
+        const all = Array.from(new Set((campaignIds ?? []).map(String))).sort((a, b) => a.localeCompare(b));
+        return { all: all, checked: all.slice() };
+    },
+
+    // The choice after one checkbox changed. The last checked campaign stays checked (no campaign would mean all of
+    // them to the server); an ID that is not in the list changes nothing.
+    toggleCampaign(choice, campaignId, on) {
+        if (!choice.all.includes(campaignId)) {
+            return choice;
+        }
+        const checked = new Set(choice.checked);
+        if (on) {
+            checked.add(campaignId);
+        } else {
+            checked.delete(campaignId);
+        }
+        if (checked.size === 0) {
+            return choice;
+        }
+        return { all: choice.all, checked: choice.all.filter((id) => checked.has(id)) };
+    },
+
+    // Whether the columns of a campaign show. A campaign that is not in the list (a list not loaded yet, or a campaign
+    // the list does not know) always shows.
+    campaignShown(choice, campaignId) {
+        return !choice.all.includes(campaignId) || choice.checked.includes(campaignId);
+    },
+
+    // The campaigns a request to the server names: null when every campaign is checked (the request then asks for all).
+    campaignsParam(choice) {
+        if (choice.checked.length >= choice.all.length) {
+            return null;
+        }
+        return choice.checked.slice();
+    },
+
+    // The IDs of `selectedIds` whose column belongs to a campaign that shows (a column not in `columns` is kept).
+    shownColumnIds(columns, selectedIds, choice) {
+        const byId = new Map((columns ?? []).map((column) => [column.id, column]));
+        return (selectedIds ?? []).filter((id) => {
+            const column = byId.get(id);
+            return !column || this.campaignShown(choice, column.campaign_id);
+        });
+    },
+
+    // The column selected when none of the shown ones is: the first column of the first campaign that shows, or null.
+    defaultColumnId(columns, choice) {
+        for (const group of this.groupByCampaign(columns)) {
+            if (this.campaignShown(choice, group.campaign_id)) {
+                return group.columns[0].id;
+            }
+        }
+        return null;
+    },
+
     // Shows the output boxes of the selected columns inside `root` (a jQuery object). Boxes carry `data-ann-col`
     // ("original" for the plain output). Without a selection every plain output shows; a setup without a box for
     // any selected column keeps its plain output. The ID is compared, never used in a selector.

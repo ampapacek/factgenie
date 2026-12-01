@@ -103,4 +103,81 @@ test('a setup without a box for the selection keeps its plain output', () => {
     assertEqual(shown(root, 1), ['original']);
 });
 
+test('boxes inside campaign wrappers are selected like direct ones', () => {
+    const root = $('<div><div class="output-group"><div class="output-box" data-ann-col="original"></div>'
+        + '<div class="output-campaign"><div class="output-box" data-ann-col="a/x"></div></div>'
+        + '<div class="output-campaign"><div class="output-box" data-ann-col="b/y"></div></div></div></div>');
+    C.applySelection(root, ['b/y']);
+    assertEqual(shown(root), ['b/y']);
+    C.applySelection(root, ['gone/z']);
+    assertEqual(shown(root), ['original']);
+});
+
+// -- campaigns
+const col = (campaign_id, key) => ({ id: `${campaign_id}/${key}`, campaign_id, key });
+
+test('groupByCampaign orders groups by campaign and keeps the column order inside', () => {
+    const columns = [col('b', 'x'), col('a', 'z'), col('b', 'y'), col('a', 'w')];
+    const groups = C.groupByCampaign(columns);
+    assertEqual(groups.map(g => g.campaign_id), ['a', 'b']);
+    assertEqual(groups.map(g => g.columns.map(c => c.key)), [['z', 'w'], ['x', 'y']]);
+    assertEqual(C.groupByCampaign([]), []);
+});
+
+test('groupByCampaign keeps one group for one campaign', () => {
+    assertEqual(C.groupByCampaign([col('a', 'x'), col('a', 'y')]).length, 1);
+});
+
+test('campaignChoice checks every campaign, sorted and without duplicates', () => {
+    assertEqual(C.campaignChoice(['b', 'a', 'b']), { all: ['a', 'b'], checked: ['a', 'b'] });
+    assertEqual(C.campaignChoice(null), { all: [], checked: [] });
+});
+
+test('toggleCampaign unchecks and checks again in list order', () => {
+    let choice = C.campaignChoice(['a', 'b', 'c']);
+    choice = C.toggleCampaign(choice, 'a', false);
+    assertEqual(choice.checked, ['b', 'c']);
+    choice = C.toggleCampaign(choice, 'a', true);
+    assertEqual(choice.checked, ['a', 'b', 'c']);
+});
+
+test('the last checked campaign cannot be unchecked', () => {
+    let choice = C.toggleCampaign(C.campaignChoice(['a', 'b']), 'a', false);
+    const after = C.toggleCampaign(choice, 'b', false);
+    assertEqual(after.checked, ['b']);
+});
+
+test('an unknown campaign changes nothing', () => {
+    const choice = C.campaignChoice(['a', 'b']);
+    assertEqual(C.toggleCampaign(choice, 'zzz', false), choice);
+});
+
+test('campaignsParam is null while all are checked', () => {
+    let choice = C.campaignChoice(['a', 'b']);
+    assertEqual(C.campaignsParam(choice), null);
+    assertEqual(C.campaignsParam(C.campaignChoice([])), null);
+    choice = C.toggleCampaign(choice, 'a', false);
+    assertEqual(C.campaignsParam(choice), ['b']);
+});
+
+test('campaignShown: unchecked hides, unknown or unloaded shows', () => {
+    const choice = C.toggleCampaign(C.campaignChoice(['a', 'b']), 'a', false);
+    assertEqual([C.campaignShown(choice, 'a'), C.campaignShown(choice, 'b'), C.campaignShown(choice, 'other')], [false, true, true]);
+    assertEqual(C.campaignShown(C.campaignChoice([]), 'a'), true);
+});
+
+test('shownColumnIds leaves out the columns of unchecked campaigns', () => {
+    const columns = [col('a', 'x'), col('b', 'y')];
+    const choice = C.toggleCampaign(C.campaignChoice(['a', 'b']), 'a', false);
+    assertEqual(C.shownColumnIds(columns, ['a/x', 'b/y'], choice), ['b/y']);
+    assertEqual(C.shownColumnIds(columns, ['a/x', 'b/y'], C.campaignChoice(['a', 'b'])), ['a/x', 'b/y']);
+});
+
+test('defaultColumnId is the first column of the first campaign that shows', () => {
+    const columns = [col('b', 'x'), col('a', 'z'), col('a', 'w')];
+    assertEqual(C.defaultColumnId(columns, C.campaignChoice(['a', 'b'])), 'a/z');
+    assertEqual(C.defaultColumnId(columns, C.toggleCampaign(C.campaignChoice(['a', 'b']), 'a', false)), 'b/x');
+    assertEqual(C.defaultColumnId([], C.campaignChoice(['a'])), null);
+});
+
 finish();

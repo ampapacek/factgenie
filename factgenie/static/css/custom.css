@@ -350,6 +350,42 @@ pre {
     min-width: 18rem;
 }
 
+/* Browse: the columns of one campaign, under its ID, with a line between campaigns */
+#outputarea .output-campaign {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding-left: 0.5rem;
+    border-left: 2px solid var(--bs-border-color);
+}
+
+#outputarea .output-campaign-boxes {
+    display: flex;
+    gap: 0.5rem;
+}
+
+/* a long campaign ID is cut and shows in full in its tooltip */
+.campaign-heading {
+    max-width: 18rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.output-campaign-heading {
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+#campaign-select .form-check {
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+#campaign-select .form-check-label {
+    display: inline-block;
+    vertical-align: middle;
+}
+
 /* the header may wrap; a long setup ID is cut and shows in full in its tooltip */
 .output-setup-id {
     min-width: 0;
