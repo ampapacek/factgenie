@@ -11,7 +11,7 @@ Browse condition filters: per-example rows, the field schema, condition matching
 
 Annotators are named by value (`<campaign_id>/<key>` for human campaigns, `<campaign_id>` for LLM campaigns) and
 by key; this module never returns a label or a real ID. The route adds labels per viewer. Free text on the
-annotator field searches only `scope.annotator_names`, the names the route says the viewer may see. No Flask.
+annotator field searches only `scope.annotator_names`, the names the route says the viewer sees. No Flask.
 """
 
 import re
@@ -46,10 +46,12 @@ SLIDER_OP_LABELS = {"eq": "=", "lt": "<", "gt": ">", "lte": "≤", "gte": "≥",
 
 TEXT_OPS = ("contains", "word", "not_contains", "regex", "not_regex", "missing", "not_missing")
 ANY_TEXT_OPS = ("contains", "word", "not_contains")
-# choice fields: a known value (is, is not) or a typed value (is, is not, contains, does not contain, regex, not regex)
+# choice fields: a known value (is, is not) or a typed text (contains, does not contain, regex, not regex)
 CHOICE_OPS = ("eq", "neq", "contains", "not_contains", "regex", "not_regex")
 SLIDER_OPS = tuple(SLIDER_OP_LABELS)
-LIST_OPS = ("eq", "neq")
+# state fields (annotation state, text list state): a few fixed values, so only a known value
+STATE_OPS = ("eq", "neq")
+LIST_OPS = STATE_OPS
 VALUELESS_OPS = ("missing", "not_missing")
 NEGATIVE_OPS = ("not_contains", "not_regex", "neq", "missing")
 
@@ -81,7 +83,7 @@ FIELD_OPS = {
     "any_text": ANY_TEXT_OPS,
     "setup": CHOICE_OPS,
     "annotator": CHOICE_OPS,
-    "annotation_state": CHOICE_OPS,
+    "annotation_state": STATE_OPS,
     "slider": SLIDER_OPS,
     "list_item": TEXT_OPS,
     LIST_PREFIX: LIST_OPS,
@@ -101,7 +103,7 @@ class Scope:
     outputs: pd.DataFrame  # output index rows (dataset, split, setup_id, example_idx, output)
     inputs: dict  # (split, example_idx) -> {"text": str, "parts": {name: str}}
     campaigns: dict  # campaign_id -> metadata (mode, config: categories)
-    annotator_names: dict = field(default_factory=dict)  # annotator value -> names the viewer may see
+    annotator_names: dict = field(default_factory=dict)  # annotator value -> names text ops search
     example_label: str = "example"
 
 
@@ -586,7 +588,7 @@ class _Matcher:
         return ""
 
     def annotator(self, sub, names, op, query):
-        """Value equality on is / is not; typed text over the names the viewer may see."""
+        """Value equality on is / is not; typed text over the names the viewer sees (`Scope.annotator_names`)."""
         visible = list(names.get(sub["annotator"], []))
         if op in ("eq", "neq"):
             same = _text(query).casefold() == sub["annotator"].casefold() or self.text(visible, "eq", query)

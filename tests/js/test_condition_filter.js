@@ -104,32 +104,61 @@ test('incomplete conditions are left out, valueless ops need no value', () => {
     assertEqual(filter.getConditions(), [full('output', 'missing', ''), full('slider', 'lt', '3', { sliderLabel: 'Fluency' })]);
 });
 
-test('setConditions round trip, with typed values on choice fields', () => {
+test('setConditions round trip: a select with is, a typed value with contains', () => {
     const { container, filter, calls } = make();
     const conditions = [
         full('span_category', 'eq', 'Incorrect', { spanGroup: '1' }),
         full('span_text', 'regex', '^a', { spanGroup: '2' }),
         full('annotator', 'contains', 'annot'),
         full('annotator', 'eq', 'camp/a1'),
-        full('slider', 'lt', '2.5', { sliderLabel: 'Accuracy' }),
+        full('slider', 'lt', '2.5', { sliderLabel: 'Fluency' }),
     ];
     filter.setConditions(conditions);
     assertEqual(filter.getConditions(), conditions);
-    const typed = rows(container)[2].querySelector('.condition-filter-choice-input');
-    assertEqual([typed.hidden, typed.value], [false, 'annot']);
-    assertEqual(rows(container)[3].querySelector('.condition-filter-choice-input').hidden, true);
+    const [typed, picked] = [rows(container)[2], rows(container)[3]];
+    assertEqual([Boolean(typed.querySelector('.condition-filter-choice-select')), typed.querySelector('.condition-filter-text').value], [false, 'annot']);
+    assertEqual([picked.querySelector('.condition-filter-choice-select').value, Boolean(picked.querySelector('.condition-filter-text'))], ['camp/a1', false]);
     assertEqual(calls, [], 'no onChange from code');
     container.remove();
 });
 
-test('choosing Other shows the input for a typed value', () => {
-    const { container, filter } = make({ conditions: [full('annotator', 'eq', 'llm')] });
+test('the select of is has no Other option', () => {
+    const { container } = make({ conditions: [full('annotator', 'eq', 'llm')] });
+    const values = Array.from(container.querySelector('.condition-filter-choice-select').options).map(o => o.value);
+    assertEqual(values, ['', 'camp/a1', 'llm']);
+    container.remove();
+});
+
+test('is with a value that is not an option, or an unknown slider, is not a condition', () => {
+    const { filter } = make({
+        conditions: [full('annotator', 'eq', 'Annotator 1'), full('slider', 'lt', '2', { sliderLabel: 'Accuracy' }), full('annotator', 'contains', 'Annotator 1')],
+    });
+    assertEqual(filter.getConditions(), [full('annotator', 'contains', 'Annotator 1')]);
+});
+
+test('switching between is and contains swaps select and text box and clears the value', () => {
+    const { container, filter } = make({ conditions: [full('annotator', 'eq', 'camp/a1')] });
     const row = rows(container)[0];
-    set(row.querySelector('.condition-filter-choice-select'), '__other__');
-    const input = row.querySelector('.condition-filter-choice-input');
-    assertEqual(input.hidden, false);
-    set(input, 'Annotator', 'input');
-    assertEqual(filter.getConditions(), [full('annotator', 'eq', 'Annotator')]);
+    set(row.querySelector('.condition-filter-op'), 'contains');
+    assertEqual([Boolean(row.querySelector('.condition-filter-choice-select')), row.querySelector('.condition-filter-text').value], [false, '']);
+    set(row.querySelector('.condition-filter-text'), 'Annot', 'input');
+    assertEqual(filter.getConditions(), [full('annotator', 'contains', 'Annot')]);
+    set(row.querySelector('.condition-filter-op'), 'neq');
+    assertEqual([row.querySelector('.condition-filter-choice-select').value, Boolean(row.querySelector('.condition-filter-text'))], ['', false]);
+    set(row.querySelector('.condition-filter-choice-select'), 'llm');
+    set(row.querySelector('.condition-filter-op'), 'eq');
+    assertEqual(filter.getConditions(), [full('annotator', 'eq', 'llm')], 'is and is not share the select');
+    container.remove();
+});
+
+test('a span condition keeps its group when its value box changes', () => {
+    const { container, filter } = make({
+        conditions: [full('span_category', 'eq', 'Incorrect', { spanGroup: '2' }), full('span_text', 'contains', 'a', { spanGroup: '1' })],
+    });
+    const row = rows(container)[0];
+    set(row.querySelector('.condition-filter-op'), 'contains');
+    set(row.querySelector('.condition-filter-text'), 'Inc', 'input');
+    assertEqual(filter.getConditions()[0], full('span_category', 'contains', 'Inc', { spanGroup: '2' }));
     container.remove();
 });
 
@@ -176,6 +205,7 @@ test('the group selector is on span fields only, and New group adds a group', ()
     container.querySelector('.condition-filter-add').click();
     const third = rows(container)[2];
     set(third.querySelector('.condition-filter-field'), 'span_category');
+    set(third.querySelector('.condition-filter-op'), 'eq');
     set(third.querySelector('.condition-filter-choice-select'), 'Incorrect');
     set(third.querySelector('.condition-filter-group'), '__new__');
     assertEqual(filter.getConditions().map(c => [c.field, c.spanGroup]), [['span_text', '1'], ['output', ''], ['span_category', '2']]);

@@ -824,8 +824,11 @@ def _example_inputs(dataset, split, example_idx):
     return {"text": example_parts.text_of(str(html)), "parts": parts}
 
 
-def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
-    """The `querying.Scope` of a dataset and splits for this viewer, or None for a dataset it may not see."""
+def _query_scope(viewer, dataset_id, splits, campaign_ids=None, show_names=False):
+    """The `querying.Scope` of a dataset and splits for this viewer, or None for a dataset it may not see.
+
+    Typed text on the annotator field searches the names on the viewer's screen: the alias while a viewer who can
+    switch shows aliases (so a search never ties an alias to a real ID), the label and the alias with `show_names`."""
     dataset_config = utils.load_dataset_config().get(dataset_id)
     if (
         not dataset_config
@@ -870,7 +873,7 @@ def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
             except Exception as e:
                 logger.warning(f"Cannot read the input {dataset_id}/{split}/{example_idx} for a query: {e}")
 
-    # what free text on the annotator field may search: the label and alias this viewer gets, never more
+    # what free text on the annotator field may search: the names on screen, never more than this viewer gets
     names = {}
     entries = {}
     for campaign_id, campaign in campaigns.items():
@@ -879,7 +882,10 @@ def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
                 entries[(campaign_id, entry["key"])] = entry
                 annotator = access.annotator_for(viewer, campaign.metadata, entry)
                 value = querying.annotator_value(campaign_id, annotation_tables.HUMAN, entry["key"])
-                names[value] = sorted({annotator["label"], annotator.get("alias", annotator["label"])})
+                if "alias" in annotator and not show_names:
+                    names[value] = [annotator["alias"]]
+                else:
+                    names[value] = sorted({annotator["label"], annotator.get("alias", annotator["label"])})
         else:
             names[campaign_id] = [campaign_id]
 
@@ -963,7 +969,7 @@ def _label_details(viewer, context, details):
 def browse_query_filter():
     viewer = access.viewer(app, request)
     data, dataset_id, splits, campaign_ids = _query_request()
-    scope, context = _query_scope(viewer, dataset_id, splits, campaign_ids)
+    scope, context = _query_scope(viewer, dataset_id, splits, campaign_ids, show_names=data.get("show_names") is True)
     if scope is None:
         return jsonify(success=False, error="This dataset is not available."), 404
 
@@ -1001,7 +1007,8 @@ def _redo_units(viewer, campaign, data):
     dataset_id = data.get("dataset") if data.get("dataset") in datasets else (datasets[0] if datasets else "")
     db = campaign.db
     splits = sorted({str(s) for s in db.loc[db["dataset"].astype(str) == dataset_id, "split"]}) if len(db) else []
-    scope, context = _query_scope(viewer, dataset_id, splits, {campaign.campaign_id})
+    # the redo page shows the alias and the ID side by side
+    scope, context = _query_scope(viewer, dataset_id, splits, {campaign.campaign_id}, show_names=True)
     context.update(dataset=dataset_id, datasets=datasets, scope=scope)
     if scope is None:
         return [], context
