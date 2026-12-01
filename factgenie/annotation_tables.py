@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from factgenie import annotation_record
+from factgenie import annotation_record, campaign_config
 from factgenie.annotation_store import FILES_DIR, Store
 
 logger = logging.getLogger("factgenie")
@@ -196,7 +196,7 @@ def _build(campaign_dir, metadata, registry):
                 "setup_id": str(row.get("setup_id")),
                 "example_idx": example_idx,
                 "annotator_group": group,
-                "annotator_key": keys(annotator_id),
+                "annotator_key": keys(annotator_id) if kind == HUMAN else campaign_config.judge_key(group),
                 "annotator_id": annotator_id,
                 "batch_idx": batch_idx,
                 "status": None if _missing(row.get("status")) else str(row.get("status")),
@@ -211,7 +211,7 @@ def _build(campaign_dir, metadata, registry):
         record_metadata = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
         annotator_id = record_metadata.get("annotator_id")
         annotator_id = "" if _missing(annotator_id) else str(annotator_id)
-        annotator_key = keys(annotator_id)
+        annotator_key = keys(annotator_id) if kind == HUMAN else campaign_config.judge_key(unit.annotator_group)
         texts = annotation_record.spans_with_text(record.get("annotations"))
         base = {
             "campaign_id": campaign_id,
@@ -264,7 +264,7 @@ def tables(campaign_dir, metadata, registry=None):
     """The three tables of one campaign, from the cache when no source file changed.
 
     `metadata` is the campaign's `metadata.json` (its `id` and `mode` are used); `registry` is its M3 registry
-    (None for LLM campaigns: their rows get an empty key and the model name as `annotator_id`).
+    (None for LLM campaigns: a row's key is its judge, `campaign_config.judge_key(annotator_group)`, and `annotator_id` the model).
     """
     key = os.path.realpath(str(campaign_dir))
     stamp = _stamp(key)

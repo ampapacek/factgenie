@@ -183,11 +183,20 @@ ANALYZE_TABS = ("spans", "sliders", "annotators", "coverage")
 def analyze_annotators(viewer, campaign, tables):
     """The annotators of a campaign as a page may see them: `[{id, key, kind, label, alias?}]`, one per registry key
     that holds a record or an assignment. `id` is `<campaign_id>/<key>`, the value of a Browse filter on the annotator.
-    An LLM campaign has one entry named after its model (or the campaign). No real ID but the one `access` allows."""
+    An LLM campaign has one entry per judge, named after its model. No real ID but the one `access` allows."""
     campaign_id = campaign.metadata["id"]
     if campaign.metadata["mode"] != CampaignMode.CROWDSOURCING:
         config = campaign.metadata.get("config") or {}
-        return [{"id": campaign_id, "key": "", "kind": "llm", "label": config.get("model") or campaign_id}]
+        groups = sorted({int(g) for g in tables.assignments["annotator_group"]}) or [0]
+        return [
+            {
+                "id": f"{campaign_id}/{campaign_config.judge_key(g)}",
+                "key": campaign_config.judge_key(g),
+                "kind": "llm",
+                "label": campaign_config.judge_label(config, g, campaign_id),
+            }
+            for g in groups
+        ]
     used = set(tables.submissions["annotator_key"]) | set(tables.assignments["annotator_key"])
     entries = [e for e in annotator_registry(campaign).entries() if e["key"] in used]
     return [
@@ -229,10 +238,12 @@ def analyze_detail(campaign_id):
         rows = statistics["sliders"]["by_example"]
         keys_of_rows = [(row["dataset"], row["split"], row["example_idx"]) for row in rows]
         analysis.attach_previews(statistics["sliders"], analysis.example_previews(datasets, keys_of_rows))
-    if human and keys:
+    # several LLM judges are compared like annotators; one judge alone has no table (as before judges)
+    if keys and (human or len(keys) >= 2):
         statistics["by_annotator"] = annotator_stats.by_annotator(
             tables.submissions, slider_order, with_lists=bool(text_lists)
         )
+    if human and keys:
         statistics["coverage"] = annotator_stats.coverage(
             tables.submissions, tables.assignments, redo.statuses(campaign.dir)
         )
@@ -878,10 +889,13 @@ def _query_scope(viewer, dataset_id, splits, campaign_ids=None):
             for entry in annotator_registry(campaign).entries():
                 entries[(campaign_id, entry["key"])] = entry
                 annotator = access.annotator_for(viewer, campaign.metadata, entry)
-                value = querying.annotator_value(campaign_id, annotation_tables.HUMAN, entry["key"])
+                value = querying.annotator_value(campaign_id, entry["key"])
                 names[value] = sorted({annotator["label"], annotator.get("alias", annotator["label"])})
         else:
-            names[campaign_id] = [campaign_id]
+            config = campaign.metadata.get("config") or {}
+            for group in range(len(config.get("models") or [None])):
+                label = campaign_config.judge_label(config, group, campaign_id)
+                names[querying.annotator_value(campaign_id, campaign_config.judge_key(group))] = [label]
 
     scope = querying.Scope(
         dataset=dataset_id,
@@ -900,8 +914,13 @@ def _annotator_label(viewer, context, campaign_id, key, group=None):
     """`{campaign_id, key, label}` (plus `alias` for a logged-in viewer) of one annotator, per M4."""
     campaign = context["campaigns"].get(campaign_id)
     if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
-        # an LLM column of Browse is named like access.example_for_viewer names it: `g<group>`
-        return {"campaign_id": campaign_id, "key": "" if group is None else f"g{group}", "label": campaign_id}
+        # an LLM column of Browse is named like access.example_for_viewer names it: its judge's key and model
+        config = (campaign.metadata.get("config") or {}) if campaign is not None else {}
+        return {
+            "campaign_id": campaign_id,
+            "key": "" if group is None else campaign_config.judge_key(group),
+            "label": campaign_config.judge_label(config, group, campaign_id),
+        }
     entry = context["entries"].get((campaign_id, key))
     if entry is None:
         # the same label and key as access.example_for_viewer gives an ID that is not in the registry
