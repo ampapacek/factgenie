@@ -443,6 +443,13 @@ function fetchExample(dataset, split, example_idx) {
         highlightSetup();
         exampleLoaded = true;
         refreshMatchView();
+        if (focusOnLoad) {
+            focusOnLoad = false;
+            const index = BrowseFilters.focusIndex(currentMatches());
+            if (index >= 0) {
+                focusMatch(index);
+            }
+        }
 
 
         window.highlight_ann_campaign = null;
@@ -665,15 +672,16 @@ function textListsBlock(textLists, emptyLabels) {
             continue;
         }
         const ol = $('<ol>', { class: "small mb-1 ps-3 browse-text-list-items" });
-        for (const item of items) {
-            const li = $('<li>', { class: "fw-bold" }).text(item.text);
+        items.forEach((item, i) => {
+            // list and number (from 1, items with text only) as the filter's list item matches name them
+            const li = $('<li>', { class: "fw-bold", "data-list": list.label ?? "", "data-item": i + 1 }).text(item.text);
             for (const choice of Array.isArray(item.choices) ? item.choices : []) {
                 for (const value of Array.isArray(choice?.values) ? choice.values : []) {
                     li.append(" ", $('<span>', { class: "badge bg-secondary fw-normal" }).text(`${choice.label}: ${value}`));
                 }
             }
             ol.append(li);
-        }
+        });
         div.append(ol);
     }
     return div.children().length ? div : null;
@@ -945,6 +953,7 @@ var appliedFilter = null; // {conditions, mode} of the last Apply, or null
 var matchRows = []; // [{split, example_idx, matches}] of the applied filter
 var filterPending = false; // the matches are being computed again after a dataset or split change
 var exampleLoaded = false;
+var focusOnLoad = false; // a link with a filter: the next loaded example focuses its first match (BrowseFilters.focusIndex)
 
 function currentDataset() {
     return $("#dataset-select").val();
@@ -1262,6 +1271,13 @@ function markDetail(detail, focus) {
                 markInCard($(this), match, outputText(setup_id));
             });
         }
+    } else if (detail.target === "list_item") {
+        const column = BrowseFilters.columnForDetail(detail, columns);
+        cardsOf(setup_id, column).find(".browse-text-list-items li").filter(function () {
+            return $(this).attr("data-list") === String(detail.list ?? "") && Number($(this).attr("data-item")) === Number(detail.item);
+        }).each(function () {
+            MatchHighlights.mark(this, [text ? { text: text, kind: "text", word: word, focus: focus } : { kind: "box", focus: focus }]);
+        });
     } else if (detail.target === "slider") {
         const column = BrowseFilters.columnForDetail(detail, columns);
         cardsOf(setup_id, column).find(".browse-slider-row").filter(function () {
@@ -1360,6 +1376,7 @@ function startWithFilter(start, urlFilter) {
                     return;
                 }
                 storeApplied(filter, data.rows);
+                focusOnLoad = true;
                 const picked = BrowseFilters.pickExample(data.rows.filter((r) => String(r.split) === String(split)), start.example_idx);
                 open(picked ?? start.example_idx);
             })

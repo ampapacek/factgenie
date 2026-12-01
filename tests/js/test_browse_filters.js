@@ -85,4 +85,12 @@ test('the names setting relabels the annotator options and keeps their values', 
     assertEqual(schema.fields[0].options[0].label, 'Real');
 });
 
+test('a link opens on the first match inside the output, else on the record', () => {
+    assertEqual(B.focusIndex([{ target: 'annotation' }, { target: 'setup' }, { target: 'span' }]), 2);
+    assertEqual(B.focusIndex([{ target: 'setup' }, { target: 'annotation' }]), 1);
+    assertEqual(B.focusIndex([{ target: 'setup' }]), 0);
+    assertEqual(B.focusIndex([]), -1);
+    assertEqual(B.focusIndex(null), -1);
+});
+
 finish();

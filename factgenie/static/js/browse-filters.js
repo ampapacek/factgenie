@@ -70,6 +70,18 @@ const BrowseFilters = {
         return Number(found ? found.example_idx : rows[0].example_idx);
     },
 
+    // The match a link opens on: the first one inside the output (a span, list item, slider or text), else the first
+    // that names an annotator's record, else the first; -1 without matches.
+    focusIndex(details) {
+        const list = details || [];
+        const inside = list.findIndex(d => ['span', 'list_item', 'slider', 'output', 'input', 'part'].includes(d && d.target));
+        if (inside >= 0) {
+            return inside;
+        }
+        const record = list.findIndex(d => d && d.target === 'annotation');
+        return record >= 0 ? record : (list.length ? 0 : -1);
+    },
+
     // The sorted example indices of the rows of one split.
     indices(rows, split) {
         return (rows || [])
