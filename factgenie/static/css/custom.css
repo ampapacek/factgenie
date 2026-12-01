@@ -401,6 +401,15 @@ pre {
     flex-shrink: 0;
 }
 
+/* the setup ID is never cut; a long note wraps under itself */
+.setup-line .output-setup-id {
+    flex-shrink: 0;
+}
+
+.setup-line .setup-empty-note {
+    min-width: 0;
+}
+
 /* an annotator who skipped the output and gave a reason: the reason is the tooltip of the name */
 .setup-line .skip-reason {
     text-decoration: underline dotted;
