@@ -383,30 +383,27 @@ pre {
     min-width: 0;
 }
 
-.setup-empty-note {
-    margin-bottom: 0.25rem;
+/* the line above the row of one output: clicking it collapses or shows every column of the row */
+.setup-line {
+    cursor: pointer;
+    margin: 0.5rem 0 0.25rem;
+    padding-bottom: 0.125rem;
+    border-bottom: 1px solid var(--bs-border-color);
+    user-select: none;
 }
 
-/* a collapsed setup: its row hides and one line stands for it */
+.setup-line:hover {
+    color: var(--bs-body-color) !important;
+}
+
+.setup-line-chevron {
+    width: 0.75rem;
+    flex-shrink: 0;
+}
+
+/* a collapsed setup: its row hides and only its line stays */
 #outputarea .output-group.setup-collapsed {
     display: none !important;
-}
-
-.setup-collapsed-bar {
-    cursor: pointer;
-    padding: 0.25rem 0.5rem;
-    margin-bottom: 0.5rem;
-    border: 1px dashed var(--bs-border-color);
-    border-radius: 0.25rem;
-}
-
-.setup-collapse-btn {
-    font-size: inherit;
-    line-height: 1;
-}
-
-.min-w-0 {
-    min-width: 0;
 }
 
 /* the annotator buttons of each campaign under its ID, campaigns side by side with a line between them */

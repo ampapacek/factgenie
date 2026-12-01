@@ -181,16 +181,8 @@ function createOutputBox(content, exampleLevelFields, column, setup_id) {
         right.append(columnBadge(column));
     }
     right.append(permalinkButton);
-    const setupLabel = $("<span>", { class: "small output-setup-id", title: setup_id }).text(setup_id);
-    // collapses the whole row of this output, every column of it (the rest of the header collapses this box only)
-    const rowButton = $("<button>", { type: "button", class: "btn btn-link p-0 me-1 text-muted setup-collapse-btn", title: "Collapse all columns of this output" })
-        .append($("<i>", { class: "fa fa-angle-double-up" }))
-        .on("click", function (e) {
-            e.stopPropagation();
-            setSetupCollapsed(setup_id, true);
-        });
-    const left = $("<div>", { class: "d-flex align-items-center min-w-0" }).append(rowButton, setupLabel);
-    const header = $("<div>", { class: "d-flex justify-content-between flex-wrap gap-1" }).append(left, right);
+    // the setup ID is on the line above the row (setupLine), not repeated in every box
+    const header = $("<div>", { class: "d-flex justify-content-end flex-wrap gap-1" }).append(right);
 
     const cardHeader = $("<div>", { class: "card-header card-header-collapse small", "data-bs-toggle": "collapse", "data-bs-target": `#out-${setup_id}-${domId}` }).append(header);
     const cardBody = $("<div>", { class: "card-body show", id: `out-${setup_id}-${domId}`, "aria-expanded": "true" });
@@ -328,16 +320,8 @@ function createOutputBoxes(generated_outputs) {
 
     // add the annotated outputs
     for (const output of generated_outputs) {
-        // the one line that stands for the row while it is collapsed
         const setup_id = output.setup_id;
-        $("<div>", { class: "setup-collapsed-bar small text-muted", title: "Show all columns of this output" })
-            .attr("data-setup-id", setup_id)
-            .append($("<i>", { class: "fa fa-angle-double-down me-1" }), $("<span>").text(setup_id))
-            .on("click", () => setSetupCollapsed(setup_id, false))
-            .hide()
-            .appendTo("#outputarea");
-        // the selected annotators of campaigns with nothing at all on this output, in one line above the row
-        $("<div>", { class: "setup-empty-note small text-muted" }).attr("data-setup-id", setup_id).hide().appendTo("#outputarea");
+        setupLine(setup_id).appendTo("#outputarea");
         var groupDiv = $('<div>', { class: `output-group box-${output.setup_id} d-inline-flex gap-2` }).attr("data-setup-id", setup_id);
         groupDiv.appendTo("#outputarea");
 
@@ -404,23 +388,35 @@ function updateCampaignBlocks(shownIds) {
         const n = Math.max(shownBoxes, 1);
         $(this).toggle(inRow).css({ "flex-grow": n, "min-width": `calc(${n} * 18rem + ${n} * 0.5rem + 2px)` });
     });
-    $("#outputarea .setup-empty-note").each(function () {
+    $("#outputarea .setup-line").each(function () {
         const notes = rowNotes.get($(this).attr("data-setup-id")) ?? [];
-        $(this).text(notes.length ? `No annotation on this output: ${notes.join(" · ")}` : "").toggleClass("has-note", notes.length > 0);
+        $(this).find(".setup-empty-note").text(notes.length ? `· no annotation: ${notes.join(" · ")}` : "");
     });
     updateCollapsedSetups();
 }
 
-// Shows each output row or, for a collapsed setup, its one-line bar.
+// The line above the row of one output: a chevron and the setup ID, which collapse or open every column of the row,
+// then the annotators selected with nothing on this output. A box's own header collapses that box only.
+function setupLine(setup_id) {
+    return $("<div>", { class: "setup-line small text-muted d-flex align-items-baseline gap-1", title: "Collapse or show all columns of this output" })
+        .attr("data-setup-id", setup_id)
+        .append(
+            $("<i>", { class: "fa fa-chevron-down setup-line-chevron" }),
+            $("<span>", { class: "output-setup-id fw-semibold" }).text(setup_id),
+            $("<span>", { class: "setup-empty-note" })
+        )
+        .on("click", () => setSetupCollapsed(setup_id, !collapsed_setups.has(setup_id)));
+}
+
+// Hides the row of each collapsed setup; its line stays, with the chevron pointing right.
 function updateCollapsedSetups() {
     $("#outputarea .output-group").each(function () {
         $(this).toggleClass("setup-collapsed", collapsed_setups.has($(this).attr("data-setup-id")));
     });
-    $("#outputarea .setup-collapsed-bar").each(function () {
-        $(this).toggle(collapsed_setups.has($(this).attr("data-setup-id")));
-    });
-    $("#outputarea .setup-empty-note").each(function () {
-        $(this).toggle($(this).hasClass("has-note") && !collapsed_setups.has($(this).attr("data-setup-id")));
+    $("#outputarea .setup-line").each(function () {
+        const collapsed = collapsed_setups.has($(this).attr("data-setup-id"));
+        $(this).toggleClass("collapsed", collapsed);
+        $(this).find(".setup-line-chevron").toggleClass("fa-chevron-down", !collapsed).toggleClass("fa-chevron-right", collapsed);
     });
 }
 
