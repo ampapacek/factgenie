@@ -252,6 +252,22 @@ def test_judges_show_their_model_when_the_campaign_shows_real_ids(setup):
     assert run(setup, by_model, campaigns=["llm"]).get_json()["count"] == 1
 
 
+def test_real_ids_switch_on_an_llm_campaign_shows_the_models_to_a_logged_out_viewer(setup):
+    campaign = workflows.load_campaign(app, "llm")
+    campaign.update_metadata = lambda: None
+    login(setup)
+    response = setup.post("/set_campaign_pseudonymize_annotators", json={"campaignId": "llm", "pseudonymize": False})
+    assert response.get_json()["success"] is True
+    assert campaign.metadata["config"]["pseudonymize_annotators"] is False
+    setup.delete_cookie("auth")
+    assert annotator_options(setup)["llm/g0"]["label"] == "vendor/model-x"
+
+
+def test_llm_campaign_without_the_key_shows_the_models(setup):
+    del workflows.load_campaign(app, "llm").metadata["config"]["pseudonymize_annotators"]
+    assert annotator_options(setup)["llm/g0"]["label"] == "vendor/model-x"
+
+
 def test_logged_in_viewer_sees_the_model_and_can_switch_to_the_alias(setup):
     login(setup)
     option = annotator_options(setup)["llm/g0"]

@@ -704,10 +704,10 @@ _ROWS = [
     Key(
         "pseudonymize_annotators",
         "pseudonymizeAnnotators",
-        C,
+        CE,
         _bool,
-        True,
-        "annotators are shown under an alias to viewers who are not logged in",
+        ByMode({CROWDSOURCING: True, LLM_EVAL: False}),
+        "annotators (judges: their models) are shown under an alias to viewers who are not logged in",
     ),
     Key("annotation_granularity", "annotationGranularity", CE, _one_of(GRANULARITIES), "words"),
     Key("annotation_overlap_allowed", "annotationOverlapAllowed", CE, _bool, False),
@@ -906,6 +906,8 @@ def llm_subset(config):
                     if k not in LLM_CATEGORY_FIELDS:
                         left_out.append(f"{key}[{i}].{k}: not used by LLM evaluation")
             subset[key] = categories
+        elif key == "pseudonymize_annotators":
+            continue  # the LLM campaign takes its own default (show the models)
         elif key == "text_lists":
             if value:
                 left_out.append(f"{key}: {TEXT_LISTS_NOT_FOR_LLM}")

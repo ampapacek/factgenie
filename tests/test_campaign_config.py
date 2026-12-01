@@ -187,6 +187,8 @@ def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
             "save_mode": "batch",
             "text_lists": [],
         }
+    if mode == "llm_eval":
+        expected = {**expected, "pseudonymize_annotators": False}  # not in upstream either
     if mode in ("crowdsourcing", "llm_eval"):
         expected = {**expected, "analyze_tabs": []}
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
@@ -659,6 +661,17 @@ def test_pseudonymize_annotators_form_switch_and_default():
     assert stored["pseudonymize_annotators"] is True
     assert complete({}, "crowdsourcing")["pseudonymize_annotators"] is True
     assert complete({"pseudonymize_annotators": False}, "crowdsourcing")["pseudonymize_annotators"] is False
+
+
+def test_llm_campaigns_show_their_models_by_default():
+    assert complete({}, "llm_eval")["pseudonymize_annotators"] is False
+    assert (
+        normalize({**copy.deepcopy(UPSTREAM_E), "pseudonymize_annotators": True}, "llm_eval")["pseudonymize_annotators"]
+        is True
+    )
+    # a human campaign's choice does not carry over to an LLM campaign made from it
+    subset, left_out = llm_subset({"pseudonymize_annotators": True})
+    assert "pseudonymize_annotators" not in subset and left_out == []
 
 
 def test_save_mode_values():

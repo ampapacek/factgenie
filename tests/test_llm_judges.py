@@ -67,7 +67,11 @@ def campaign(tmp_path, monkeypatch):
         "mode": CampaignMode.LLM_EVAL,
         "status": CampaignStatus.IDLE,
         "created": "2026-01-01 00:00:00",
-        "config": {"models": MODELS, "annotation_span_categories": [{"name": "E", "color": "red", "description": ""}]},
+        "config": {
+            "models": MODELS,
+            "pseudonymize_annotators": True,
+            "annotation_span_categories": [{"name": "E", "color": "red", "description": ""}],
+        },
     }
     (campaign_dir / "metadata.json").write_text(json.dumps(metadata))
     pd.DataFrame(

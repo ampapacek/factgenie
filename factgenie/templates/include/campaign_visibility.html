@@ -7,15 +7,17 @@
       in</label>
   </div>
 </dd>
-{% if metadata.mode == 'crowdsourcing' %}
+{% if metadata.mode in ['crowdsourcing', 'llm_eval'] %}
+{# a human campaign pseudonymizes by default, an LLM evaluation campaign shows its models #}
+{% set pseudonymize = metadata.config.pseudonymize_annotators if metadata.config.pseudonymize_annotators is defined
+else metadata.mode == 'crowdsourcing' %}
 <dt class="col-sm-3"> Real IDs </dt>
 <dd class="col-sm-9">
   <div class="form-check form-switch">
-    <input class="form-check-input" type="checkbox" id="campaign-real-ids-switch" {% if
-      metadata.config.pseudonymize_annotators is sameas false %} checked {% endif %}
-      onclick="setCampaignVisibility('real_ids', this.checked)">
-    <label class="form-check-label small text-muted" for="campaign-real-ids-switch">Show real annotator IDs to
-      everyone</label>
+    <input class="form-check-input" type="checkbox" id="campaign-real-ids-switch" {% if pseudonymize is sameas false %}
+      checked {% endif %} onclick="setCampaignVisibility('real_ids', this.checked)">
+    <label class="form-check-label small text-muted" for="campaign-real-ids-switch">{% if metadata.mode == 'llm_eval'
+      %}Show model names to everyone{% else %}Show real annotator IDs to everyone{% endif %}</label>
   </div>
 </dd>
 {% endif %}
