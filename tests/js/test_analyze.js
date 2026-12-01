@@ -218,4 +218,15 @@ test('an entry names the output and the annotator by alias and links to Browse w
     if (!href.includes('example_idx=0') || !href.includes('setup_id=s1')) throw new Error(href);
 });
 
+test('the export rows hold one row per item of the shown setups, annotators by alias', () => {
+    mountBucketTab();
+    const all = Analyze.bucketItemRows(bucketTab, ['s1', 's2'], window.page);
+    assertEqual(all.header[4], 'story');
+    assertEqual(all.rows, [
+        ['Collection', 's1', 'd', 'test', 0, 'Annotator 1', 'span', 'Missing', 'one', 'Not in Seafile'],
+        ['Collection', 's2', 'd', 'test', 3, 'Annotator 2', 'list item', 'List', 'two', 'Top 10: Ano'],
+    ]);
+    assertEqual(Analyze.bucketItemRows(bucketTab, ['s2'], window.page).rows.length, 1);
+});
+
 finish();
