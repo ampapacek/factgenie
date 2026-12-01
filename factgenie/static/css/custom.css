@@ -401,6 +401,17 @@ pre {
     flex-shrink: 0;
 }
 
+/* an annotator who skipped the output and gave a reason: the reason is the tooltip of the name */
+.setup-line .skip-reason {
+    text-decoration: underline dotted;
+    cursor: help;
+}
+
+/* the campaign in the header of the one box of a campaign on a row */
+.box-campaign .campaign-heading {
+    max-width: 12rem;
+}
+
 /* a collapsed setup: its row hides and only its line stays */
 #outputarea .output-group.setup-collapsed {
     display: none !important;
