@@ -407,11 +407,23 @@ function updateCampaignBlocks(shownIds) {
     const withCampaign = shownCampaigns.size > 1;
     $("#outputarea .setup-line").each(function () {
         const notes = rowNotes.get($(this).attr("data-setup-id"));
-        const note = $(this).find(".setup-empty-note").empty();
+        const note = $(this).find(".setup-empty-note");
+        // a filter match marked on a name (a skipped record) stays marked when the note is written again
+        const marked = new Map(note.find(".setup-note-name").toArray()
+            .filter((name) => name.classList.contains(MatchHighlights.KIND_CLASSES.box))
+            .map((name) => [name.getAttribute("data-ann-col"), name.classList.contains(MatchHighlights.FOCUS_CLASS)]));
+        note.empty();
         if (notes) {
             setupNote(note, "no annotation", notes.missing, withCampaign);
             setupNote(note, "skipped", notes.skipped, withCampaign);
         }
+        note.find(".setup-note-name").each(function () {
+            const column = this.getAttribute("data-ann-col");
+            if (marked.has(column)) {
+                this.classList.add(MatchHighlights.KIND_CLASSES.box);
+                this.classList.toggle(MatchHighlights.FOCUS_CLASS, marked.get(column));
+            }
+        });
     });
     updateCollapsedSetups();
 }
@@ -431,7 +443,7 @@ function setupNote(note, label, byCampaign, withCampaign) {
             if (j > 0) {
                 note.append(document.createTextNode(", "));
             }
-            const name = $("<span>").text(AnnotatorColumns.text(entry.column));
+            const name = $("<span>", { class: "setup-note-name" }).attr("data-ann-col", entry.column.id).text(AnnotatorColumns.text(entry.column));
             if (entry.reason) {
                 name.addClass("skip-reason").attr("title", entry.reason);
             }
@@ -1490,6 +1502,15 @@ function cardsOf(setup_id, column_id = null) {
     });
 }
 
+// The name of an annotator in the note of a setup line ("skipped: …").
+function setupNoteNames(setup_id, column_id) {
+    return $("#outputarea .setup-line").filter(function () {
+        return $(this).attr("data-setup-id") === setup_id;
+    }).find(".setup-note-name").filter(function () {
+        return $(this).attr("data-ann-col") === column_id;
+    });
+}
+
 function outputText(setup_id) {
     return (window.generated_outputs || []).find((o) => o.setup_id === setup_id)?.output ?? "";
 }
@@ -1554,7 +1575,10 @@ function markDetail(detail, focus) {
         });
     } else if (detail.target === "annotation") {
         const column = BrowseFilters.columnForDetail(detail, columns);
-        cardsOf(setup_id, column).each(function () {
+        const cards = cardsOf(setup_id, column);
+        // a skipped record has no box: its annotator's name on the setup line is marked instead
+        const targets = cards.is('[data-empty="skipped"]') ? setupNoteNames(setup_id, column) : cards;
+        targets.each(function () {
             MatchHighlights.mark(this, [{ kind: "box", focus: focus }]);
         });
     } else if (detail.target === "setup" && setup_id) {
