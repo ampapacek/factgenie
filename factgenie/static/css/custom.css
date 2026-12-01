@@ -378,7 +378,9 @@ pre {
     margin-bottom: 0.25rem;
 }
 
+/* not .d-flex: its !important would beat hide() */
 .output-campaign-heading {
+    display: flex;
     margin-bottom: 0.25rem;
     min-width: 0;
 }
