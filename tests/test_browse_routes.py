@@ -139,8 +139,10 @@ def test_logged_in_viewer_gets_name_and_alias_of_a_registered_annotator(annotate
 
 
 class InstructionCampaign:
-    def __init__(self, campaign_id, mode="crowdsourcing", hidden=False, text="", categories=(), datasets=("open",)):
-        config = {"annotator_instructions": text, "annotation_span_categories": list(categories)}
+    def __init__(
+        self, campaign_id, mode="crowdsourcing", hidden=False, text="", categories=(), datasets=("open",), config=None
+    ):
+        config = config or {"annotator_instructions": text, "annotation_span_categories": list(categories)}
         self.metadata = {"id": campaign_id, "mode": mode, "hidden_from_regular_users": hidden, "config": config}
         self.db = pd.DataFrame({"dataset": list(datasets)})
 
@@ -152,7 +154,20 @@ def instructions(client, datasets, monkeypatch):
         "c-a": InstructionCampaign("c-a", text="Text A", categories=[category]),
         "c-b": InstructionCampaign("c-b", text="Text B"),
         "c-hidden": InstructionCampaign("c-hidden", hidden=True, text="Secret text"),
-        "c-llm": InstructionCampaign("c-llm", mode="llm_eval", text="Model text"),
+        "c-llm": InstructionCampaign(
+            "c-llm", mode="llm_eval", config={"system_msg": "Be strict.", "prompt_template": "Judge {text}"}
+        ),
+        "c-llm-fields": InstructionCampaign(
+            "c-llm-fields",
+            mode="llm_eval",
+            config={
+                "prompt_template": "Judge {text}",
+                "text_fields": ["Comment"],
+                "extra_fields_prompt_template": "Then {annotations}",
+            },
+        ),
+        "c-gen": InstructionCampaign("c-gen", mode="llm_gen", config={"prompt_template": "Write"}),
+        "c-cats": InstructionCampaign("c-cats", categories=[category]),
         "c-empty": InstructionCampaign("c-empty"),
         "c-other": InstructionCampaign("c-other", text="Other split"),
         "c-img": InstructionCampaign("c-img", text="![x](/static/img/a.png)"),
@@ -169,15 +184,27 @@ def instructions_of(client, dataset="open", split="dev"):
     return client.get(f"/browse/instructions?dataset={dataset}&split={split}").get_json()["instructions"]
 
 
-def test_instructions_list_every_visible_human_campaign_under_its_id(instructions):
+def test_instructions_list_every_visible_human_and_llm_eval_campaign_under_its_id(instructions):
     items = instructions_of(instructions)
-    assert [item["campaign_id"] for item in items] == ["c-a", "c-b", "c-img"]
-    assert "Text A" in items[0]["html"] and items[0]["categories"][0]["name"] == "Cat"
+    assert [item["campaign_id"] for item in items] == ["c-a", "c-b", "c-img", "c-llm", "c-llm-fields"]
+    assert "Text A" in items[0]["html"] and "categories" not in items[0]
 
 
-def test_instructions_leave_out_hidden_llm_empty_and_other_split_campaigns(instructions):
+def test_instructions_of_an_llm_campaign_are_its_prompts(instructions):
+    items = {item["campaign_id"]: item for item in instructions_of(instructions)}
+    assert items["c-llm"]["prompts"] == [
+        {"label": "System message", "text": "Be strict."},
+        {"label": "Prompt", "text": "Judge {text}"},
+    ]
+    assert items["c-llm-fields"]["prompts"] == [
+        {"label": "Prompt", "text": "Judge {text}"},
+        {"label": "Follow-up prompt", "text": "Then {annotations}"},
+    ]
+
+
+def test_instructions_leave_out_hidden_generation_empty_and_other_split_campaigns(instructions):
     ids = [item["campaign_id"] for item in instructions_of(instructions)]
-    assert not {"c-hidden", "c-llm", "c-empty", "c-other"} & set(ids)
+    assert not {"c-hidden", "c-gen", "c-cats", "c-empty", "c-other"} & set(ids)
 
 
 def test_instructions_include_the_hidden_campaign_for_a_logged_in_viewer(instructions):
