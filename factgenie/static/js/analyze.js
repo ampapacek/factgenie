@@ -195,14 +195,25 @@ const Analyze = {
     },
 
     // The one place that builds a link to Browse. With a column (a cell with a saved record) it names that column
-    // (`ann_campaign`: Browse opens it and marks the output) and adds a filter on that annotator.
-    browseUrl(prefix, row, column) {
+    // (`ann_campaign`: Browse opens it and marks the output) and adds a filter on that annotator. With an `item` of a
+    // bucket tab (`{kind, source, text}`) the filter also names its setup and the span (category and text, one span
+    // group) or list item (text), and Browse focuses that match.
+    browseUrl(prefix, row, column, item = null) {
         const part = (name, value) => `${name}=${encodeURIComponent(value)}`;
         let url = `${prefix}/browse?${part('dataset', row.dataset)}&${part('split', row.split)}&${part('example_idx', row.example_idx)}&${part('setup_id', row.setup_id)}`;
         if (column && column.id) {
             url += `&${part('ann_campaign', column.id)}`;
-            const filters = BrowseFilters.serialize([{ field: 'annotator', op: 'eq', value: column.id }], 'all');
-            url += `&${part(BrowseFilters.URL_KEY, filters)}`;
+            const conditions = [{ field: 'annotator', op: 'eq', value: column.id }];
+            if (item && String(item.text ?? '').trim()) {
+                conditions.push({ field: 'setup', op: 'eq', value: row.setup_id });
+                if (item.kind === 'span') {
+                    conditions.push({ field: 'span_category', op: 'eq', value: item.source });
+                    conditions.push({ field: 'span_text', op: 'contains', value: item.text });
+                } else {
+                    conditions.push({ field: 'list_item', op: 'contains', value: item.text });
+                }
+            }
+            url += `&${part(BrowseFilters.URL_KEY, BrowseFilters.serialize(conditions, 'all'))}`;
         }
         return url;
     },
@@ -360,7 +371,8 @@ const Analyze = {
             const entries = b.entries.filter(e => shown.includes(e.setup_id));
             const blocks = entries.map(e => {
                 const column = this.columnOf(page.annotators, e.annotator_key);
-                const items = e.items.map(i => `<li><span class="badge bg-light text-dark border">${this.escape(i.source)}</span> ${this.escape(i.text)}` +
+                const items = e.items.map(i => `<li><span class="badge bg-light text-dark border">${this.escape(i.source)}</span> ` +
+                    `<a class="bucket-item-link" title="Show this item in Browse" href="${this.escape(this.browseUrl(prefix, e, column, i))}">${this.escape(i.text)}</a>` +
                     (i.detail ? ` <small class="text-muted">${this.escape(i.detail)}</small>` : '') + '</li>').join('');
                 return `<div class="border rounded p-2 mb-2 bucket-entry"><div><b>${this.escape(`${page.example_label} ${e.example_idx}`)}</b> ` +
                     `<small>${this.escape(e.setup_id)}</small> · <span class="bucket-annotator">${this.escape(AnnotatorColumns.text(column))}</span> · ` +
