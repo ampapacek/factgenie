@@ -9,7 +9,7 @@ Browse condition filters: per-example rows, the field schema, condition matching
 - `match_row(row, conditions, mode)`: the match details of one row, or None when it does not match.
 - `run(scope, conditions, mode)`: `{"rows": [{split, example_idx, matches}], "count": n}`.
 
-Annotators are named by value (`<campaign_id>/<key>` for human campaigns, `<campaign_id>` for LLM campaigns) and
+Annotators are named by value (`<campaign_id>/<key>`; the key of an LLM judge is `g<annotator group>`) and
 by key; this module never returns a label or a real ID. The route adds labels per viewer. Free text on the
 annotator field searches only `scope.annotator_names`, the names the route says the viewer may see. No Flask.
 """
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-from factgenie.annotation_tables import LLM, Tables
+from factgenie.annotation_tables import Tables
 
 ALL, ANY = "all", "any"
 MODES = (ALL, ANY)
@@ -173,9 +173,9 @@ def _int_or_none(value):
     return int(number) if number is not None and number == int(number) else None
 
 
-def annotator_value(campaign_id, kind, key):
-    """The annotator's value in options and conditions: `<campaign_id>/<key>`, or `<campaign_id>` for LLM."""
-    return str(campaign_id) if kind == LLM else f"{campaign_id}/{key}"
+def annotator_value(campaign_id, key):
+    """The annotator's value in options and conditions: `<campaign_id>/<key>` (an LLM judge's key is `g<group>`)."""
+    return f"{campaign_id}/{key}"
 
 
 def _category_names(campaigns):
@@ -284,7 +284,7 @@ def example_rows(scope, per="example"):
                 "setup_id": _text(sub["setup_id"]),
                 "annotator_group": sub["annotator_group"],
                 "annotator_key": _text(sub["annotator_key"]),
-                "annotator": annotator_value(sub["campaign_id"], sub["kind"], _text(sub["annotator_key"])),
+                "annotator": annotator_value(sub["campaign_id"], _text(sub["annotator_key"])),
                 "state": sub["state"],
                 "sliders": _list(sub["sliders"]),
                 "texts": _field_texts(sub["text_fields"]) + _field_texts(sub["options"]),

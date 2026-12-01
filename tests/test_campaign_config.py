@@ -41,7 +41,7 @@ FORM_C = {
 }
 FORM_E = {
     "promptStrat": "default",
-    "modelName": "llama3",
+    "models": ["llama3"],
     "apiProvider": "ollama",
     "promptTemplate": "Find errors in {text}.",
     "systemMessage": "",
@@ -99,7 +99,7 @@ UPSTREAM_E = {
     "api_provider": "ollama",
     "api_url": "http://localhost:11434/api/",
     "extra_args": {"with_occurence_index": False, "with_reason": True},
-    "model": "llama3",
+    "models": ["llama3"],  # upstream: "model": "llama3" (one judge)
     "model_args": {"temperature": "0"},
     "prompt_strat": "default",
     "prompt_template": "Find errors in {text}.",
@@ -289,9 +289,36 @@ def test_single_problem_message():
 
 def test_required_keys():
     config = stored_e()
-    del config["model"]
+    del config["models"]
     del config["annotation_span_categories"]
-    assert sorted(problems_of(config, "llm_eval")) == ["annotation_span_categories: required", "model: required"]
+    assert sorted(problems_of(config, "llm_eval")) == ["annotation_span_categories: required", "models: required"]
+
+
+def test_models_is_a_list_of_distinct_names():
+    assert problems_of(stored_e(models=[]), "llm_eval") == ["models: must name at least one model"]
+    assert problems_of(stored_e(models="llama3"), "llm_eval") == ["models: must be a list"]
+    assert problems_of(stored_e(models=["a", ""]), "llm_eval") == ["models[1]: must be a non-empty string"]
+    assert problems_of(stored_e(models=["a", "b", "a"]), "llm_eval") == ["models: model 'a' is used twice"]
+    assert normalize(stored_e(models=["a", "b"]), "llm_eval")["models"] == ["a", "b"]
+
+
+def test_model_is_a_key_of_llm_gen_only():
+    warnings = []
+    normalize(stored_e(model="llama3"), "llm_eval", warnings)
+    assert warnings == ["model: unknown key"]
+    assert problems_of({k: v for k, v in UPSTREAM_G.items() if k != "model"}, "llm_gen") == ["model: required"]
+
+
+def test_judge_config_and_label():
+    config = stored_e(models=["a", "b"], model_args={"temperature": "0"})
+    judge = cc.judge_config(config, 1)
+    assert judge["model"] == "b" and "models" not in judge
+    judge["model_args"]["temperature"] = 0.0  # the model client changes its config in place
+    assert config["model_args"] == {"temperature": "0"}
+    assert cc.judge_key(1) == "g1"
+    assert cc.judge_label(config, 0, "camp") == "a"
+    assert cc.judge_label(config, 2, "camp") == "camp"
+    assert cc.judge_label(None, 0, "camp") == "camp"
 
 
 def test_llm_eval_needs_a_category():

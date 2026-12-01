@@ -152,7 +152,7 @@ def test_assignments_hold_every_db_row_with_free_rows(campaign):
     assert a.loc[2, "annotator_key"] == "a2"
 
 
-def test_llm_campaign_has_kind_llm_empty_key_and_batch(tmp_path):
+def test_llm_campaign_has_kind_llm_judge_key_and_no_batch(tmp_path):
     metadata = make_campaign(
         tmp_path, rows=[(0, 0, "model-x-camp-l", "finished")], campaign_id="camp-l", mode="llm_eval"
     )
@@ -160,9 +160,9 @@ def test_llm_campaign_has_kind_llm_empty_key_and_batch(tmp_path):
     at.drop(tmp_path)
     t = at.tables(tmp_path, metadata, None)
     sub = t.submissions.iloc[0]
-    assert sub["kind"] == "llm" and sub["annotator_key"] == "" and sub["annotator_id"] == "model-x-camp-l"
+    assert sub["kind"] == "llm" and sub["annotator_key"] == "g0" and sub["annotator_id"] == "model-x-camp-l"
     assert sub["batch_idx"] is None or pd.isna(sub["batch_idx"])
-    assert t.assignments.iloc[0]["kind"] == "llm"
+    assert t.assignments.iloc[0]["kind"] == "llm" and t.assignments.iloc[0]["annotator_key"] == "g0"
     at.drop(tmp_path)
 
 

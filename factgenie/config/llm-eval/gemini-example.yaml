@@ -17,7 +17,8 @@ api_url: ''
 extra_args:
   with_reason: true
   with_occurence_index: true
-model: gemini-1.5-pro
+models:
+- gemini-1.5-pro
 model_args:
   max_tokens: '1024'
   temperature: '0'

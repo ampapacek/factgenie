@@ -202,7 +202,7 @@ def example(real_ids=("Bob", "Eve")):
 METADATA = {
     "c1": {"mode": "crowdsourcing", "config": {}},
     "c2": {"mode": "crowdsourcing", "config": {"pseudonymize_annotators": False}},
-    "llm": {"mode": "llm_eval", "config": {"model": "model-x"}},
+    "llm": {"mode": "llm_eval", "config": {"models": ["model-x"]}},
 }
 ENTRIES = {
     ("c1", "Bob"): {"id": "Bob", "key": "a1", "alias": "Annotator 1"},

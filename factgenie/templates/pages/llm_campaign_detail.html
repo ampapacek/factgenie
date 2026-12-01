@@ -102,7 +102,8 @@
                   <th scope="col" data-sortable="true">#</th>
                   <th scope="col" data-sortable="true">Dataset</th>
                   {% if mode!='llm_gen' %}<th scope="col" data-sortable="true">Setup
-                  </th>{% endif %}
+                  </th>
+                  <th scope="col" data-sortable="true">Model</th>{% endif %}
                   <th scope="col" data-sortable="true">Split</th>
                   <th scope="col" data-sortable="true">Example</th>
                   <th scope="col" data-sortable="true">Status</th>
@@ -113,11 +114,12 @@
               <tbody>
                 {% for example in overview %}
                 {% set rowId = example.dataset + "-" + example.split + "-" + example.setup_id + "-" +
-                (example.example_idx|string) %}
+                (example.example_idx|string) + "-" + (example.annotator_group|string) %}
                 <tr>
                   <td>{{ loop.index }}</td>
                   <td>{{ example.dataset }}</td>
-                  {% if mode!='llm_gen' %}<td>{{ example.setup_id }}</td> {% endif %}
+                  {% if mode!='llm_gen' %}<td>{{ example.setup_id }}</td>
+                  <td class="small font-monospace">{{ example.judge }}</td>{% endif %}
                   <td>{{ example.split }}</td>
                   <td>{{ example.example_idx }}</td>
 
@@ -132,14 +134,14 @@
                   </td>
                   <td>
                     <a class="btn btn-sm btn-outline-secondary"
-                      onclick="clearOutput('{{ metadata.id }}', '{{ mode }}', '{{ example.example_idx }}')"
+                      onclick="clearOutput('{{ metadata.id }}', '{{ mode }}', '{{ example.db_idx }}')"
                       data-bs-toggle="tooltip" title="Clear outputs" id="clearOutput{{ rowId }}"
                       aria-controls="collapseExample" {% if example.status !='finished' %} style="display: none;" {%
                       endif %}>
                       <i class="fa fa-recycle"></i>
                     </a>
                     <a class="btn btn-sm btn-outline-secondary"
-                      href="{{host_prefix}}/browse?dataset={{ example.dataset }}&split={{ example.split }}&example_idx={{ example.example_idx }}&setup_id={{ example.setup_id }}"
+                      href="{{host_prefix}}/browse?dataset={{ example.dataset }}&split={{ example.split }}&example_idx={{ example.example_idx }}&setup_id={{ example.setup_id }}{% if mode!='llm_gen' %}&ann_campaign={{ (metadata.id ~ '/g' ~ example.annotator_group)|urlencode }}{% endif %}"
                       role="button" title="Show example">
                       <i class="fa fa-external-link"></i>
                     </a>

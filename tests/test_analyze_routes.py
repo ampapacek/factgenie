@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -45,8 +46,12 @@ def setup(tmp_path, monkeypatch):
     )
     human.metadata["config"]["sliders"] = [{"label": "Quality"}]
     llm = make_campaign(tmp_path / "llm", [record(0, "model-x", [0])], mode="llm_eval")
-    llm.metadata["config"]["model"] = "model-x"
-    campaigns = {"human": human, "llm": llm}
+    llm.metadata["config"]["models"] = ["model-x"]
+    judges = make_campaign(
+        tmp_path / "judges", [record(0, "model-a", [0]), record(0, "model-b", [0, 1])], mode="llm_eval"
+    )
+    judges.metadata["config"]["models"] = ["model-a", "model-b"]
+    campaigns = {"human": human, "llm": llm, "judges": judges}
     monkeypatch.setattr(utils, "load_dataset_config", lambda: DATASETS)
     monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
     monkeypatch.setattr(workflows, "get_dataset", lambda app, dataset_id: FakeDataset())
@@ -144,8 +149,24 @@ def test_llm_campaign_has_no_annotator_tabs_and_no_controls(setup):
     page = page_of(html)
     assert page["tabs"] == ["spans"] and page["tab"] == "spans" and page["can_filter"] is False
     assert "analyze-filter" not in html
-    assert page["annotators"] == [{"id": "llm", "key": "", "kind": "llm", "label": "model-x"}]
+    assert page["annotators"] == [{"id": "llm/g0", "key": "g0", "kind": "llm", "label": "model-x"}]
     assert page["can_show_names"] is False
+
+
+def test_llm_judges_are_annotators_that_can_be_filtered(setup):
+    page = page_of(setup.get("/analyze/detail/judges").get_data(as_text=True))
+    assert page["annotators"] == [
+        {"id": "judges/g0", "key": "g0", "kind": "llm", "label": "model-a"},
+        {"id": "judges/g1", "key": "g1", "kind": "llm", "label": "model-b"},
+    ]
+    assert page["can_filter"] is True and page["can_show_names"] is False
+    assert page["tabs"] == ["spans", "annotators"]
+
+    html = setup.get("/analyze/detail/judges?annotator=g1").get_data(as_text=True)
+    assert page_of(html)["selected"] == ["g1"]
+    statistics = json.loads(re.search(r"window\.statistics = (\{.*\});", html).group(1))
+    assert sum(r["ann_count"] for r in statistics["ann_counts"]["full"]) == 2  # model-b's two spans
+    assert [r["key"] for r in statistics["by_annotator"]] == ["g0", "g1"]
 
 
 def test_annotator_filter_is_read_from_the_url(setup):

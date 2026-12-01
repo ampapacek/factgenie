@@ -293,9 +293,8 @@ class LLMCampaign(Campaign):
         }
 
     def clear_output(self, idx):
-        example_row = self.db[self.db["example_idx"] == idx].iloc[0]
-        db_idx = example_row.name
-        self.clear_output_by_idx(db_idx)
+        """Free one `db.csv` row (`idx` is its row index: `db_idx` of the overview) and remove its record."""
+        self.clear_output_by_idx(idx)
 
 
 class LLMCampaignEval(LLMCampaign):
@@ -303,16 +302,26 @@ class LLMCampaignEval(LLMCampaign):
         self.load_db()
         overview_db = self.db.copy()
         overview_db["output"] = ""
+        overview_db["db_idx"] = overview_db.index
+        config = self.metadata.get("config") or {}
+        overview_db["judge"] = [campaign_config.judge_label(config, int(g), "") for g in overview_db["annotator_group"]]
 
         # get the finished examples
         finished_examples = self.get_finished_examples()
         example_index = {
-            (ex["dataset"], ex["split"], ex["setup_id"], ex["example_idx"]): str(ex) for ex in finished_examples
+            (
+                ex["dataset"],
+                ex["split"],
+                ex["setup_id"],
+                ex["example_idx"],
+                int(ex["metadata"]["annotator_group"]),
+            ): str(ex)
+            for ex in finished_examples
         }
         overview_db["record"] = {}
 
         for i, row in self.db.iterrows():
-            key = (row["dataset"], row["split"], row["setup_id"], row["example_idx"])
+            key = (row["dataset"], row["split"], row["setup_id"], row["example_idx"], int(row["annotator_group"]))
             example = ast.literal_eval(example_index.get(key, "{}"))
 
             annotations = example.get("annotations", [])
@@ -333,6 +342,7 @@ class LLMCampaignGen(LLMCampaign):
         self.load_db()
         overview_db = self.db.copy()
         overview_db["record"] = ""
+        overview_db["db_idx"] = overview_db.index
 
         for i, row in self.db.iterrows():
             key = (row["dataset"], row["split"], row["example_idx"])

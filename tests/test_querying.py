@@ -453,20 +453,20 @@ def test_schema_options_are_values_with_keys_and_states():
     assert fields["span_text"].get("span") is True and "span" not in fields["output"]
 
 
-def test_llm_annotator_value_is_the_campaign_id():
+def test_llm_annotator_value_is_the_campaign_and_judge():
     llm = {
         **submission(0, "a1"),
         "campaign_id": "llm-camp",
         "kind": "llm",
-        "annotator_key": "",
+        "annotator_key": "g0",
         "annotator_id": "model",
     }
     tables = join([make_tables(), make_tables(submissions=[llm], spans=[])])
     options = next(f for f in querying.schema(make_scope(tables=tables))["fields"] if f["name"] == "annotator")[
         "options"
     ]
-    assert "llm-camp" in [o["value"] for o in options]
-    assert matched([condition("annotator", "eq", "llm-camp")], scope=make_scope(tables=tables)) == [0]
+    assert "llm-camp/g0" in [o["value"] for o in options]
+    assert matched([condition("annotator", "eq", "llm-camp/g0")], scope=make_scope(tables=tables)) == [0]
 
 
 # -- conditions and result

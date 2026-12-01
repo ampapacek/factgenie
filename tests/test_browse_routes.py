@@ -95,7 +95,7 @@ def annotated(client, datasets, tmp_path, monkeypatch):
     annotators.Registry(tmp_path / "human").register("RealName")
     campaigns = {
         "human": FakeCampaign(tmp_path / "human", "crowdsourcing"),
-        "llm": FakeCampaign(tmp_path / "llm", "llm_eval", {"model": "model-x"}),
+        "llm": FakeCampaign(tmp_path / "llm", "llm_eval", {"models": ["model-x"]}),
     }
     rows = [
         {"campaign_id": "human", "annotator_id": "RealName", "annotator_group": 0, "jsonl_file": "x"},

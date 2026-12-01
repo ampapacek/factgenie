@@ -72,7 +72,7 @@ class LlmExtraFieldsTests(unittest.TestCase):
         parsed = parse_llm_eval_config(
             {
                 "apiProvider": "openai",
-                "modelName": "gpt-4.1",
+                "models": ["gpt-4.1"],
                 "promptStrat": "default",
                 "promptTemplate": "Annotate",
                 "systemMessage": "",
@@ -318,7 +318,7 @@ class ConfigKeysTests(unittest.TestCase):
         config = parse_llm_eval_config(
             {
                 "apiProvider": "openai",
-                "modelName": "m",
+                "models": ["m"],
                 "promptTemplate": "Annotate",
                 "annotationSpanCategories": [{"name": "Issue", "color": "red"}],
             }

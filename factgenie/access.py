@@ -10,7 +10,7 @@ when the request carries valid credentials. Everybody else is logged out and see
 import copy
 from dataclasses import dataclass
 
-from factgenie import annotators
+from factgenie import annotators, campaign_config
 
 PAGES = ("browse", "analyze")
 
@@ -217,8 +217,10 @@ def example_payload(v, example_data, campaign_metadata_by_id, login_config, entr
             elif human:  # a record whose ID is not in the registry
                 annotation["annotator"] = {"key": f"g{group}", "label": f"Annotator (group {group})"}
             else:  # a model is not a person: its name is no secret and it has no alias
-                label = ((metadata or {}).get("config") or {}).get("model") or annotation.get("campaign_id")
-                annotation["annotator"] = {"key": f"g{group}", "label": label}
+                label = campaign_config.judge_label(
+                    (metadata or {}).get("config"), group, annotation.get("campaign_id")
+                )
+                annotation["annotator"] = {"key": campaign_config.judge_key(group), "label": label}
             kept.append(annotation)
         output["annotations"] = kept
 

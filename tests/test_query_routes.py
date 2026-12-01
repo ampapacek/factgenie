@@ -11,7 +11,11 @@ from factgenie import annotation_tables
 from factgenie.annotators import Registry
 from factgenie.app import app
 
-DATASETS = {"demo": {"enabled": True}, "ext": {"enabled": True}, "secret": {"enabled": True, "hidden_from_regular_users": True}}
+DATASETS = {
+    "demo": {"enabled": True},
+    "ext": {"enabled": True},
+    "secret": {"enabled": True, "hidden_from_regular_users": True},
+}
 REAL_IDS = ("real.person.one", "Zoë.real")
 
 
@@ -168,7 +172,7 @@ def test_logged_out_viewer_gets_aliases_where_pseudonymized_and_ids_where_not(se
     options = annotator_options(setup)
     assert options["human/a1"]["label"] == "Annotator 1" and "alias" not in options["human/a1"]
     assert options["open-names/a1"]["label"] == "real.person.one"
-    assert options["llm"]["label"] == "llm"
+    assert options["llm/g0"]["label"] == "llm"  # a config without models: the judge is named by the campaign
     assert "secret-camp/a1" not in options
 
     rows = run(setup, [{"field": "span_text", "op": "contains", "value": "output"}]).get_json()["rows"]
