@@ -130,6 +130,13 @@ def test_can_see_real_ids(viewer, config, expected):
     assert access.can_see_real_ids(viewer, {}) is viewer.logged_in
 
 
+def test_llm_campaign_shows_its_models_unless_it_pseudonymizes():
+    assert access.can_see_real_ids(OUT, {"mode": "llm_eval", "config": {}}) is True
+    assert access.can_see_real_ids(OUT, {"mode": "llm_eval", "config": {"pseudonymize_annotators": True}}) is False
+    assert access.can_see_real_ids(OUT, {"mode": "crowdsourcing", "config": {}}) is False
+    assert access.can_see_real_ids(OUT, {"mode": "external", "config": {}}) is False
+
+
 def test_label_for():
     entry = {"id": "real.name", "key": "a1", "alias": "Annotator 1"}
     assert access.label_for(OUT, {"config": {}}, entry) == {"key": "a1", "label": "Annotator 1"}
@@ -215,7 +222,7 @@ def example(real_ids=("Bob", "Eve")):
 METADATA = {
     "c1": {"mode": "crowdsourcing", "config": {}},
     "c2": {"mode": "crowdsourcing", "config": {"pseudonymize_annotators": False}},
-    "llm": {"mode": "llm_eval", "config": {"models": ["model-x"]}},
+    "llm": {"mode": "llm_eval", "config": {"models": ["model-x"], "pseudonymize_annotators": True}},
 }
 ENTRIES = {
     ("c1", "Bob"): {"id": "Bob", "key": "a1", "alias": "Annotator 1"},

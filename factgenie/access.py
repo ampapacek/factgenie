@@ -139,11 +139,20 @@ def visible_scope(v, campaigns, datasets):
 
 
 def can_see_real_ids(v, campaign_metadata):
-    """Logged in, or the campaign says `pseudonymize_annotators: false` (the default is to pseudonymize)."""
+    """Logged in, or the campaign says `pseudonymize_annotators: false`. The default depends on the mode: a human
+    campaign pseudonymizes, an LLM evaluation campaign shows its models."""
     if v.logged_in:
         return True
     config = campaign_metadata.get("config") or {}
-    return config.get("pseudonymize_annotators", True) is False
+    if "pseudonymize_annotators" in config:
+        return config["pseudonymize_annotators"] is False
+    return pseudonymize_default(campaign_metadata.get("mode")) is False
+
+
+def pseudonymize_default(mode):
+    """The `pseudonymize_annotators` default of a campaign mode; True for a mode without the key."""
+    default = campaign_config.KEYS["pseudonymize_annotators"].default_for(mode)
+    return default if isinstance(default, bool) else True
 
 
 def label_for(v, campaign_metadata, entry):

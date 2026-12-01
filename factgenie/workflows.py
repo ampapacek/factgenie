@@ -673,8 +673,8 @@ def set_campaign_hidden_from_regular_users(app, campaign_id, hidden):
 
 def set_campaign_pseudonymize_annotators(app, campaign_id, pseudonymize):
     campaign = load_campaign(app, campaign_id)
-    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
-        raise ValueError(f"Unknown human campaign {campaign_id}")
+    if campaign is None or campaign.metadata.get("mode") not in (CampaignMode.CROWDSOURCING, CampaignMode.LLM_EVAL):
+        raise ValueError(f"Unknown human or LLM evaluation campaign {campaign_id}")
     campaign.metadata["config"]["pseudonymize_annotators"] = bool(pseudonymize)
     campaign.update_metadata()
 

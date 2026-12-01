@@ -46,11 +46,11 @@ def setup(tmp_path, monkeypatch):
     )
     human.metadata["config"]["sliders"] = [{"label": "Quality"}]
     llm = make_campaign(tmp_path / "llm", [record(0, "model-x", [0])], mode="llm_eval")
-    llm.metadata["config"]["models"] = ["model-x"]
+    llm.metadata["config"].update(models=["model-x"], pseudonymize_annotators=True)
     judges = make_campaign(
         tmp_path / "judges", [record(0, "model-a", [0]), record(0, "model-b", [0, 1])], mode="llm_eval"
     )
-    judges.metadata["config"]["models"] = ["model-a", "model-b"]
+    judges.metadata["config"].update(models=["model-a", "model-b"], pseudonymize_annotators=True)
     campaigns = {"human": human, "llm": llm, "judges": judges}
     monkeypatch.setattr(utils, "load_dataset_config", lambda: DATASETS)
     monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
