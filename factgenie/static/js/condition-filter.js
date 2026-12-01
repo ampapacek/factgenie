@@ -7,13 +7,13 @@
 // filter.setSchema(schema);    // returns the conditions the new schema cannot hold; no onChange
 // filter.clear();              // one empty row; no onChange
 //
-// onChange(conditions) fires on edits by the user only. A choice field (and
-// the slider label) is a select of the schema's options plus "Other...", which
-// shows an input for a typed value. Match mode, apply, URL and persistence
-// belong to the page.
+// onChange(conditions) fires on edits by the user only. A choice field takes a
+// select of the schema's options with "is" and "is not", and a typed value with
+// the text ops (contains, regex, ...); the slider label is a select. Match mode,
+// apply, URL and persistence belong to the page.
 const ConditionFilter = (() => {
     const VALUELESS_OPS = ['missing', 'not_missing'];
-    const OTHER = '__other__';
+    const SELECT_OPS = ['eq', 'neq'];
     const NEW_GROUP = '__new__';
 
     function el(doc, tag, attrs = {}, children = []) {
@@ -46,11 +46,19 @@ const ConditionFilter = (() => {
         };
     }
 
+    const isChoice = field => field?.kind === 'choice' || field?.kind === 'state';
+    const known = (values, value) => (values || []).some(v => String(v.value ?? v) === value);
+    // Whether the value of a choice field is picked from its options (else typed).
+    const usesSelect = (field, op) => isChoice(field) && SELECT_OPS.includes(op);
+
     function isComplete(condition, field) {
         if (!field || !condition.op || !(field.ops || []).some(op => op.name === condition.op)) {
             return false;
         }
-        if (field.kind === 'number' && !condition.sliderLabel.trim()) {
+        if (field.kind === 'number' && !known(field.labels, condition.sliderLabel)) {
+            return false;
+        }
+        if (usesSelect(field, condition.op) && !known(field.options, condition.value)) {
             return false;
         }
         return VALUELESS_OPS.includes(condition.op) || condition.value.trim() !== '';
@@ -86,36 +94,19 @@ const ConditionFilter = (() => {
             }
         };
 
-        // A select of known values plus "Other..." and an input for a typed value.
-        function selectWithOther(className, values, placeholder, selected) {
-            const wrap = el(doc, 'div', { className: `condition-filter-choice ${className} d-flex flex-column gap-1` });
-            const select = el(doc, 'select', { className: 'form-select form-select-sm condition-filter-choice-select' });
+        // A select of known values; a value that is not among them is not kept.
+        function choiceSelect(className, values, placeholder, selected) {
+            const select = el(doc, 'select', { className: `form-select form-select-sm condition-filter-choice-select ${className}` });
             select.append(option(doc, '', placeholder));
             values.forEach(v => select.append(option(doc, v.value, v.label)));
-            select.append(option(doc, OTHER, 'Other...'));
-            const input = el(doc, 'input', {
-                className: 'form-control form-control-sm condition-filter-choice-input',
-                type: 'search',
-                placeholder: 'Type a value...',
-            });
-            const known = values.some(v => String(v.value) === selected);
-            select.value = known ? selected : selected ? OTHER : '';
-            input.value = known ? '' : selected;
-            const sync = () => {
-                input.hidden = select.value !== OTHER;
-            };
-            select.addEventListener('change', sync);
-            sync();
-            wrap.append(select, input);
-            return wrap;
+            select.value = values.some(v => String(v.value) === selected) ? selected : '';
+            return select;
         }
 
-        function choiceValue(wrap) {
-            if (!wrap) {
-                return '';
-            }
-            const select = wrap.querySelector('.condition-filter-choice-select');
-            return select.value === OTHER ? wrap.querySelector('.condition-filter-choice-input').value : select.value;
+        function textInput(value) {
+            const input = el(doc, 'input', { className: 'form-control form-control-sm condition-filter-text', type: 'search' });
+            input.value = value;
+            return input;
         }
 
         function usedGroups() {
@@ -162,13 +153,14 @@ const ConditionFilter = (() => {
                 opSelect.value = previousOp;
             }
 
+            row.dataset.valueOp = opSelect.value;
             const wrap = row.querySelector('.condition-filter-value');
             wrap.replaceChildren();
             if (!field) {
                 return;
             }
-            if (field.kind === 'choice' || field.kind === 'state') {
-                wrap.append(selectWithOther('condition-filter-value-choice', field.options || [], `Select ${field.label.toLowerCase()}...`, condition.value));
+            if (usesSelect(field, opSelect.value)) {
+                wrap.append(choiceSelect('condition-filter-value-choice', field.options || [], `Select ${field.label.toLowerCase()}...`, condition.value));
             } else if (field.kind === 'number') {
                 const labels = (field.labels || []).map(label => ({ value: label, label }));
                 const number = el(doc, 'input', {
@@ -177,11 +169,9 @@ const ConditionFilter = (() => {
                     step: 'any',
                 });
                 number.value = condition.value;
-                wrap.append(selectWithOther('condition-filter-slider-label', labels, 'Select slider...', condition.sliderLabel), number);
+                wrap.append(choiceSelect('condition-filter-slider-label', labels, 'Select slider...', condition.sliderLabel), number);
             } else {
-                const input = el(doc, 'input', { className: 'form-control form-control-sm condition-filter-text', type: 'search' });
-                input.value = condition.value;
-                wrap.append(input);
+                wrap.append(textInput(condition.value));
             }
             if (field.span) {
                 const group = el(doc, 'select', { className: 'form-select form-select-sm condition-filter-group', title: 'Span group' });
@@ -195,7 +185,7 @@ const ConditionFilter = (() => {
 
         function updateDisabled(row) {
             const valueless = VALUELESS_OPS.includes(row.querySelector('.condition-filter-op').value);
-            row.querySelectorAll('.condition-filter-text, .condition-filter-number, .condition-filter-value-choice select, .condition-filter-value-choice input').forEach(input => {
+            row.querySelectorAll('.condition-filter-text, .condition-filter-number, .condition-filter-value-choice').forEach(input => {
                 input.disabled = valueless;
             });
         }
@@ -212,11 +202,11 @@ const ConditionFilter = (() => {
             if (!field) {
                 return condition;
             }
-            if (field.kind === 'choice' || field.kind === 'state') {
-                condition.value = choiceValue(row.querySelector('.condition-filter-value-choice'));
+            if (usesSelect(field, condition.op)) {
+                condition.value = row.querySelector('.condition-filter-value-choice').value;
             } else if (field.kind === 'number') {
                 condition.value = row.querySelector('.condition-filter-number').value;
-                condition.sliderLabel = choiceValue(row.querySelector('.condition-filter-slider-label'));
+                condition.sliderLabel = row.querySelector('.condition-filter-slider-label').value;
             } else {
                 condition.value = row.querySelector('.condition-filter-text').value;
             }
@@ -256,6 +246,12 @@ const ConditionFilter = (() => {
                 changed();
             });
             opSelect.addEventListener('change', () => {
+                // a choice field between a select (is, is not) and a typed value: a key is no text, so the value goes
+                const field = fieldOf(fieldSelect.value);
+                if (usesSelect(field, row.dataset.valueOp) !== usesSelect(field, opSelect.value)) {
+                    renderControls(row, { ...normalize({}), op: opSelect.value, spanGroup: row.dataset.spanGroup || '' });
+                    refreshGroups();
+                }
                 updateDisabled(row);
                 changed();
             });
