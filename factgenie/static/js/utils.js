@@ -15,6 +15,11 @@ function addAnnotationSpanCategory(name, description, customColor, extra) {
     newCategory.data("extra", kept);
     fillCategoryPresets(newCategory, presets);
     annotationSpanCategories.append(newCategory);
+    if (presets && presets.length > 0) {
+        setPresetsSwitch(true);
+    } else {
+        showPresets(presetsEnabled());
+    }
 
     const colors = [
         '#9467bd', '#e377c2', '#e7298a', '#d62728',
@@ -195,7 +200,7 @@ function createAnnotationSpanCategoryElem(name, description) {
         <button type="button" class="btn btn-danger" onclick="deleteSpanCategory(this);">x</button>
         </div>
         </div>
-        <div class="ms-2">
+        <div class="ms-2 preset-line">
         <button type="button" class="btn btn-link btn-sm p-0 preset-toggle" onclick="togglePresets(this);">Reason presets (<span class="preset-count">0</span>)</button>
         <small class="text-muted ms-2 preset-hint d-none"></small>
         </div>
@@ -304,6 +309,47 @@ function copyPresetsToAllCategories(button) {
     });
 }
 
+// The switch above the categories: off hides the presets of every category.
+// A form without the switch shows them.
+function presetsEnabled() {
+    const box = $("#reasonPresetsSwitch");
+    return box.length === 0 || box.is(":checked");
+}
+
+function showPresets(on) {
+    const categories = $("#annotation-span-categories");
+    categories.find(".preset-line").toggleClass("d-none", !on);
+    if (!on) categories.find(".category-presets").addClass("d-none");
+}
+
+// Sets the switch without asking, e.g. when a config is loaded.
+function setPresetsSwitch(on) {
+    $("#reasonPresetsSwitch").prop("checked", on);
+    showPresets(presetsEnabled());
+}
+
+// Switching off removes the presets (after asking when some category has any),
+// so that no hidden presets reach the config.
+function onPresetsSwitch() {
+    if (presetsEnabled()) {
+        showPresets(true);
+        return;
+    }
+    const withPresets = $("#annotation-span-categories").children(".span-category").filter(function () {
+        return getCategoryPresets($(this)).length > 0;
+    });
+    if (withPresets.length > 0 && !confirm(`Remove the reason presets of ${withPresets.length} ${withPresets.length === 1 ? "category" : "categories"}?`)) {
+        $("#reasonPresetsSwitch").prop("checked", true);
+        return;
+    }
+    $("#annotation-span-categories").children(".span-category").each(function () {
+        fillCategoryPresets($(this), []);
+    });
+    showPresets(false);
+}
+
+$(document).on("change", "#reasonPresetsSwitch", onPresetsSwitch);
+
 // Whether the campaign asks for reasons, which presets belong to.
 function reasonsAsked() {
     if (mode == "crowdsourcing") return $("#annotateReason").is(":checked");
@@ -390,7 +436,7 @@ function getAnnotationSpanCategories() {
         const description = $(this).find("input[name='annotationSpanCategoryDescription']").val();
         const { reason_presets: _stale, ...extra } = $(this).data("extra") || {};
         const category = { ...extra, name: name, color: color, description: description };
-        const presets = getCategoryPresets($(this));
+        const presets = presetsEnabled() ? getCategoryPresets($(this)) : [];
         if (presets.length > 0) category.reason_presets = presets;
         annotationSpanCategories.push(category);
     });

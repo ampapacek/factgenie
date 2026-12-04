@@ -5,15 +5,16 @@
 // Usage: node tests/js/test_preset_editor.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const EXPOSE = ['addAnnotationSpanCategory', 'getAnnotationSpanCategories', 'copyPresetsToAllCategories', 'addPresetRow', 'deletePresetRow', 'deleteSpanCategory', 'togglePresets'];
+const EXPOSE = ['setPresetsSwitch', 'addAnnotationSpanCategory', 'getAnnotationSpanCategories', 'copyPresetsToAllCategories', 'addPresetRow', 'deletePresetRow', 'deleteSpanCategory', 'togglePresets'];
 
-function formWindow(mode, extraScripts = []) {
+function formWindow(mode, extraScripts = [], withSwitch = false) {
     return createWindow(['utils.js', ...extraScripts], EXPOSE.concat(extraScripts.length ? ['buildDefaultPrompt'] : []), (w) => {
         w.mode = mode;
         w.default_prompts = { llm_eval: 'Categories:\n{error_list}\nEnd' };
         w.document.body.innerHTML = `
           <input type="checkbox" id="annotateReason" checked>
           <input type="checkbox" id="annotation-field-reason" checked>
+          ${withSwitch ? '<input type="checkbox" id="reasonPresetsSwitch">' : ''}
           <div id="annotation-span-categories"></div>`;
         w.Huebee = class {
             constructor(element) {
@@ -135,6 +136,47 @@ test('crowdsourcing: the help speaks of the annotator, not of judges', () => {
     load(cs, CATEGORIES);
     const help = category(cs, 0).find('.preset-help').text();
     assertEqual([help.includes('annotator'), help.includes('judge')], [true, false], 'help');
+});
+
+const sw = formWindow('crowdsourcing', [], true);
+const swBox = () => sw.$('#reasonPresetsSwitch');
+const lineHidden = (i) => category(sw, i).find('.preset-line').hasClass('d-none');
+
+test('switch: off by default hides the presets of new categories', () => {
+    load(sw, [CATEGORIES[1]]);
+    assertEqual([swBox().is(':checked'), lineHidden(0)], [false, true], 'off and hidden');
+    swBox().prop('checked', true).trigger('change');
+    assertEqual(lineHidden(0), false, 'shown when switched on');
+    sw.addAnnotationSpanCategory('New', '', null, {});
+    assertEqual(lineHidden(1), false, 'a new category follows the switch');
+});
+
+test('switch: a loaded category with presets switches it on', () => {
+    sw.setPresetsSwitch(false);
+    load(sw, CATEGORIES);
+    assertEqual([swBox().is(':checked'), lineHidden(0), lineHidden(1)], [true, false, false], 'on');
+});
+
+test('switch: off asks, cancel keeps the presets, OK removes them', () => {
+    load(sw, CATEGORIES);
+    let question = '';
+    sw.confirm = (text) => { question = text; return false; };
+    swBox().prop('checked', false).trigger('change');
+    assertEqual(question, 'Remove the reason presets of 1 category?', 'question');
+    assertEqual([swBox().is(':checked'), sw.getAnnotationSpanCategories()[0].reason_presets], [true, PRESETS], 'kept');
+    sw.confirm = () => true;
+    swBox().prop('checked', false).trigger('change');
+    assertEqual(sw.getAnnotationSpanCategories().map(c => 'reason_presets' in c), [false, false], 'removed');
+    assertEqual([lineHidden(0), category(sw, 0).find('.category-presets').hasClass('d-none')], [true, true], 'hidden');
+});
+
+test('switch: off without presets does not ask', () => {
+    load(sw, [CATEGORIES[1]]);
+    swBox().prop('checked', true).trigger('change');
+    let asked = false;
+    sw.confirm = () => { asked = true; return true; };
+    swBox().prop('checked', false).trigger('change');
+    assertEqual([asked, lineHidden(0)], [false, true], 'no question, hidden');
 });
 
 const llm = formWindow('llm_eval', ['campaigns.js']);

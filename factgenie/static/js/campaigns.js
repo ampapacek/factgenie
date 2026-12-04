@@ -851,6 +851,7 @@ function updateCrowdsourcingConfig() {
         $("#annotationView").val("rendered");
         $("#viewSwitch").val("readonly");
         $("#annotation-span-categories").empty();
+        setPresetsSwitch(false);
         $("#flags").empty();
         $("#options").empty();
         $("#sliders").empty();
@@ -897,6 +898,7 @@ function updateCrowdsourcingConfig() {
     $("#annotationView").val(cfg.annotation_view ?? "rendered");
     $("#viewSwitch").val(cfg.view_switch ?? "readonly");
     $("#annotation-span-categories").empty();
+    setPresetsSwitch(false);
 
     annotationSpanCategories.forEach((annotationSpanCategory) => {
         addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color, annotationSpanCategory);
@@ -952,6 +954,7 @@ function updateLLMMetricConfig() {
         $("#api-url").val("");
         $("#model-arguments").empty();
         $("#annotation-span-categories").empty();
+        setPresetsSwitch(false);
         $("#extra-arguments").empty();
         $("#annotationOverlapAllowed").prop("checked", false);
         updatePromptPlaceholder();
@@ -1046,7 +1049,10 @@ function fillLLMForm(cfg, partial) {
     if (mode == "llm_eval") {
         const annotationSpanCategories = cfg.annotation_span_categories || [];
         const annotation_granularity = cfg.annotation_granularity || "words";
-        if (has("annotation_span_categories")) $("#annotation-span-categories").empty();
+        if (has("annotation_span_categories")) {
+            $("#annotation-span-categories").empty();
+            setPresetsSwitch(false);  // a loaded category with presets switches it on again
+        }
         if (has("annotation_granularity")) $("#annotationGranularity").val(annotation_granularity);
         if (has("span_matching")) $("#spanMatching").val(cfg.span_matching || "exact");
 
