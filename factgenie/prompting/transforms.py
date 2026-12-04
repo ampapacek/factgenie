@@ -647,16 +647,20 @@ class ParseAnnotations(Transform):
             matched_text = text[match.start : match.end] if match else ""
 
             if not self.annotation_overlap_allowed and match:
-                # check if the annotation overlaps with any other annotation
+                # a span that overlaps one already kept is dropped: the first span of the answer wins
+                overlapping = None
                 for other_annotation in annotation_list:
                     other_start = other_annotation["start"]
                     other_end = other_start + len(other_annotation["text"])
 
                     if match.start < other_end and match.end > other_start:
-                        logger.warning(
-                            f"❌ Span OVERLAP: {matched_text} ({match.start}:{match.end}) overlaps with {other_annotation['text']} ({other_start}:{other_end})"
-                        )
-                        continue
+                        overlapping = other_annotation
+                        break
+                if overlapping is not None:
+                    logger.warning(
+                        f"❌ Span OVERLAP: {matched_text} ({match.start}:{match.end}) overlaps with {overlapping['text']} ({other_start}:{other_end})"
+                    )
+                    continue
 
             if start_pos == -1:
                 logger.warning(f'❌ Span NOT FOUND: "{annotated_span}"')
