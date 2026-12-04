@@ -130,3 +130,19 @@ def test_load_fills_defaults_and_leaves_the_file_alone(tmp_campaign):
     assert campaign.metadata["config"]["save_mod"] == "x"
     with open(metadata_path) as f:
         assert "prompt_strat" not in json.load(f)["config"]
+
+
+@pytest.mark.parametrize("mode, form", [("crowdsourcing", FORM_C), ("llm_eval", FORM_E)])
+def test_save_config_keeps_reason_presets_from_the_form(client, monkeypatch, mode, form):
+    saved = {}
+    monkeypatch.setattr(utils, "save_config", lambda filename, config, mode: saved.update(config=config))
+    presets = [
+        {"label": "Minor", "group": "Severity"},
+        {"label": "Major", "code": "Big", "group": "Severity"},
+        {"label": "Other"},
+    ]
+    form = copy.deepcopy(form)
+    form["annotationSpanCategories"][0]["reason_presets"] = presets
+    answer = client.post("/save_config", json={"filename": "tmp.yaml", "mode": mode, "config": form}).get_json()
+    assert answer["success"] is True
+    assert saved["config"]["annotation_span_categories"][0]["reason_presets"] == presets
