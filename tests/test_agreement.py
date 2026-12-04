@@ -134,3 +134,28 @@ def test_gamma_is_left_out_without_the_package(tables_of, monkeypatch):
     tables = tables_of([record(0, "a", [0]), record(0, "b", [0])])
     assert agreement.agreement(tables, CATEGORIES)["gamma"] is False
     assert agreement.gamma_scores(tables, CATEGORIES) is None
+
+
+def test_by_pair_matrix(tables_of, monkeypatch):
+    monkeypatch.setattr(agreement, "gamma_available", lambda: False)
+    # a-b agree on output 0, a-c disagree on output 1, b-c share nothing
+    records = [record(0, "a", [0], sliders=sliders(Q=1, P=2)), record(0, "b", [0], sliders=sliders(Q=3, P=2))]
+    records += [record(1, "a", [0], sliders=sliders(Q=5)), record(1, "c", [1], sliders=sliders(Q=5))]
+    tables = tables_of(records)
+    a, b, c = keys_of(tables)
+    matrix = agreement.agreement(tables, CATEGORIES)["matrix"]
+    assert matrix["raters"] == [a, b, c]
+    assert matrix["shared"] == {a: {b: 1, c: 1}, b: {a: 1}, c: {a: 1}}
+    measures = {m["id"]: m for m in matrix["measures"]}
+    assert "gamma" not in measures  # left out without the package
+
+    f1 = measures["f1"]
+    assert f1["cells"][a] == {b: 1.0, c: 0.0} and f1["cells"][b] == {a: 1.0}  # both ways, no cell without overlap
+    assert f1["mean"] == {a: 0.5, b: 1.0, c: 0.0}
+
+    (q,) = [m for m in matrix["measures"] if m["label"] == "Q"]
+    assert q["cells"][a] == {b: 2.0, c: 0.0} and q["second"][a] == {b: None, c: None}
+    assert q["shade"][a][c] == 1.0 and q["shade"][a][b] == 0.0  # a smaller difference is greener
+    # all sliders: a-b average Q (2.0) and P (0.0); a-c has only Q
+    assert measures["sliders-all"]["cells"][a] == {b: 1.0, c: 0.0}
+    assert [m["group"] for m in matrix["measures"]][:2] == ["Spans", "Spans"]
