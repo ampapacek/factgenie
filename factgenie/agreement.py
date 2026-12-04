@@ -228,6 +228,47 @@ def _slider_agreement(submissions, pairs, slider_order):
     return {"average": average, "pairs": rows}
 
 
+def _matrix(pairs, spans, sliders, categories):
+    """The By pair view: one rater-by-rater matrix per measure. `cells[a][b]` is the value of the pair (both ways),
+    `shade[a][b]` 0..1 how good it is (for the colour), `mean[a]` the average of `a` with the others. Gamma has no
+    values here (`lazy`): the page fills them in when `gamma_scores` answers."""
+    raters = sorted({r for a, b, _ in pairs for r in (a, b)}, key=_rater_order)
+    shared = {r: {} for r in raters}
+    for a, b, units in pairs:
+        shared[a][b] = shared[b][a] = len(units)
+
+    measures = []
+
+    def add(measure_id, label, values, lower_is_better=False, lazy=False):
+        cells = {r: {} for r in raters}
+        for (a, b), value in values.items():
+            cells[a][b] = cells[b][a] = value
+        defined = [v for v in values.values() if v is not None]
+        top = max(defined, default=0) or 1
+        shade = {
+            a: {b: (1 - v / top if lower_is_better else max(0.0, v)) for b, v in row.items() if v is not None}
+            for a, row in cells.items()
+        }
+        mean = {a: _mean(row.values()) for a, row in cells.items()}
+        measures.append({"id": measure_id, "label": label, "cells": cells, "shade": shade, "mean": mean, "lazy": lazy})
+
+    if spans:
+        add("f1", "Spans: F1, same category", {(r["a"], r["b"]): r["f1"] for r in spans["pairs"]})
+        add("f1_any", "Spans: F1, any category", {(r["a"], r["b"]): r["f1_any"] for r in spans["pairs"]})
+        add("gamma", "Spans: gamma (γ)", {}, lazy=True)
+        for c, category in enumerate(categories):
+            name = category.get("name", c) if isinstance(category, dict) else c
+            add(f"cat-{c}", f"Spans: F1 of {name}", {(r["a"], r["b"]): r["categories"][c] for r in spans["pairs"]})
+    if sliders:
+        for row in sliders["average"]:
+            label = row["label"]
+            of_label = [r for r in sliders["pairs"] if r["label"] == label]
+            index = len(measures)
+            add(f"mad-{index}", f"{label}: mean abs. difference", {(r["a"], r["b"]): r["mad"] for r in of_label}, True)
+            add(f"r-{index}", f"{label}: correlation", {(r["a"], r["b"]): r["r"] for r in of_label})
+    return {"raters": raters, "shared": shared, "measures": measures}
+
+
 def _selected_pairs(tables, selected_keys):
     """`(reason, tables, pairs)`: why there is nothing to compare (None if there is), the tables of the selected
     annotators and their pairs with shared outputs. The campaign is checked before the selection."""
@@ -263,14 +304,20 @@ def agreement(tables, categories, selected_keys=None, slider_order=()):
     spans = _span_agreement(tables, categories, pairs)
     if all(r["f1"] is None and r["f1_any"] is None for r in spans["pairs"]):
         spans = None
+    sliders = _slider_agreement(tables.submissions, pairs, slider_order)
+    has_gamma = spans is not None and gamma_available()
+    matrix = _matrix(pairs, spans, sliders, categories)
+    if not has_gamma:
+        matrix["measures"] = [m for m in matrix["measures"] if m["id"] != "gamma"]
     return {
         "reason": None,
         "raters": len({r for a, b, _ in pairs for r in (a, b)}),
         "shared_outputs": len({unit for _, _, shared in pairs for unit in shared}),
         "pairs": len(pairs),
-        "gamma": spans is not None and gamma_available(),
+        "gamma": has_gamma,
         "spans": spans,
-        "sliders": _slider_agreement(tables.submissions, pairs, slider_order),
+        "sliders": sliders,
+        "matrix": matrix,
     }
 
 
