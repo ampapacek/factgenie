@@ -210,11 +210,12 @@ function createAnnotationSpanCategoryElem(name, description) {
         <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addPresetRow(this);">+</button>
         <button type="button" class="btn btn-outline-secondary btn-sm ms-1" onclick="copyPresetsToAllCategories(this);">Copy to all categories</button>
         </div>
-        <small class="form-text text-muted">Buttons the annotator can toggle in the reason dialog; LLM judges get the codes.
-        Presets with the same group exclude each other. The code is what records store; it defaults to the label.</small>
+        <small class="form-text text-muted preset-help"></small>
         </div>
         </div>
     `);
+    const use = mode == "llm_eval" ? "Codes the judge can attach to a span, next to its reason." : "Buttons the annotator can toggle in the reason dialog.";
+    newCategory.find(".preset-help").text(`${use} Presets with the same group exclude each other. The code is what records store; it defaults to the label.`);
     // set as values, not in the markup: a quote, < or & in the text would break the row
     newCategory.find("input[name='annotationSpanCategoryName']").val(name);
     newCategory.find("input[name='annotationSpanCategoryDescription']").val(description);
@@ -224,9 +225,9 @@ function createAnnotationSpanCategoryElem(name, description) {
 function createPresetRowElem(preset) {
     const row = $(`
         <div class="row mt-1 preset-row">
-        <div class="col-4"><input type="text" class="form-control form-control-sm" name="presetLabel" placeholder="e.g. In the top 10"></div>
+        <div class="col-4"><input type="text" class="form-control form-control-sm" name="presetLabel" placeholder="e.g. Minor"></div>
         <div class="col-3"><input type="text" class="form-control form-control-sm" name="presetCode" placeholder="= label"></div>
-        <div class="col-3"><input type="text" class="form-control form-control-sm" name="presetGroup" placeholder="e.g. Top10"></div>
+        <div class="col-3"><input type="text" class="form-control form-control-sm" name="presetGroup" placeholder="e.g. Severity"></div>
         <div class="col-1"><button type="button" class="btn btn-danger btn-sm" onclick="deletePresetRow(this);">x</button></div>
         </div>
     `);

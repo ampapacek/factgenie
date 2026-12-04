@@ -131,6 +131,12 @@ test('crowdsourcing: the note shows when reasons are off and a category has pres
     assertEqual(hint(0).hasClass('d-none'), true, 'hidden again');
 });
 
+test('crowdsourcing: the help speaks of the annotator, not of judges', () => {
+    load(cs, CATEGORIES);
+    const help = category(cs, 0).find('.preset-help').text();
+    assertEqual([help.includes('annotator'), help.includes('judge')], [true, false], 'help');
+});
+
 const llm = formWindow('llm_eval', ['campaigns.js']);
 
 test('llm_eval: the note follows the reason field, and the prompt lists presets added in the form', () => {
@@ -142,6 +148,8 @@ test('llm_eval: the note follows the reason field, and the prompt lists presets 
     llm.$('#annotation-field-reason').prop('checked', false).trigger('change');
     const hint = category(llm, 0).find('.preset-hint');
     assertEqual([hint.hasClass('d-none'), hint.text()], [false, 'Not used: the reason field is off.'], 'note');
+    const help = category(llm, 0).find('.preset-help').text();
+    assertEqual([help.includes('judge'), help.includes('annotator')], [true, false], 'help');
 });
 
 finish();
