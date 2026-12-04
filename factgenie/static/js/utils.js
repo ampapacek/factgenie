@@ -2,8 +2,8 @@ const datasets = window.datasets;
 const url_prefix = window.url_prefix;
 const mode = window.mode;
 
-// `extra`: a loaded category; its keys without a form field (e.g.
-// reason_presets) are kept on the row and sent back with the form.
+// `extra`: a loaded category; its reason presets fill the preset rows, its other
+// keys without a form field are kept on the element and sent back with the form.
 function addAnnotationSpanCategory(name, description, customColor, extra) {
     const annotationSpanCategories = $("#annotation-span-categories");
 
@@ -11,8 +11,9 @@ function addAnnotationSpanCategory(name, description, customColor, extra) {
     description = description || "";
 
     const newCategory = createAnnotationSpanCategoryElem(name, description);
-    const { name: _name, description: _description, color: _color, ...kept } = extra || {};
+    const { name: _name, description: _description, color: _color, reason_presets: presets, ...kept } = extra || {};
     newCategory.data("extra", kept);
+    fillCategoryPresets(newCategory, presets);
     annotationSpanCategories.append(newCategory);
 
     const colors = [
@@ -36,6 +37,7 @@ function addAnnotationSpanCategory(name, description, customColor, extra) {
         const randomColor = colors[Math.floor(Math.random() * colors.length)];
         hueb.setColor(randomColor);
     }
+    updatePresetHints();
 }
 
 function addModelArgument() {
@@ -174,9 +176,12 @@ function createArgElem(key, value) {
     `);
     return newArg;
 }
+// A category of the form: its row (name, colour, description) and below it the
+// reason presets, folded under a "Reason presets (n)" toggle.
 function createAnnotationSpanCategoryElem(name, description) {
     const newCategory = $(`
-        <div class="row mt-1">
+        <div class="span-category mt-1">
+        <div class="row">
         <div class="col-3">
         <input type="text" class="form-control" name="annotationSpanCategoryName" placeholder="Category name">
         </div>
@@ -187,7 +192,26 @@ function createAnnotationSpanCategoryElem(name, description) {
         <input type="text" class="form-control" name="annotationSpanCategoryDescription" placeholder="Description">
         </div>
         <div class="col-1">
-        <button type="button" class="btn btn-danger" onclick="deleteRow(this);">x</button>
+        <button type="button" class="btn btn-danger" onclick="deleteSpanCategory(this);">x</button>
+        </div>
+        </div>
+        <div class="ms-2">
+        <button type="button" class="btn btn-link btn-sm p-0 preset-toggle" onclick="togglePresets(this);">Reason presets (<span class="preset-count">0</span>)</button>
+        <small class="text-muted ms-2 preset-hint d-none"></small>
+        </div>
+        <div class="category-presets ms-4 mb-2 d-none">
+        <div class="row">
+        <div class="col-4"><label class="form-label small mb-0">Label</label></div>
+        <div class="col-3"><label class="form-label small mb-0">Code (optional)</label></div>
+        <div class="col-3"><label class="form-label small mb-0">Group (optional)</label></div>
+        </div>
+        <div class="preset-rows"></div>
+        <div class="mt-1">
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addPresetRow(this);">+</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm ms-1" onclick="copyPresetsToAllCategories(this);">Copy to all categories</button>
+        </div>
+        <small class="form-text text-muted">Buttons the annotator can toggle in the reason dialog; LLM judges get the codes.
+        Presets with the same group exclude each other. The code is what records store; it defaults to the label.</small>
         </div>
         </div>
     `);
@@ -196,6 +220,113 @@ function createAnnotationSpanCategoryElem(name, description) {
     newCategory.find("input[name='annotationSpanCategoryDescription']").val(description);
     return newCategory;
 }
+
+function createPresetRowElem(preset) {
+    const row = $(`
+        <div class="row mt-1 preset-row">
+        <div class="col-4"><input type="text" class="form-control form-control-sm" name="presetLabel" placeholder="e.g. In the top 10"></div>
+        <div class="col-3"><input type="text" class="form-control form-control-sm" name="presetCode" placeholder="= label"></div>
+        <div class="col-3"><input type="text" class="form-control form-control-sm" name="presetGroup" placeholder="e.g. Top10"></div>
+        <div class="col-1"><button type="button" class="btn btn-danger btn-sm" onclick="deletePresetRow(this);">x</button></div>
+        </div>
+    `);
+    row.find("[name=presetLabel]").val(preset.label || "");
+    row.find("[name=presetCode]").val(preset.code || "");
+    row.find("[name=presetGroup]").val(preset.group || "");
+    return row;
+}
+
+// Replaces the preset rows of a category element.
+function fillCategoryPresets(category, presets) {
+    const rows = category.find(".preset-rows").empty();
+    (presets || []).forEach(preset => rows.append(createPresetRowElem(preset)));
+    updatePresetCount(category);
+}
+
+// The presets of a category element as the config stores them: rows without a
+// label are left out, `code` and `group` only when given.
+function getCategoryPresets(category) {
+    const presets = [];
+    category.find(".preset-row").each(function () {
+        const val = (name) => ($(this).find(`[name=${name}]`).val() || "").trim();
+        if (val("presetLabel") === "") {
+            return;
+        }
+        const preset = { label: val("presetLabel") };
+        if (val("presetCode") !== "") preset.code = val("presetCode");
+        if (val("presetGroup") !== "") preset.group = val("presetGroup");
+        presets.push(preset);
+    });
+    return presets;
+}
+
+function deleteSpanCategory(button) {
+    $(button).closest(".span-category").remove();
+}
+
+function togglePresets(button) {
+    $(button).closest(".span-category").find(".category-presets").toggleClass("d-none");
+}
+
+function addPresetRow(button) {
+    const category = $(button).closest(".span-category");
+    category.find(".preset-rows").append(createPresetRowElem({}));
+    updatePresetCount(category);
+}
+
+function deletePresetRow(button) {
+    const category = $(button).closest(".span-category");
+    $(button).closest(".preset-row").remove();
+    updatePresetCount(category);
+}
+
+function updatePresetCount(category) {
+    category.find(".preset-count").text(getCategoryPresets(category).length);
+    updatePresetHints();
+}
+
+// Copies the presets of the button's category to every other category, replacing
+// theirs; asks first when that would change presets another category already has.
+function copyPresetsToAllCategories(button) {
+    const source = $(button).closest(".span-category");
+    const presets = getCategoryPresets(source);
+    const others = $("#annotation-span-categories").children(".span-category").not(source);
+    const changed = others.filter(function () {
+        const own = getCategoryPresets($(this));
+        return own.length > 0 && JSON.stringify(own) !== JSON.stringify(presets);
+    }).length;
+    if (changed > 0 && !confirm(`Replace the presets of ${changed} other ${changed === 1 ? "category" : "categories"}?`)) {
+        return;
+    }
+    others.each(function () {
+        fillCategoryPresets($(this), presets);
+    });
+}
+
+// Whether the campaign asks for reasons, which presets belong to.
+function reasonsAsked() {
+    if (mode == "crowdsourcing") return $("#annotateReason").is(":checked");
+    if (mode == "llm_eval") return $("#annotation-field-reason").is(":checked");
+    return true;
+}
+
+// A grey note next to the presets of each category that has some while reasons are off.
+function updatePresetHints() {
+    const asked = reasonsAsked();
+    const text = mode == "llm_eval" ? "Not used: the reason field is off." : "Not used: Collect annotation reasons is off.";
+    $("#annotation-span-categories").children(".span-category").each(function () {
+        const show = !asked && getCategoryPresets($(this)).length > 0;
+        $(this).find(".preset-hint").text(text).toggleClass("d-none", !show);
+    });
+}
+
+$(document).on("input", ".category-presets input[name=presetLabel]", function () {
+    updatePresetCount($(this).closest(".span-category"));
+});
+
+$(document).on("change", "#annotateReason, #annotation-field-reason", function () {
+    updatePresetHints();
+});
 
 
 function detailFormatter(index, row) {
@@ -256,7 +387,11 @@ function getAnnotationSpanCategories() {
         const name = $(this).find("input[name='annotationSpanCategoryName']").val();
         const color = $(this).find("a[name='annotationSpanCategoryColor']").css('background-color');
         const description = $(this).find("input[name='annotationSpanCategoryDescription']").val();
-        annotationSpanCategories.push({ ...($(this).data("extra") || {}), name: name, color: color, description: description });
+        const { reason_presets: _stale, ...extra } = $(this).data("extra") || {};
+        const category = { ...extra, name: name, color: color, description: description };
+        const presets = getCategoryPresets($(this));
+        if (presets.length > 0) category.reason_presets = presets;
+        annotationSpanCategories.push(category);
     });
     return annotationSpanCategories;
 }

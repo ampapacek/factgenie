@@ -590,7 +590,8 @@ function initPromptHelp() {
     if (mode != "llm_eval") return;
     const container = document.getElementById("annotation-span-categories");
     if (container) {
-        new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true });
+        // preset rows are added and removed inside the category elements
+        new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true, subtree: true });
         $(container).on("input", updatePromptPlaceholder);
     }
     $("#annotation-field-reason").on("change", updatePromptPlaceholder);
@@ -1059,6 +1060,7 @@ function fillLLMForm(cfg, partial) {
         $("#start-with").val(start_with);
     }
 
+    updatePresetHints();  // the reason checkbox may have changed without its change event
     updatePromptPlaceholder();
     scheduleOpenRouterValidation();
 }
