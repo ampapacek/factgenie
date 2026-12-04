@@ -316,40 +316,6 @@
           </tbody>
         </table>
 
-        <details class="mt-2" id="agreement-span-pairs">
-          <summary>By pair ({{ ag.spans.pairs | length }})</summary>
-          <div class="table-responsive mt-2">
-            <table class="table table-bordered table-sm">
-              <thead>
-                <tr>
-                  <th>{{ who | capitalize }}</th><th>{{ who | capitalize }}</th>
-                  <th class="text-end">Shared outputs</th>
-                  <th class="text-end">F1, same</th><th class="text-end">F1, any</th>
-                  {% if ag.gamma %}<th class="text-end">γ</th>{% endif %}
-                  {% for category in campaign.metadata.config.annotation_span_categories %}
-                  <th class="text-end"><span class="badge" style="background-color: {{ category.color }}; color: rgb(253, 253, 253);">{{
-                      category.name }}</span></th>
-                  {% endfor %}
-                </tr>
-              </thead>
-              <tbody>
-                {% for pair in ag.spans.pairs %}
-                <tr>
-                  <td>{{ rater(pair.a) }}</td><td>{{ rater(pair.b) }}</td>
-                  <td class="text-end">{{ pair.shared }}</td>
-                  <td class="text-end">{{ num(pair.f1, no_f1) }}</td>
-                  <td class="text-end">{{ num(pair.f1_any, no_f1) }}</td>
-                  {% if ag.gamma %}<td class="text-end agreement-gamma-cell" data-a="{{ pair.a }}" data-b="{{ pair.b }}"><span
-                      class="text-muted">…</span></td>{% endif %}
-                  {% for category in campaign.metadata.config.annotation_span_categories %}
-                  <td class="text-end">{{ num(pair.categories[loop.index0], no_f1) }}</td>
-                  {% endfor %}
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </details>
         {% elif ag.sliders %}
         <p class="text-muted">No spans on the shared outputs.</p>
         {% endif %}
@@ -378,29 +344,50 @@
           </tbody>
         </table>
 
-        <details class="mt-2" id="agreement-slider-pairs">
-          <summary>By pair ({{ ag.sliders.pairs | length }} rows)</summary>
-          <div class="table-responsive mt-2">
-            <table class="table table-bordered table-sm w-auto">
-              <thead>
-                <tr>
-                  <th>{{ who | capitalize }}</th><th>{{ who | capitalize }}</th><th>Slider</th>
-                  <th class="text-end">Shared values</th><th class="text-end">Mean abs. difference</th>
-                  <th class="text-end">Correlation</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for row in ag.sliders.pairs %}
-                <tr>
-                  <td>{{ rater(row.a) }}</td><td>{{ rater(row.b) }}</td><td>{{ row.label }}</td>
-                  <td class="text-end">{{ row.shared }}</td><td class="text-end">{{ row.mad }}</td>
-                  <td class="text-end">{{ num(row.r, no_r) }}</td>
-                </tr>
+        {% endif %}
+
+        {% if ag.pairs > 1 and ag.matrix.measures %}
+        <h5 class="mt-5">By pair</h5>
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <label for="agreement-matrix-measure" class="form-label mb-0">Measure</label>
+          <select class="form-select form-select-sm w-auto" id="agreement-matrix-measure">
+            {% for m in ag.matrix.measures %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
+          </select>
+          <small class="text-muted">Darker is better agreement. Hover a cell for the shared outputs.</small>
+        </div>
+        {% for m in ag.matrix.measures %}
+        <div class="table-responsive agreement-matrix" id="agreement-matrix-{{ m.id }}" {% if not loop.first
+          %}style="display: none" {% endif %}>
+          <table class="table table-bordered table-sm w-auto text-center">
+            <thead>
+              <tr>
+                <th></th>
+                {% for b in ag.matrix.raters %}<th>{{ rater(b) }}</th>{% endfor %}
+                <th class="border-start border-2" title="The average of this {{ who }} with the others">Average</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for a in ag.matrix.raters %}
+              <tr>
+                <th class="text-start">{{ rater(a) }}</th>
+                {% for b in ag.matrix.raters %}
+                {% if a == b %}<td class="bg-body-secondary"></td>
+                {% elif b not in ag.matrix.shared[a] %}<td class="text-muted" title="No shared output">·</td>
+                {% elif m.lazy %}<td class="agreement-gamma-cell" data-a="{{ a }}" data-b="{{ b }}"
+                  title="{{ ag.matrix.shared[a][b] }} shared outputs"><span class="text-muted">…</span></td>
+                {% else %}<td title="{{ ag.matrix.shared[a][b] }} shared outputs" {% if b in m.shade[a]
+                  %}style="background-color: rgba(25, 135, 84, {{ (m.shade[a][b] * 0.6) | round(2) }})" {% endif %}>{{
+                  num(m.cells[a][b], no_f1 if m.id.startswith('f1') or m.id.startswith('cat') else no_r) }}</td>
+                {% endif %}
                 {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </details>
+                <td class="border-start border-2 {% if m.lazy %}agreement-gamma-mean{% endif %}" data-key="{{ a }}">{{
+                  num(m.mean[a], 'No defined value with the others') if not m.lazy else '…' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endfor %}
         {% endif %}
 
         {% if not ag.spans and not ag.sliders %}
