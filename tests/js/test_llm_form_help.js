@@ -9,6 +9,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['buildDefaultPrompt',
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: 'Categories:\n{error_list}\nEnd' };
     w.document.body.innerHTML = `
+      <input type="checkbox" id="annotation-field-reason" checked>
       <div id="annotation-span-categories"></div>
       <textarea id="prompt-template"></textarea>
       <textarea id="system-message"></textarea>
@@ -21,8 +22,10 @@ window.alert = () => {};
 $("#use-default").on("click", () => window.prefillPrompt());
 window.confirm = () => true;
 
-function addCategory(name, description) {
-    $("#annotation-span-categories").append(window.createAnnotationSpanCategoryElem(name, description));
+function addCategory(name, description, extra) {
+    const row = window.createAnnotationSpanCategoryElem(name, description);
+    if (extra) row.data("extra", extra);
+    $("#annotation-span-categories").append(row);
 }
 function tick() {
     return new Promise(resolve => setTimeout(resolve, 0));
@@ -87,6 +90,39 @@ function press(key) {
         $("#use-default").trigger('click');
         assertEqual(asked, 2, 'no confirm for an empty field');
         assertEqual($("#prompt-template").val(), placeholder(), 'filled');
+    });
+
+    test('categories with presets list their codes and the note on codes, when reasons are asked', () => {
+        $("#annotation-span-categories").empty();
+        addCategory('Plain', 'no presets');
+        addCategory('Coded', 'with presets', {
+            reason_presets: [
+                { label: 'A', group: 'g' },
+                { label: 'Long label', code: 'B', group: 'g' },
+                { label: 'C' },
+            ],
+        });
+        const prompt = window.buildDefaultPrompt();
+        const lines = prompt.split('\n');
+        assertEqual(lines.slice(0, 6), [
+            'Categories:',
+            '0: Plain (no presets)',
+            '1: Coded (with presets)',
+            '   - A [group g]',
+            '   - B (Long label) [group g]',
+            '   - C',
+        ], 'category lines');
+        assertEqual(lines[6], '', 'empty line before the note');
+        assertEqual(lines[7].startsWith('Each annotation may also contain a field "reason_presets"'), true, 'note');
+        assertEqual(lines[8], 'End', 'end of the template');
+    });
+
+    test('without reasons the prompt has no codes, and the placeholder follows the checkbox', () => {
+        $("#annotation-field-reason").prop('checked', false).trigger('change');
+        assertEqual(window.buildDefaultPrompt(), 'Categories:\n0: Plain (no presets)\n1: Coded (with presets)\nEnd', 'prompt');
+        assertEqual(placeholder(), window.buildDefaultPrompt(), 'placeholder');
+        $("#annotation-field-reason").prop('checked', true).trigger('change');
+        assertEqual(placeholder().includes('   - A [group g]'), true, 'placeholder with codes');
     });
 
     test('loading a config updates the placeholder and sets the textareas by value', () => {
