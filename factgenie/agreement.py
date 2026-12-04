@@ -24,6 +24,17 @@ from factgenie.iaa import f1, gamma
 
 logger = logging.getLogger("factgenie")
 
+
+class _NoSolverNotice(logging.Filter):
+    """`pygamma-agreement` logs "CBC solver not installed. Using GLPK." on the root logger for every pair it aligns.
+    GLPK gives the same result, so the line is noise."""
+
+    def filter(self, record):
+        return not str(record.msg).startswith("CBC solver not installed")
+
+
+logging.getLogger().addFilter(_NoSolverNotice())
+
 UNIT = ["dataset", "split", "setup_id", "example_idx"]
 
 # Why the tab has no tables. The page turns these into a sentence.

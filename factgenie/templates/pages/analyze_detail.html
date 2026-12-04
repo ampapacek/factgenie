@@ -268,8 +268,8 @@
         {% else %}
         <p id="agreement-summary">Compared on <b>{{ ag.shared_outputs }}</b> output{{ 's' if ag.shared_outputs != 1 }}
           that two or more of the selected {{ who }}s annotated: <b>{{ ag.pairs }}</b> pair{{ 's' if ag.pairs != 1 }}
-          of {{ ag.raters }} {{ who }}s. Skipped outputs are left out. Averages are over the pairs where the number is
-          defined; a dash means it cannot be computed (hover for why).</p>
+          of {{ ag.raters }} {{ who }}s. Skipped outputs are left out. A dash means the number cannot be computed (hover
+          for why).</p>
 
         {% if ag.spans %}
         <h5 class="mt-4">Spans</h5>
