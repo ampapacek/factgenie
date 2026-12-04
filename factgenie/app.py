@@ -1351,6 +1351,7 @@ def llm_eval_extra_fields_prompt():
         "options": data.get("options"),
         "sliders": data.get("sliders"),
         "text_fields": data.get("textFields"),
+        "text_lists": data.get("textLists"),
     }
     with_context = data.get("promptStrat") == "sentence_split"
     # `{annotations}` is what a saved prompt uses for the model's annotations; the strategy fills in its own field

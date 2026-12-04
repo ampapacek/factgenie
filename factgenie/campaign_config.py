@@ -339,8 +339,6 @@ _slider = _element(
 
 
 TEXT_LIST_EMPTY_LABEL = "Nothing to add"
-# The problem (and the `llm_subset` line) for a config with text lists in an LLM campaign.
-TEXT_LISTS_NOT_FOR_LLM = "LLM evaluation cannot fill text lists yet"
 
 
 def _positive_int_or_null(value, path, report):
@@ -722,7 +720,7 @@ _ROWS = [
     Key("text_fields", "textFields", CE, _list_of(_non_empty_string), []),
     Key("options", "options", CE, _list_of(_option), []),
     Key("sliders", "sliders", CE, _list_of(_slider), [], "numbers or numeric strings, stored as sent"),
-    Key("text_lists", "textLists", C, _text_lists, [], "lists of items below the output, each with choice groups"),
+    Key("text_lists", "textLists", CE, _text_lists, [], "lists of items below the output, each with choice groups"),
     Key(
         "extra_fields_prompt_template", "extraFieldsPromptTemplate", E, _text_or_null, None, "empty: the default prompt"
     ),
@@ -786,9 +784,6 @@ def _normalize(config, report):
 
     for key, value in list(out.items()):
         row = KEYS.get(key)
-        if key == "text_lists" and mode != CROWDSOURCING and value:
-            report.problem(key, TEXT_LISTS_NOT_FOR_LLM)
-            continue
         if row is None or mode not in row.modes:
             report.unknown_key(key)
             continue
@@ -908,9 +903,6 @@ def llm_subset(config):
             subset[key] = categories
         elif key == "pseudonymize_annotators":
             continue  # the LLM campaign takes its own default (show the models)
-        elif key == "text_lists":
-            if value:
-                left_out.append(f"{key}: {TEXT_LISTS_NOT_FOR_LLM}")
         elif key in KEYS and LLM_EVAL in KEYS[key].modes:
             subset[key] = copy.deepcopy(value)
         elif key in KEYS:

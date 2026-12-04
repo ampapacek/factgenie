@@ -1042,6 +1042,13 @@ def build_record(mode, campaign, row, result):
 
     if mode == CampaignMode.LLM_EVAL or mode == CampaignMode.LLM_GEN:
         record["metadata"] |= result.get("metadata", {})  # Typical workflows contain result["metadata"]["prompt"]
+    if mode == CampaignMode.LLM_EVAL and campaign.metadata["config"].get("text_lists"):
+        # the same check as a human submission: item IDs, lists and choices in config order
+        problems = list(record["metadata"].get("text_lists_problems") or [])
+        record["text_lists"] = annotation_record.checked_text_lists(
+            result.get("text_lists"), campaign.metadata["config"], problems
+        )
+        record["metadata"]["text_lists_problems"] = problems
     elif mode == CampaignMode.CROWDSOURCING:
         if result.get("time_last_saved", None):
             record["time_last_saved"] = result.get("time_last_saved", None)

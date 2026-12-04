@@ -165,23 +165,20 @@ def test_any_number_of_answers_with_any_settings():
     assert warnings == []
 
 
-def test_llm_config_with_lists_is_refused():
-    with pytest.raises(ConfigError) as e:
-        normalize(stored_e(text_lists=[{"label": "L"}]), "llm_eval")
-    assert e.value.problems == ["text_lists: LLM evaluation cannot fill text lists yet"]
+def test_llm_config_with_lists_is_accepted():
+    config = normalize(stored_e(text_lists=[copy.deepcopy(STORED_LIST)]), "llm_eval")
+    assert config["text_lists"] == [STORED_LIST]
 
 
-def test_llm_config_with_empty_lists_is_not_refused():
-    warnings = []
-    normalize(stored_e(text_lists=[]), "llm_eval", warnings)
-    assert warnings == ["text_lists: unknown key"]
+def test_llm_config_without_lists_gets_empty_lists():
+    assert normalize(stored_e(), "llm_eval")["text_lists"] == []
 
 
-def test_llm_subset_leaves_lists_out_with_a_line():
+def test_llm_subset_keeps_lists():
     config = normalize(stored_c(text_lists=[copy.deepcopy(STORED_LIST)]), "crowdsourcing")
     subset, left_out = llm_subset(config)
-    assert "text_lists" not in subset
-    assert "text_lists: LLM evaluation cannot fill text lists yet" in left_out
+    assert subset["text_lists"] == [STORED_LIST]
+    assert not any(line.startswith("text_lists") for line in left_out)
 
 
 def test_llm_subset_says_nothing_about_empty_lists():

@@ -188,7 +188,7 @@ def test_form_payload_gives_upstream_parser_result(payload, mode, expected):
             "text_lists": [],
         }
     if mode == "llm_eval":
-        expected = {**expected, "pseudonymize_annotators": False}  # not in upstream either
+        expected = {**expected, "pseudonymize_annotators": False, "text_lists": []}  # not in upstream either
     if mode in ("crowdsourcing", "llm_eval"):
         expected = {**expected, "analyze_tabs": []}
     assert from_form(copy.deepcopy(payload), mode, warnings=warnings) == expected
@@ -457,6 +457,7 @@ def test_llm_subset():
         "options": UPSTREAM_C["options"],
         "sliders": UPSTREAM_C["sliders"],
         "text_fields": UPSTREAM_C["text_fields"],
+        "text_lists": [],
         "analyze_tabs": [],
     }
     assert left_out == ["annotation_span_categories[0].shortcut: not used by LLM evaluation"]

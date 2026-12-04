@@ -442,6 +442,22 @@
                 </div>
               </div>
 
+              <div class="row mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-list-ol"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Text lists</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Lists of items the model fills, each item with optional
+                      choices. Further settings (maximum number of items, required choices, default answers) are set
+                      in the YAML config.</small>
+                  </div>
+                </div>
+                <div id="textLists"></div>
+                <div class="col-auto mt-1">
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addTextList();">+</button>
+                </div>
+              </div>
+
               <div class="row mt-4 mb-3 align-items-center" id="extra-fields-prompt-editor" style="display: none;">
                 <div class="col-auto">
                   <i class="fa fa-commenting-o"></i>
@@ -457,6 +473,9 @@
                 <div class="form-group mt-1">
                   <textarea class="form-control" id="extra-fields-prompt-template" name="extra-fields-prompt-template"
                     rows="12"></textarea>
+                  <small class="form-text text-muted">An edited prompt is sent word for word: a field or list
+                    added later is only asked for if you add it here too.</small>
+                  <div id="extra-fields-prompt-warning" class="alert alert-warning small mt-2 mb-0" style="display: none;"></div>
                 </div>
               </div>
               {% endif %}
