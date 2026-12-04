@@ -12,6 +12,8 @@ camelCase, and `from_form` is the one place that translates it.
 - `llm_subset(config)`: the part of a crowdsourcing config an LLM evaluation campaign can use.
 - `dataset_rendering(dataset_config, warnings=None)`: the rendering keys of a `datasets.yml` entry.
 - `preset_code(preset)`, `preset_problems(category, codes)`: reason presets of a category and the codes on a span.
+- `llm_asks_presets(config)`, `clean_llm_codes(category, codes)`: whether an LLM judge is asked for preset codes, and
+  the codes a judge returned for one span, cleaned.
 - `list_answer_code(group, option)`, `campaign_codes(config)`: the code of a text list answer; every code of a campaign.
 - `analyze_tab_problems(config)`: what is wrong with the extra Analyze tabs of a config (also run by `normalize`).
 - `judge_config(config, group)`, `judge_key(group)`, `judge_label(config, group, fallback)`: one judge (model) of an LLM evaluation
@@ -299,15 +301,86 @@ def preset_problems(category, codes):
     return problems
 
 
-def _presets_without_reason(config, report):
-    """A category with presets in a campaign that does not ask for reasons: the presets are not shown."""
-    if report.mode != CROWDSOURCING or config.get("annotate_reason") is True:
-        return
+def _llm_with_reason(config):
+    extra_args = config.get("extra_args")
+    return (extra_args if isinstance(extra_args, dict) else {}).get("with_reason", True) is not False
+
+
+def _categories_with_presets(config):
     categories = config.get("annotation_span_categories")
     for i, category in enumerate(categories if isinstance(categories, list) else []):
         if isinstance(category, dict) and category.get("reason_presets"):
-            path = f"annotation_span_categories[{i}].reason_presets"
-            report.warnings.append(f"{path}: not shown, because annotate_reason is false")
+            yield i
+
+
+def llm_asks_presets(config):
+    """Whether the judges of an LLM evaluation campaign are asked for preset codes: reasons are asked
+    (`extra_args.with_reason`, default true) and some span category has reason presets."""
+    return isinstance(config, dict) and _llm_with_reason(config) and any(True for _ in _categories_with_presets(config))
+
+
+def clean_llm_codes(category, codes):
+    """
+    The preset codes an LLM judge returned for one span of `category`, cleaned. Returns (kept, problems): `kept` holds
+    the known codes in the category's preset order; `problems` says, as "<message>" strings, what was dropped. Not a
+    list, non-string items, codes the category does not list and every code of a group with two different codes are
+    dropped; empty strings and repeats are dropped silently.
+    """
+    if not isinstance(codes, list):
+        return [], ["not a list"]
+    problems, given = [], []
+    for code in codes:
+        if not isinstance(code, str):
+            problems.append(f"{code!r} is not a string")
+            continue
+        code = code.strip()
+        if code and code not in given:
+            given.append(code)
+    if not given:
+        return [], problems
+
+    presets = (category or {}).get("reason_presets") if isinstance(category, dict) else None
+    presets = [p for p in presets if isinstance(p, dict)] if isinstance(presets, list) else []
+    if not presets:
+        return [], problems + ["the category has no presets"]
+    group_of = {preset_code(p): p.get("group") for p in presets}
+
+    known = []
+    for code in given:
+        if code in group_of:
+            known.append(code)
+        else:
+            problems.append(f"code {code!r} is not a preset of the category")
+    by_group = {}
+    for code in known:
+        if group_of[code] is not None:
+            by_group.setdefault(group_of[code], []).append(code)
+    dropped = set()
+    for group, group_codes in by_group.items():
+        if len(group_codes) > 1:
+            dropped.update(group_codes)
+            names = ", ".join(repr(c) for c in group_codes[:-1]) + f" and {group_codes[-1]!r}"
+            word = "both" if len(group_codes) == 2 else "all"
+            problems.append(f"codes {names} are {word} in group {group!r}; {word} dropped")
+    kept = [preset_code(p) for p in presets if preset_code(p) in known and preset_code(p) not in dropped]
+    return kept, problems
+
+
+def _presets_without_reason(config, report):
+    """A category with presets in a campaign that does not ask for reasons: the presets are not shown (crowdsourcing)
+    or not asked from the judges (LLM evaluation)."""
+    if report.mode == CROWDSOURCING:
+        if config.get("annotate_reason") is True:
+            return
+        message = "not shown, because annotate_reason is false"
+    elif report.mode == LLM_EVAL:
+        if _llm_with_reason(config):
+            return
+        message = "not asked, because extra_args.with_reason is false"
+    else:
+        return
+    for i in _categories_with_presets(config):
+        report.warnings.append(f"annotation_span_categories[{i}].reason_presets: {message}")
 
 
 def _skip(value, path, report):
@@ -321,7 +394,7 @@ def _skip(value, path, report):
 
 
 # The fields of a category that an LLM evaluation campaign uses.
-LLM_CATEGORY_FIELDS = ("name", "color", "description")
+LLM_CATEGORY_FIELDS = ("name", "color", "description", "reason_presets")
 
 CATEGORY_FIELDS = {
     "name": (_non_empty_string, True),
@@ -738,7 +811,14 @@ _ROWS = [
     Key("view_switch", "viewSwitch", C, _one_of(VIEW_SWITCHES), "readonly", "switch to the other view"),
     Key("data_view_width", None, C, _view_width, ABSENT, "percent; the page uses 50 when absent"),
     Key("skip", "skip", C, _skip, ABSENT, "{label, reason, reason_label?}: one skip option", form_parse=_form_skip),
-    Key("span_matching", None, E, _one_of(("exact", "normalized", "fuzzy")), "exact", "YAML only"),
+    Key(
+        "span_matching",
+        "spanMatching",
+        E,
+        _one_of(("exact", "normalized", "fuzzy")),
+        "exact",
+        "how a quoted span is found in the text",
+    ),
     Key("analyze_tabs", None, CE, _analyze_tabs, [], "YAML only; extra Analyze tabs"),
     Key(
         "additional_context_sources",
