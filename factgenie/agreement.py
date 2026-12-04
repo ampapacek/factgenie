@@ -229,43 +229,90 @@ def _slider_agreement(submissions, pairs, slider_order):
 
 
 def _matrix(pairs, spans, sliders, categories):
-    """The By pair view: one rater-by-rater matrix per measure. `cells[a][b]` is the value of the pair (both ways),
-    `shade[a][b]` 0..1 how good it is (for the colour), `mean[a]` the average of `a` with the others. Gamma has no
-    values here (`lazy`): the page fills them in when `gamma_scores` answers."""
+    """The By pair view: one rater-by-rater matrix per measure, measures in groups ("Spans", "Sliders").
+
+    `cells[a][b]` is the value of the pair (both ways), `shade[a][b]` 0..1 how good it is (for the colour), `mean[a]`
+    the average of `a` with the others. A slider measure shows two numbers: the mean absolute difference (`cells`,
+    which also gives the colour) and the correlation (`second`). Gamma has no values here (`lazy`): the page fills
+    them in when `gamma_scores` answers."""
     raters = sorted({r for a, b, _ in pairs for r in (a, b)}, key=_rater_order)
     shared = {r: {} for r in raters}
     for a, b, units in pairs:
         shared[a][b] = shared[b][a] = len(units)
 
-    measures = []
-
-    def add(measure_id, label, values, lower_is_better=False, lazy=False):
+    def both_ways(values):
         cells = {r: {} for r in raters}
         for (a, b), value in values.items():
             cells[a][b] = cells[b][a] = value
+        return cells
+
+    measures = []
+
+    def add(group, measure_id, label, values, second=None, lower_is_better=False, lazy=False):
+        cells = both_ways(values)
         defined = [v for v in values.values() if v is not None]
         top = max(defined, default=0) or 1
         shade = {
             a: {b: (1 - v / top if lower_is_better else max(0.0, v)) for b, v in row.items() if v is not None}
             for a, row in cells.items()
         }
-        mean = {a: _mean(row.values()) for a, row in cells.items()}
-        measures.append({"id": measure_id, "label": label, "cells": cells, "shade": shade, "mean": mean, "lazy": lazy})
+        measure = {
+            "group": group,
+            "id": measure_id,
+            "label": label,
+            "cells": cells,
+            "shade": shade,
+            "mean": {a: _mean(row.values()) for a, row in cells.items()},
+            "second": None,
+            "lazy": lazy,
+        }
+        if second is not None:
+            second_cells = both_ways(second)
+            measure["second"] = second_cells
+            measure["second_mean"] = {a: _mean(row.values()) for a, row in second_cells.items()}
+        measures.append(measure)
 
     if spans:
-        add("f1", "Spans: F1, same category", {(r["a"], r["b"]): r["f1"] for r in spans["pairs"]})
-        add("f1_any", "Spans: F1, any category", {(r["a"], r["b"]): r["f1_any"] for r in spans["pairs"]})
-        add("gamma", "Spans: gamma (γ)", {}, lazy=True)
+        add("Spans", "f1", "All categories: F1, same category", {(r["a"], r["b"]): r["f1"] for r in spans["pairs"]})
+        add(
+            "Spans",
+            "f1_any",
+            "All categories: F1, any category",
+            {(r["a"], r["b"]): r["f1_any"] for r in spans["pairs"]},
+        )
+        add("Spans", "gamma", "All categories: gamma (γ)", {}, lazy=True)
         for c, category in enumerate(categories):
             name = category.get("name", c) if isinstance(category, dict) else c
-            add(f"cat-{c}", f"Spans: F1 of {name}", {(r["a"], r["b"]): r["categories"][c] for r in spans["pairs"]})
+            add(
+                "Spans",
+                f"category-{c}",
+                f"F1 of {name}",
+                {(r["a"], r["b"]): r["categories"][c] for r in spans["pairs"]},
+            )
     if sliders:
-        for row in sliders["average"]:
-            label = row["label"]
-            of_label = [r for r in sliders["pairs"] if r["label"] == label]
-            index = len(measures)
-            add(f"mad-{index}", f"{label}: mean abs. difference", {(r["a"], r["b"]): r["mad"] for r in of_label}, True)
-            add(f"r-{index}", f"{label}: correlation", {(r["a"], r["b"]): r["r"] for r in of_label})
+        rows = sliders["pairs"]
+        by_pair = {}
+        for r in rows:
+            by_pair.setdefault((r["a"], r["b"]), []).append(r)
+        if len(sliders["average"]) > 1:
+            add(
+                "Sliders",
+                "sliders-all",
+                "All sliders (average)",
+                {pair: _mean(r["mad"] for r in of_pair) for pair, of_pair in by_pair.items()},
+                second={pair: _mean(r["r"] for r in of_pair) for pair, of_pair in by_pair.items()},
+                lower_is_better=True,
+            )
+        for index, row in enumerate(sliders["average"]):
+            of_label = [r for r in rows if r["label"] == row["label"]]
+            add(
+                "Sliders",
+                f"slider-{index}",
+                row["label"],
+                {(r["a"], r["b"]): r["mad"] for r in of_label},
+                second={(r["a"], r["b"]): r["r"] for r in of_label},
+                lower_is_better=True,
+            )
     return {"raters": raters, "shared": shared, "measures": measures}
 
 
