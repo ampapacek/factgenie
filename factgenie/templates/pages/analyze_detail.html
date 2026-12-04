@@ -347,11 +347,49 @@
         {% endif %}
 
         {% if ag.pairs > 1 and ag.matrix.measures %}
-        <h5 class="mt-5">By pair</h5>
+        <h5 class="mt-5">By pair
+          <button class="btn btn-sm btn-outline-secondary ms-1 py-0" type="button" data-bs-toggle="collapse"
+            data-bs-target="#agreement-help" aria-expanded="false" aria-controls="agreement-help"
+            title="What the numbers mean">?</button>
+        </h5>
+        <div class="collapse" id="agreement-help">
+          <div class="card card-body small mb-3" style="max-width: 52rem">
+            <p class="mb-2">Each cell compares two {{ who }}s on the outputs both annotated; the last column is a
+              {{ who }}'s average with all the others. Greener is better agreement.</p>
+            <dl class="mb-0">
+              <dt>F1, same category</dt>
+              <dd>How much the two markings overlap, in characters, counting only overlaps with the same category: 1 when
+                both mark exactly the same, 0 when nothing overlaps (2 × characters both marked ÷ the characters each
+                marked, added up).</dd>
+              <dt>F1, any category</dt>
+              <dd>The same, but a character both marked counts whatever the categories: do they find the same problems,
+                even if they name them differently?</dd>
+              <dt>Gamma (γ)</dt>
+              <dd>Pairs up the spans of the two (by position and category) and measures how far apart the matched
+                spans are, compared with how far apart random spans would be. 1 is perfect, 0 is chance level, and
+                it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries. It is
+                computed only on outputs where both marked something, and it takes a few seconds.</dd>
+              <dt>F1 of a category</dt>
+              <dd>F1, same category, counting only the spans of that category.</dd>
+              <dt>Sliders: difference · r</dt>
+              <dd>The first number is how far apart the two values of a shared output are, on average (lower is
+                better, in the slider's units); it gives the colour. <i>r</i> is the correlation of the two over the
+                shared outputs (1: they rank the outputs alike); it needs two or more shared values that vary on
+                both sides. "All sliders" averages both numbers over the sliders.</dd>
+            </dl>
+          </div>
+        </div>
         <div class="d-flex align-items-center gap-2 mb-2">
           <label for="agreement-matrix-measure" class="form-label mb-0">Measure</label>
           <select class="form-select form-select-sm w-auto" id="agreement-matrix-measure">
-            {% for m in ag.matrix.measures %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
+            {% for group, measures in ag.matrix.measures | groupby('group') | sort(attribute='grouper', reverse=true) %}
+            <optgroup label="{{ group }}">
+              {% for m in measures %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+        </div>
+        {% for m in ag.matrix.measures %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
           </select>
           <small class="text-muted">Darker is better agreement. Hover a cell for the shared outputs.</small>
         </div>
@@ -377,11 +415,13 @@
                   title="{{ ag.matrix.shared[a][b] }} shared outputs"><span class="text-muted">…</span></td>
                 {% else %}<td title="{{ ag.matrix.shared[a][b] }} shared outputs" {% if b in m.shade[a]
                   %}style="background-color: rgba(25, 135, 84, {{ (m.shade[a][b] * 0.6) | round(2) }})" {% endif %}>{{
-                  num(m.cells[a][b], no_f1 if m.id.startswith('f1') or m.id.startswith('cat') else no_r) }}</td>
+                  num(m.cells[a][b], no_f1) }}{% if m.second %} <small class="text-muted">· r {{ num(m.second[a][b],
+                    no_r) }}</small>{% endif %}</td>
                 {% endif %}
                 {% endfor %}
-                <td class="border-start border-2 {% if m.lazy %}agreement-gamma-mean{% endif %}" data-key="{{ a }}">{{
-                  num(m.mean[a], 'No defined value with the others') if not m.lazy else '…' }}</td>
+                <td class="border-start border-2 {% if m.lazy %}agreement-gamma-mean{% endif %}" data-key="{{ a }}">{% if m.lazy %}…{% else %}{{
+                  num(m.mean[a], 'No defined value with the others') }}{% if m.second %} <small class="text-muted">· r
+                    {{ num(m.second_mean[a], no_r) }}</small>{% endif %}{% endif %}</td>
               </tr>
               {% endfor %}
             </tbody>
