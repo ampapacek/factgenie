@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List, Optional, Type
 
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class SpanAnnotation(BaseModel):
@@ -49,6 +49,24 @@ class SpanAnnotationNoReasonOccurenceIndex(BaseModel):
     )
 
 
+# The schema lists `reason_presets` as required (strict structured output needs every property required), while an
+# answer without it still parses (the raw-output and sentence-split strategies send no schema).
+_PRESETS_SCHEMA = ConfigDict(json_schema_mode_override="serialization", json_schema_serialization_defaults_required=True)
+_PRESETS_FIELD_DESCRIPTION = (
+    "Codes of reason presets of the span's category that fit this span. Optional: an empty list when none fits."
+)
+
+
+class SpanAnnotationPresets(SpanAnnotation):
+    model_config = _PRESETS_SCHEMA
+    reason_presets: List[str] = Field(default_factory=list, description=_PRESETS_FIELD_DESCRIPTION)
+
+
+class SpanAnnotationOccurenceIndexPresets(SpanAnnotationOccurenceIndex):
+    model_config = _PRESETS_SCHEMA
+    reason_presets: List[str] = Field(default_factory=list, description=_PRESETS_FIELD_DESCRIPTION)
+
+
 class OutputAnnotations(BaseModel):
     annotations: List[SpanAnnotation] = Field(description="The list of annotations.")
 
@@ -65,21 +83,36 @@ class OutputAnnotationsNoReasonOccurenceIndex(BaseModel):
     annotations: List[SpanAnnotationNoReasonOccurenceIndex] = Field(description="The list of annotations.")
 
 
+class OutputAnnotationsPresets(BaseModel):
+    model_config = _PRESETS_SCHEMA
+    annotations: List[SpanAnnotationPresets] = Field(description="The list of annotations.")
+
+
+class OutputAnnotationsOccurenceIndexPresets(BaseModel):
+    model_config = _PRESETS_SCHEMA
+    annotations: List[SpanAnnotationOccurenceIndexPresets] = Field(description="The list of annotations.")
+
+
 class AnnotationModelFactory:
     """Factory for creating appropriate annotation output models based on configuration."""
 
     @staticmethod
-    def get_output_model(with_reason: bool = True, with_occurence_index: bool = False) -> Type[BaseModel]:
+    def get_output_model(
+        with_reason: bool = True, with_occurence_index: bool = False, with_presets: bool = False
+    ) -> Type[BaseModel]:
         """
         Returns the appropriate output annotation model based on configuration.
 
         Args:
             with_reason: If True, includes reason field in annotations.
             with_occurence_index: If True, includes occurence_index field in annotations.
+            with_presets: If True (and with_reason), includes the optional reason_presets field in annotations.
 
         Returns:
             The appropriate Pydantic model class.
         """
+        if with_reason and with_presets:
+            return OutputAnnotationsOccurenceIndexPresets if with_occurence_index else OutputAnnotationsPresets
         if with_reason and with_occurence_index:
             return OutputAnnotationsOccurenceIndex
         elif with_reason and not with_occurence_index:
