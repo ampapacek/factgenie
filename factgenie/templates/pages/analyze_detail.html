@@ -252,15 +252,14 @@
       {% set no_gamma = 'No shared output where both marked spans.' %}
       <div class="tab-pane mb-5 fade {% if page.tab == 'agreement' %}show active{% endif %}" id="pane-agreement"
         role="tabpanel" aria-labelledby="tab-agreement">
-        {{ filter_block('agreement') }}
-        <button class="btn btn-sm btn-outline-secondary mb-2" type="button" data-bs-toggle="collapse"
-          data-bs-target="#agreement-help" aria-expanded="false" aria-controls="agreement-help">? About agreement</button>
-        <div class="collapse" id="agreement-help">
-          <div class="card card-body small mb-3" style="max-width: 52rem">
+        <button class="btn btn-sm btn-outline-secondary float-end" type="button" data-bs-toggle="collapse"
+          data-bs-target="#agreement-help" aria-expanded="false" aria-controls="agreement-help">Help</button>
+        <div class="collapse" id="agreement-help" style="clear: both">
+          <div class="card card-body small mt-2 mb-3">
             <p class="mb-2">How much the {{ who }}s agree with each other, compared pair by pair on the outputs both
               of them annotated. The tables average over the pairs; <i>By pair</i> shows each pair, with each
-              {{ who }}'s average with the others in the last column. Greener is better agreement. A dash means the
-              number cannot be computed (hover for why).</p>
+              {{ who }}'s average with the others in the last column. Greener is better agreement. Skipped outputs are
+              left out. A dash means the number cannot be computed (hover for why).</p>
             <dl class="mb-0">
               <dt>F1, same category</dt>
               <dd>How much the two markings overlap, in characters, counting only overlaps with the same category: 1
@@ -278,6 +277,7 @@
             </dl>
           </div>
         </div>
+        {{ filter_block('agreement') }}
         {% if page.none_selected %}
         <div class="alert alert-info" role="alert">No {{ who }} selected.</div>
         {% elif ag.reason %}
@@ -293,11 +293,13 @@
         {% else %}
         <p id="agreement-summary">Compared on <b>{{ ag.shared_outputs }}</b> output{{ 's' if ag.shared_outputs != 1 }}
           that two or more of the selected {{ who }}s annotated: <b>{{ ag.pairs }}</b> pair{{ 's' if ag.pairs != 1 }}
-          of {{ ag.raters }} {{ who }}s. Skipped outputs are left out. A dash means the number cannot be computed (hover
-          for why).</p>
+          of {{ ag.raters }} {{ who }}s.</p>
 
         {% if ag.spans %}
         <h5 class="mt-4">Spans</h5>
+        <div class="d-flex flex-wrap align-items-start gap-4">
+        <div>
+        <h6 class="mt-3">All categories</h6>
         <table class="table table-bordered table-sm w-auto" id="agreement-spans">
           <thead>
             <tr><th>Measure</th><th class="text-end">Average</th><th class="text-end">Pairs</th></tr>
@@ -322,7 +324,9 @@
             {% endif %}
           </tbody>
         </table>
+        </div>
 
+        <div>
         <h6 class="mt-3">F1 by category (same category)</h6>
         <table class="table table-bordered table-sm w-auto" id="agreement-categories">
           <thead>
@@ -340,6 +344,8 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
+        </div>
 
         {% elif ag.sliders %}
         <p class="text-muted">No spans on the shared outputs.</p>
