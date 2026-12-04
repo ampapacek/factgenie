@@ -85,3 +85,17 @@ def test_parse_annotations_default_is_exact():
     assert _parse(text, "creme brulee") == []
     found = _parse(text, "creme brulee", span_matching="normalized")
     assert [a["start"] for a in found] == [16]
+
+
+def _parse_spans(text, quotes, overlap_allowed):
+    transform = ParseAnnotations("raw", "out", [{"name": "Error"}], overlap_allowed, _Output, "words")
+    raw = json.dumps({"annotations": [{"text": q, "reason": "r", "annotation_type": 0} for q in quotes]})
+    return [a["text"] for a in transform.parse_annotations({"raw": raw, "text": text}, None)]
+
+
+def test_overlapping_span_is_dropped_when_overlap_is_not_allowed():
+    text = "one two three four five"
+    quotes = ["two three", "three four", "one", "four five"]
+    # the first span of the answer wins; touching spans do not overlap
+    assert _parse_spans(text, quotes, False) == ["two three", "one", "four five"]
+    assert _parse_spans(text, quotes, True) == quotes
