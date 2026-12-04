@@ -1,16 +1,17 @@
 // Initialize an array to store annotations
 let annotations = [];
 
-// Extra fields (flags, options, sliders, text fields) of the example
+// Extra fields (flags, options, sliders, text fields, text lists) of the example
 function renderExampleFields() {
-    const { flags, options, sliders, textFields } = getExtraFieldsConfig();  // from campaigns.js
+    const { flags, options, sliders, textFields, textLists } = getExtraFieldsConfig();  // from campaigns.js
 
     $("#example-flags").empty();
     $("#example-options").empty();
     $("#example-sliders").empty();
     $("#example-text-fields").empty();
+    $("#example-text-lists").empty();
 
-    if (flags.length === 0 && options.length === 0 && sliders.length === 0 && textFields.length === 0) {
+    if (flags.length === 0 && options.length === 0 && sliders.length === 0 && textFields.length === 0 && textLists.length === 0) {
         $("#example-fields-area").hide();
         return;
     }
@@ -90,6 +91,100 @@ function renderExampleFields() {
         });
         $("#example-text-fields").append(textFieldsWrapper);
     }
+
+    textLists.forEach(list => $("#example-text-lists").append(createExampleTextList(list)));
+}
+
+// A text list of the example: item rows with a text and the list's choices.
+// The list's config is kept on the card for adding rows.
+function createExampleTextList(list) {
+    const card = $('<div>', { class: 'mb-3 example-text-list' }).data("list", list);
+    card.append($('<div>', { class: 'form-label mb-1' }).text(list.label));
+    if (list.description) {
+        card.append($('<div>', { class: 'small text-muted mb-1' }).text(list.description));
+    }
+    card.append($('<div>', { class: 'example-text-list-items' }));
+    const add = $('<button>', { type: 'button', class: 'btn btn-sm btn-outline-secondary example-text-list-add' }).text("Add item");
+    add.on("click", () => {
+        card.find(".example-text-list-items").append(createExampleTextListItem(list));
+        syncExampleTextListAdd(card);
+        updateOutputArea();
+    });
+    card.append(add);
+    return card;
+}
+
+function createExampleTextListItem(list) {
+    const row = $('<div>', { class: 'd-flex flex-wrap gap-2 align-items-center mb-1 example-text-list-item' });
+    row.append($('<input>', { type: 'text', class: 'form-control form-control-sm w-auto flex-grow-1 example-item-text', placeholder: 'Item text' }));
+    (list.choice_groups || []).forEach(group => {
+        const answers = (group.options || []).map(answerLabel);  // from utils.js
+        const box = $('<span>', { class: 'small example-item-choice' }).attr("data-group", group.label);
+        box.append($('<span>', { class: 'me-1' }).text(`${group.label}:`));
+        if (group.multiple) {
+            answers.forEach(answer => {
+                const label = $('<label>', { class: 'me-2' });
+                label.append($('<input>', { type: 'checkbox', class: 'me-1', value: answer }), document.createTextNode(answer));
+                box.append(label);
+            });
+        } else {
+            const select = $('<select>', { class: 'form-select form-select-sm d-inline-block w-auto' });
+            select.append($('<option>', { value: '' }).text('–'));
+            answers.forEach(answer => select.append($('<option>', { value: answer }).text(answer)));
+            box.append(select);
+        }
+        row.append(box);
+    });
+    const remove = $('<button>', { type: 'button', class: 'btn btn-sm btn-outline-danger' }).text("x");
+    remove.on("click", () => {
+        const card = row.closest(".example-text-list");
+        row.remove();
+        syncExampleTextListAdd(card);
+        updateOutputArea();
+    });
+    row.append(remove);
+    return row;
+}
+
+function syncExampleTextListAdd(card) {
+    const max = card.data("list").max_items;
+    const full = max != null && card.find(".example-text-list-item").length >= max;
+    card.find(".example-text-list-add").prop("disabled", full);
+}
+
+// The lists in the answer shape the follow-up prompt asks for:
+// {"List label": [{"text": "...", "choices": {"Choice": "value" or ["value", ...]}}]}.
+// Items without text and choices without a value are left out; a list without items is [].
+function collectExampleTextLists() {
+    const lists = {};
+    $("#example-text-lists .example-text-list").each(function () {
+        const card = $(this);
+        const items = [];
+        card.find(".example-text-list-item").each(function () {
+            const text = $(this).find(".example-item-text").val().trim();
+            if (text === "") {
+                return;
+            }
+            const choices = {};
+            $(this).find(".example-item-choice").each(function () {
+                const group = $(this).attr("data-group");
+                const select = $(this).find("select");
+                if (select.length > 0) {
+                    if (select.val()) {
+                        choices[group] = select.val();
+                    }
+                    return;
+                }
+                const values = $(this).find("input:checked").map(function () { return $(this).val(); }).get();
+                if (values.length > 0) {
+                    choices[group] = values;
+                }
+            });
+            items.push({ text: text, choices: choices });
+        });
+        lists[card.data("list").label] = items;
+    });
+    return lists;
 }
 
 function collectExampleFlags() {
@@ -157,6 +252,10 @@ function updateOutputArea() {
             output[key] = values;
         }
     }
+    const textLists = collectExampleTextLists();
+    if (Object.keys(textLists).length > 0) {
+        output.text_lists = textLists;
+    }
     $('#outputarea').text(JSON.stringify(output, null, 4));
 }
 
@@ -218,7 +317,7 @@ function pasteExampleIntoPrompt() {
     const output = JSON.parse($('#outputarea').text());
     // the annotations belong to the main prompt, the extra fields to the follow-up prompt
     const extraOutput = {};
-    for (const key of ["flags", "options", "sliders", "text_fields"]) {
+    for (const key of ["flags", "options", "sliders", "text_fields", "text_lists"]) {
         if (output[key] !== undefined) {
             extraOutput[key] = output[key];
             delete output[key];
@@ -339,9 +438,10 @@ function initAnnotation() {
         });
     });
 
-    $("#example-fields-area input, #example-fields-area select")
+    // delegated, so item rows added later update the output too
+    $("#example-fields-area")
         .off("input.exampleOutput change.exampleOutput")
-        .on("input.exampleOutput change.exampleOutput", updateOutputArea);
+        .on("input.exampleOutput change.exampleOutput", "input, select", updateOutputArea);
 }
 
 function checkAndOpenModal() {
