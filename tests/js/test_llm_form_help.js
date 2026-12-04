@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_llm_form_help.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['buildDefaultPrompt', 'prefillPrompt', 'fillLLMForm', 'initPromptHelp'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['buildDefaultPrompt', 'prefillPrompt', 'fillLLMForm', 'initPromptHelp', 'fillCategoryPresets'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: 'Categories:\n{error_list}\nEnd' };
@@ -24,7 +24,8 @@ window.confirm = () => true;
 
 function addCategory(name, description, extra) {
     const row = window.createAnnotationSpanCategoryElem(name, description);
-    if (extra) row.data("extra", extra);
+    // presets are rows under the category, as the form fills them
+    if (extra && extra.reason_presets) window.fillCategoryPresets(row, extra.reason_presets);
     $("#annotation-span-categories").append(row);
 }
 function tick() {
