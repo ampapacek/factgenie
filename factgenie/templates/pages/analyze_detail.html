@@ -253,6 +253,31 @@
       <div class="tab-pane mb-5 fade {% if page.tab == 'agreement' %}show active{% endif %}" id="pane-agreement"
         role="tabpanel" aria-labelledby="tab-agreement">
         {{ filter_block('agreement') }}
+        <button class="btn btn-sm btn-outline-secondary mb-2" type="button" data-bs-toggle="collapse"
+          data-bs-target="#agreement-help" aria-expanded="false" aria-controls="agreement-help">? About agreement</button>
+        <div class="collapse" id="agreement-help">
+          <div class="card card-body small mb-3" style="max-width: 52rem">
+            <p class="mb-2">How much the {{ who }}s agree with each other, compared pair by pair on the outputs both
+              of them annotated. The tables average over the pairs; <i>By pair</i> shows each pair, with each
+              {{ who }}'s average with the others in the last column. Greener is better agreement. A dash means the
+              number cannot be computed (hover for why).</p>
+            <dl class="mb-0">
+              <dt>F1, same category</dt>
+              <dd>How much the two markings overlap, in characters, counting only overlaps with the same category: 1
+                when both mark exactly the same, 0 when nothing overlaps.</dd>
+              <dt>F1, any category</dt>
+              <dd>The same, whatever the categories: do they find the same problems, even if they name them
+                differently?</dd>
+              <dt>Gamma (γ)</dt>
+              <dd>Pairs up the spans of the two (by position and category) and measures how far apart the matched
+                spans are, compared with how far apart random spans would be. 1 is perfect, 0 is chance level, and
+                it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries.</dd>
+              <dt>Sliders: difference · r</dt>
+              <dd>The mean absolute difference of the two values (lower is better) and their correlation <i>r</i> (1:
+                they rank the outputs alike).</dd>
+            </dl>
+          </div>
+        </div>
         {% if page.none_selected %}
         <div class="alert alert-info" role="alert">No {{ who }} selected.</div>
         {% elif ag.reason %}
@@ -347,38 +372,7 @@
         {% endif %}
 
         {% if ag.pairs > 1 and ag.matrix.measures %}
-        <h5 class="mt-5">By pair
-          <button class="btn btn-sm btn-outline-secondary ms-1 py-0" type="button" data-bs-toggle="collapse"
-            data-bs-target="#agreement-help" aria-expanded="false" aria-controls="agreement-help"
-            title="What the numbers mean">?</button>
-        </h5>
-        <div class="collapse" id="agreement-help">
-          <div class="card card-body small mb-3" style="max-width: 52rem">
-            <p class="mb-2">Each cell compares two {{ who }}s on the outputs both annotated; the last column is a
-              {{ who }}'s average with all the others. Greener is better agreement.</p>
-            <dl class="mb-0">
-              <dt>F1, same category</dt>
-              <dd>How much the two markings overlap, in characters, counting only overlaps with the same category: 1 when
-                both mark exactly the same, 0 when nothing overlaps (2 × characters both marked ÷ the characters each
-                marked, added up).</dd>
-              <dt>F1, any category</dt>
-              <dd>The same, but a character both marked counts whatever the categories: do they find the same problems,
-                even if they name them differently?</dd>
-              <dt>Gamma (γ)</dt>
-              <dd>Pairs up the spans of the two (by position and category) and measures how far apart the matched
-                spans are, compared with how far apart random spans would be. 1 is perfect, 0 is chance level, and
-                it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries. It is
-                computed only on outputs where both marked something, and it takes a few seconds.</dd>
-              <dt>F1 of a category</dt>
-              <dd>F1, same category, counting only the spans of that category.</dd>
-              <dt>Sliders: difference · r</dt>
-              <dd>The first number is how far apart the two values of a shared output are, on average (lower is
-                better, in the slider's units); it gives the colour. <i>r</i> is the correlation of the two over the
-                shared outputs (1: they rank the outputs alike); it needs two or more shared values that vary on
-                both sides. "All sliders" averages both numbers over the sliders.</dd>
-            </dl>
-          </div>
-        </div>
+        <h5 class="mt-5">By pair</h5>
         <div class="d-flex align-items-center gap-2 mb-2">
           <label for="agreement-matrix-measure" class="form-label mb-0">Measure</label>
           <select class="form-select form-select-sm w-auto" id="agreement-matrix-measure">
@@ -388,10 +382,6 @@
             </optgroup>
             {% endfor %}
           </select>
-        </div>
-        {% for m in ag.matrix.measures %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
-          </select>
-          <small class="text-muted">Darker is better agreement. Hover a cell for the shared outputs.</small>
         </div>
         {% for m in ag.matrix.measures %}
         <div class="table-responsive agreement-matrix" id="agreement-matrix-{{ m.id }}" {% if not loop.first
