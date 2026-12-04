@@ -322,7 +322,7 @@ def test_agreement_tab_compares_the_shared_output_without_real_ids(setup):
     html = setup.get("/analyze/detail/human?tab=agreement").get_data(as_text=True)
     result = statistics_of(html)["agreement"]
     assert result["reason"] is None and result["pairs"] == 1 and result["shared_outputs"] == 1
-    assert "agreement-summary" in html and "agreement-span-pairs" in html and "agreement-sliders" in html
+    assert "agreement-summary" in html and "agreement-matrix-measure" not in html and "agreement-sliders" in html
     for real_id in REAL_IDS:
         assert real_id not in html
 

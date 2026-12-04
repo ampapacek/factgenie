@@ -464,17 +464,28 @@ const Analyze = {
         const noGamma = 'No shared output where both marked spans.';
         $.getJSON(url).done(result => {
             if (!result) {
-                $('#agreement-gamma-value, .agreement-gamma-cell').html(dash('Gamma could not be computed.'));
+                $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean').html(dash('Gamma could not be computed.'));
                 return;
             }
             $('#agreement-gamma-value').html(value(result.average.value, noGamma));
             $('#agreement-gamma-pairs').text(result.average.pairs);
+            const sums = {};
             $('.agreement-gamma-cell').each((_, el) => {
-                const pair = result.pairs.find(p => p.a === el.getAttribute('data-a') && p.b === el.getAttribute('data-b'));
-                $(el).html(value(pair ? pair.gamma : null, noGamma));
+                const a = el.getAttribute('data-a'), b = el.getAttribute('data-b');
+                const pair = result.pairs.find(p => (p.a === a && p.b === b) || (p.a === b && p.b === a));
+                const gamma = pair ? pair.gamma : null;
+                $(el).html(value(gamma, noGamma));
+                if (gamma === null || gamma === undefined) return;
+                el.style.backgroundColor = `rgba(25, 135, 84, ${(Math.max(0, gamma) * 0.6).toFixed(2)})`;
+                (sums[a] = sums[a] || []).push(gamma);
+            });
+            $('.agreement-gamma-mean').each((_, el) => {
+                const values = sums[el.getAttribute('data-key')] || [];
+                const mean = values.length ? Math.round(values.reduce((x, y) => x + y, 0) / values.length * 1000) / 1000 : null;
+                $(el).html(value(mean, noGamma));
             });
         }).fail(() => {
-            $('#agreement-gamma-value, .agreement-gamma-cell').html(dash('Gamma could not be computed.'));
+            $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean').html(dash('Gamma could not be computed.'));
         });
     },
 
@@ -615,6 +626,10 @@ $(document).ready(function () {
         Analyze.renderCustomTabs();
         if ($('#tab-agreement').hasClass('active')) Analyze.loadGamma();
         $('#tab-agreement').on('shown.bs.tab', () => Analyze.loadGamma());
+        $('#agreement-matrix-measure').on('change', function () {
+            $('.agreement-matrix').hide();
+            $(`#agreement-matrix-${this.value}`).show();
+        });
         $('#coverage-transpose').on('click', () => {
             Analyze.state.transposed = !Analyze.state.transposed;
             Analyze.renderCoverage();
