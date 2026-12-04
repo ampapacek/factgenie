@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'gatherConfig'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
@@ -16,6 +16,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpan
       <div id="model-arguments"></div><div id="extra-arguments"></div>
       <input type="checkbox" id="annotation-field-reason"><input type="checkbox" id="annotation-field-occurrence">
       <div id="annotation-span-categories"></div><select id="annotationGranularity"></select>
+      <select id="spanMatching"><option value="exact">exact</option><option value="normalized">normalized</option><option value="fuzzy">fuzzy</option></select>
       <div id="flags"></div><div id="options"></div><div id="sliders"></div><div id="textFields"></div>
       <div id="extra-fields-prompt-editor"><textarea id="extra-fields-prompt-template"></textarea></div>`;
 });
@@ -94,6 +95,17 @@ test('a model listed twice is reported while typing and the note goes when it is
     assertEqual($("#model-names-status").text().includes('model-a'), true, 'names the model');
     $("#model-name").val('model-a\nmodel-b').trigger('input');
     assertEqual($("#model-names-status").hasClass('d-none'), true, 'hidden');
+});
+
+test('span matching is filled from a config and sent with the form', () => {
+    window.fillLLMForm({ span_matching: 'fuzzy' }, true);
+    assertEqual($("#spanMatching").val(), 'fuzzy', 'filled');
+    window.fillLLMForm({ system_msg: 'x' }, true);
+    assertEqual($("#spanMatching").val(), 'fuzzy', 'a partial fill without it keeps it');
+    $("#spanMatching").val('normalized');
+    assertEqual(window.gatherConfig().spanMatching, 'normalized', 'sent');
+    window.fillLLMForm({}, false);
+    assertEqual($("#spanMatching").val(), 'exact', 'a full fill without it sets the default');
 });
 
 finish();

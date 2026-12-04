@@ -464,6 +464,7 @@ function gatherConfig() {
 
             config.annotationSpanCategories = getAnnotationSpanCategories();
             config.annotationGranularity = $("#annotationGranularity").val();
+            config.spanMatching = $("#spanMatching").val();
             Object.assign(config, getExtraFieldsConfig());
             // an unedited prefilled prompt is not saved, so the campaign uses the server's default
             const promptEditor = $("#extra-fields-prompt-template");
@@ -520,6 +521,29 @@ function prefillInstructions() {
     annotatorInstructionsMDE.value(instructions);
 }
 
+const PRESET_CODES_PROMPT = 'Each annotation may also contain a field "reason_presets": a list of codes listed under its category above. ' +
+    'The codes are optional: use a code only when it fits the span, otherwise leave the list empty. ' +
+    'Codes of the same group exclude each other: use at most one of them. ' +
+    'The "reason" text may explain more, also about things the codes do not cover.';
+
+// The judges are asked for preset codes when reasons are asked and some category
+// has reason presets (the same rule as campaign_config.llm_asks_presets).
+function llmAsksPresets(categories) {
+    return $("#annotation-field-reason").is(":checked") &&
+        categories.some((category) => Array.isArray(category.reason_presets) && category.reason_presets.length > 0);
+}
+
+// The lines listing a category's presets in the prompt: the code, its label when
+// it differs, and its group.
+function presetPromptLines(category) {
+    return (category.reason_presets || []).map((preset) => {
+        const code = preset.code || preset.label;
+        const label = preset.label && preset.label !== code ? ` (${preset.label})` : "";
+        const group = preset.group ? ` [group ${preset.group}]` : "";
+        return `   - ${code}${label}${group}`;
+    });
+}
+
 // The default llm_eval prompt with {error_list} filled from the current span
 // categories, or null when there are no categories.
 function buildDefaultPrompt() {
@@ -527,7 +551,13 @@ function buildDefaultPrompt() {
     if (annotationSpanCategories.length == 0) {
         return null;
     }
-    const errorList = annotationSpanCategories.map((category, idx) => `${idx}: ${category.name} (${category.description})`);
+    const withPresets = llmAsksPresets(annotationSpanCategories);
+    const errorList = [];
+    annotationSpanCategories.forEach((category, idx) => {
+        errorList.push(`${idx}: ${category.name} (${category.description})`);
+        if (withPresets) errorList.push(...presetPromptLines(category));
+    });
+    if (withPresets) errorList.push("", PRESET_CODES_PROMPT);
     return window.default_prompts.llm_eval.replace(/{error_list}/g, errorList.join("\n"));
 }
 
@@ -563,6 +593,7 @@ function initPromptHelp() {
         new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true });
         $(container).on("input", updatePromptPlaceholder);
     }
+    $("#annotation-field-reason").on("change", updatePromptPlaceholder);
     $("#prompt-template").on("keydown", function (event) {
         if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
         const prompt = buildDefaultPrompt();
@@ -1016,6 +1047,7 @@ function fillLLMForm(cfg, partial) {
         const annotation_granularity = cfg.annotation_granularity || "words";
         if (has("annotation_span_categories")) $("#annotation-span-categories").empty();
         if (has("annotation_granularity")) $("#annotationGranularity").val(annotation_granularity);
+        if (has("span_matching")) $("#spanMatching").val(cfg.span_matching || "exact");
 
         annotationSpanCategories.forEach((annotationSpanCategory) => {
             addAnnotationSpanCategory(annotationSpanCategory.name, annotationSpanCategory.description, annotationSpanCategory.color, annotationSpanCategory);
