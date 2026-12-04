@@ -1,5 +1,6 @@
 import logging
 
+from factgenie import campaign_config
 from factgenie.annotations import AnnotationModelFactory
 from factgenie.colors import Ansi
 from factgenie.prompting import extra_fields
@@ -28,7 +29,10 @@ class RawOutputAnnotationStrategy(SequentialStrategy):
         annotation_granularity = self.config.get("annotation_granularity", "words")
         span_matching = self.config.get("span_matching", "exact")
         with_reason = self.extra_args.get("with_reason", True)
-        output_validation_model = AnnotationModelFactory.get_output_model(with_reason)
+        # the judge may attach preset codes to a span; what is dropped of them goes to the record's metadata
+        with_presets = campaign_config.llm_asks_presets(self.config)
+        presets_problems = SequentialStrategy.PRESETS_PROBLEMS if with_presets else None
+        output_validation_model = AnnotationModelFactory.get_output_model(with_reason, with_presets=with_presets)
 
         # with extra fields the model is asked in a conversation, so that the follow-up continues it
         conversation = CONVERSATION if extra_fields.enabled(self.config) else None
@@ -55,8 +59,15 @@ class RawOutputAnnotationStrategy(SequentialStrategy):
                 output_validation_model,
                 annotation_granularity,
                 span_matching,
+                presets_problems,
             ),
         ]
         sequence += extra_fields.steps(self.config, conversation, ANNOTATIONS_RAW)
-        sequence.append(t.Metadata(fields=[PROMPT, THINKING_TRACE] + extra_fields.metadata_fields(self.config)))
+        sequence.append(
+            t.Metadata(
+                fields=[PROMPT, THINKING_TRACE]
+                + ([presets_problems] if presets_problems else [])
+                + extra_fields.metadata_fields(self.config)
+            )
+        )
         return sequence

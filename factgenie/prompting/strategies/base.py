@@ -71,6 +71,8 @@ class SequentialStrategy(PromptingStrategy):
     TEXT = "text"
     OUTPUT = "output"
     ANNOTATIONS = "annotations"
+    # LLM evaluation: what was dropped of the preset codes a judge returned (record metadata)
+    PRESETS_PROBLEMS = "reason_presets_problems"
     OPTIONS = "options"
     THINKING_TRACE = "thinking_trace"
 

@@ -577,13 +577,13 @@ def test_campaign_codes_collects_presets_and_list_answers():
     assert cc.campaign_codes({}) == set()
 
 
-def test_llm_subset_drops_skip_and_presets():
+def test_llm_subset_drops_skip_and_keeps_presets():
     category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
     config = normalize(stored_c(annotation_span_categories=[category], skip={}), "crowdsourcing")
     subset, left_out = llm_subset(config)
-    assert subset["annotation_span_categories"] == [CATEGORY]
+    assert subset["annotation_span_categories"] == [category]
     assert not any(line.startswith("skip:") for line in left_out)
-    assert "annotation_span_categories[0].reason_presets: not used by LLM evaluation" in left_out
+    assert not any("reason_presets" in line for line in left_out)
 
 
 # The table the node test of span-reasons.js reads too, so the two defaults of a code stay the same.
@@ -646,9 +646,73 @@ def test_presets_without_annotate_reason_give_a_warning():
     assert len(warnings) == 1
 
 
+@pytest.mark.parametrize(
+    "codes, kept, problems",
+    [
+        (["Typo", "num"], ["num", "Typo"], []),  # kept in the category's preset order
+        ([], [], []),
+        ([" Typo ", "Typo", ""], ["Typo"], []),  # trimmed, repeats and empty strings dropped silently
+        ("num", [], ["not a list"]),
+        (["num", 3], ["num"], ["3 is not a string"]),
+        (["Wrong number", "Typo"], ["Typo"], ["code 'Wrong number' is not a preset of the category"]),
+        (
+            ["num", "Wrong name", "Typo"],
+            ["Typo"],
+            ["codes 'num' and 'Wrong name' are both in group 'facts'; both dropped"],
+        ),
+    ],
+)
+def test_clean_llm_codes(codes, kept, problems):
+    assert cc.clean_llm_codes(PRESET_CATEGORY, codes) == (kept, problems)
+
+
+def test_clean_llm_codes_three_of_one_group_and_no_presets():
+    category = {
+        **CATEGORY,
+        "reason_presets": [{"label": "A", "group": "g"}, {"label": "B", "group": "g"}, {"label": "C", "group": "g"}],
+    }
+    assert cc.clean_llm_codes(category, ["C", "A", "B"]) == (
+        [],
+        ["codes 'C', 'A' and 'B' are all in group 'g'; all dropped"],
+    )
+    assert cc.clean_llm_codes(CATEGORY, ["A"]) == ([], ["the category has no presets"])
+    assert cc.clean_llm_codes(None, ["A"]) == ([], ["the category has no presets"])
+    assert cc.clean_llm_codes(CATEGORY, []) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "extra_args, with_presets, asked",
+    [
+        ({}, True, True),
+        ({"with_reason": True}, True, True),
+        ({"with_reason": False}, True, False),
+        ({}, False, False),
+        ({"with_reason": False}, False, False),
+    ],
+)
+def test_llm_asks_presets(extra_args, with_presets, asked):
+    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]} if with_presets else CATEGORY
+    config = {"extra_args": extra_args, "annotation_span_categories": [CATEGORY, category]}
+    assert cc.llm_asks_presets(config) is asked
+
+
+def test_llm_presets_without_reason_give_a_warning():
+    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    config = {**copy.deepcopy(UPSTREAM_E), "annotation_span_categories": [CATEGORY, category]}
+    warnings = []
+    normalize({**config, "extra_args": {"with_reason": False}}, "llm_eval", warnings)
+    assert warnings == [
+        "annotation_span_categories[1].reason_presets: not asked, because extra_args.with_reason is false"
+    ]
+    warnings = []
+    normalize(config, "llm_eval", warnings)
+    assert warnings == []
+
+
 def test_span_matching_is_checked_and_survives_the_form():
     base = {"span_matching": "fuzzy"}
     assert from_form(copy.deepcopy(FORM_E), "llm_eval", base)["span_matching"] == "fuzzy"
+    assert from_form({**FORM_E, "spanMatching": "normalized"}, "llm_eval", base)["span_matching"] == "normalized"
 
     with pytest.raises(ConfigError, match="span_matching"):
         normalize({**copy.deepcopy(UPSTREAM_E), "span_matching": "loose"}, "llm_eval")
@@ -774,6 +838,6 @@ def test_analyze_tabs_go_to_an_llm_config():
     config = normalize(coded_c(tab()), "crowdsourcing")
     subset, _ = llm_subset(config)
     assert subset["analyze_tabs"] == [tab()]
-    # the LLM categories lose their presets in the subset, so the code is unknown there
-    with pytest.raises(ConfigError, match="unknown code 'NotInSeafile'"):
-        normalize({**copy.deepcopy(UPSTREAM_E), **subset}, "llm_eval")
+    # the LLM categories keep their presets, so the tab's codes are known there too
+    out = normalize({**copy.deepcopy(UPSTREAM_E), **subset}, "llm_eval")
+    assert out["analyze_tabs"] == [tab()]

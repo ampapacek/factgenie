@@ -1,5 +1,6 @@
 import logging
 
+from factgenie import campaign_config
 from factgenie.annotations import AnnotationModelFactory
 from factgenie.prompting import extra_fields
 from factgenie.prompting import transforms as t
@@ -23,7 +24,10 @@ class SentenceSplitAnnotationStrategy(SequentialStrategy):
         annotation_granularity = self.config.get("annotation_granularity", "words")
         span_matching = self.config.get("span_matching", "exact")
         with_reason = self.extra_args.get("with_reason", True)
-        output_validation_model = AnnotationModelFactory.get_output_model(with_reason)
+        # the judge may attach preset codes to a span; what is dropped of them goes to the record's metadata
+        with_presets = campaign_config.llm_asks_presets(self.config)
+        presets_problems = SequentialStrategy.PRESETS_PROBLEMS if with_presets else None
+        output_validation_model = AnnotationModelFactory.get_output_model(with_reason, with_presets=with_presets)
 
         sequence = [
             # 1. Split sentences
@@ -43,9 +47,16 @@ class SentenceSplitAnnotationStrategy(SequentialStrategy):
                 output_validation_model,
                 annotation_granularity,
                 span_matching,
+                presets_problems,
             ),
         ]
         # the sentences are asked about one by one, so the follow-up is a separate question that repeats the context
         sequence += extra_fields.steps(self.config, None, ANNOTATION_RESPONSE)
-        sequence.append(t.Metadata([PROMPT, THINKING_TRACE] + extra_fields.metadata_fields(self.config)))
+        sequence.append(
+            t.Metadata(
+                [PROMPT, THINKING_TRACE]
+                + ([presets_problems] if presets_problems else [])
+                + extra_fields.metadata_fields(self.config)
+            )
+        )
         return sequence
