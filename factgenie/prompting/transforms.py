@@ -14,6 +14,7 @@ import numpy as np
 from fast_edit_distance import edit_distance
 from pydantic import BaseModel, ValidationError
 
+from factgenie import campaign_config
 from factgenie.annotations import AnnotationModelFactory
 from factgenie.colors import Ansi
 from factgenie.prompting import text_processing
@@ -574,9 +575,15 @@ class ParseAnnotations(Transform):
         output_validation_model: Type[BaseModel],
         annotation_granularity: str = "words",
         span_matching: str = "exact",
+        presets_problems_field: str | None = None,
     ):
+        """
+        presets_problems_field: when set, each example gets this field too: what was dropped of the preset codes the
+        model returned (a list of strings, empty when nothing was).
+        """
         self.input_field = input_field
         self.output_field = output_field
+        self.presets_problems_field = presets_problems_field
         self.span_matching = span_matching
         self.annotation_span_categories = annotation_span_categories
         self.annotation_overlap_allowed = annotation_overlap_allowed
@@ -589,7 +596,7 @@ class ParseAnnotations(Transform):
 
     @property
     def outputs_fields(self) -> list[str]:
-        return [self.output_field]
+        return [self.output_field] + ([self.presets_problems_field] if self.presets_problems_field else [])
 
     def parse_annotations(self, c: dict, api: ModelAPI):
         """
@@ -602,6 +609,11 @@ class ParseAnnotations(Transform):
         Returns:
             A list of validated annotations.
         """
+        return self._parse(c)[0]
+
+    def _parse(self, c: dict):
+        """The validated annotations and the problems of their preset codes."""
+        presets_problems = []
 
         annotations_json = c[self.input_field]
         text = c["text"]
@@ -619,7 +631,7 @@ class ParseAnnotations(Transform):
                 logger.error(f"Model response is not a valid JSON.")
                 logger.error(f"Model response: {annotations_json}")
 
-            return []
+            return [], presets_problems
 
         annotation_list = []
 
@@ -686,15 +698,33 @@ class ParseAnnotations(Transform):
                 logger.warning(f"❌ Span EMPTY.")
                 continue
 
+            if "reason_presets" in annotation_d:
+                category = self.annotation_span_categories[annotation_d["type"]]
+                kept, problems = campaign_config.clean_llm_codes(category, annotation_d["reason_presets"])
+                for problem in problems:
+                    problem = f'span {i} ({annotation_type_str}, "{matched_text}"): {problem}'
+                    logger.warning(f"Preset codes: {problem}")
+                    presets_problems.append(problem)
+                if kept:
+                    annotation_d["reason_presets"] = kept
+                else:
+                    del annotation_d["reason_presets"]
+
             logger.info(
                 f'[\033[32m\033[1m{annotation_type_str}\033[0m] "\033[32m{matched_text}\033[0m" ({match.start}:{match.end})'
             )
 
             annotation_list.append(annotation_d)
 
-        return annotation_list
+        return annotation_list, presets_problems
+
+    def _parse_fields(self, c: dict, api: ModelAPI) -> dict:
+        annotations, presets_problems = self._parse(c)
+        return {self.output_field: annotations, self.presets_problems_field: presets_problems}
 
     def __call__(self, current: list[dict], api: ModelAPI) -> list[dict]:
+        if self.presets_problems_field:
+            return derive_and_upsert_fields(current, api, self._parse_fields)
         return derive_field(current, api, self.parse_annotations, self.output_field)
 
 
