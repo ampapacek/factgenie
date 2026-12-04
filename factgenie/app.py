@@ -1217,7 +1217,15 @@ def login():
             resp.set_cookie("auth", f"{username}:{password}", path="/")
             return resp
         else:
-            return "Login failed", 401
+            return (
+                render_template(
+                    "pages/login.html",
+                    host_prefix=app.config["host_prefix"],
+                    error="Incorrect username or password.",
+                    username=username,
+                ),
+                401,
+            )
     return render_template("pages/login.html", host_prefix=app.config["host_prefix"])
 
 
