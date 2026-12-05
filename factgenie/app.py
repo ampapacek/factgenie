@@ -1582,7 +1582,7 @@ def save_config():
 
     utils.save_config(filename, config, mode=mode)
 
-    return jsonify(success=True, warnings=warnings)
+    return jsonify(success=True, warnings=warnings, config=config)
 
 
 @app.route("/save_generation_outputs", methods=["GET", "POST"])
