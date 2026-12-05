@@ -339,3 +339,115 @@ def test_gamma_route_follows_the_selection_and_names_only_keys(setup):
     assert setup.get("/analyze/agreement/gamma/judges?annotator=g1").get_json() is None
     assert setup.get("/analyze/agreement/gamma/judges?filter=1").get_json() is None
     assert setup.get("/analyze/agreement/gamma/nonexistent").status_code == 404
+
+
+# ----- several campaigns on one page (`/analyze/compare`) -----
+
+
+def test_compare_needs_two_distinct_campaigns(setup):
+    assert setup.get("/analyze/compare?campaign=human").status_code == 400
+    assert setup.get("/analyze/compare?campaign=human&campaign=human").status_code == 400
+    assert setup.get("/analyze/compare/agreement/gamma?campaign=human").status_code == 400
+
+
+def test_compare_with_an_unknown_or_hidden_campaign_is_a_404(setup):
+    assert setup.get("/analyze/compare?campaign=human&campaign=unknown").status_code == 404
+    assert setup.get("/analyze/compare/agreement/gamma?campaign=human&campaign=unknown").status_code == 404
+    llm = workflows.load_campaign(None, "llm")
+    llm.metadata["hidden_from_regular_users"] = True
+    try:
+        assert setup.get("/analyze/compare?campaign=human&campaign=llm").status_code == 404
+        login(setup)
+        assert setup.get("/analyze/compare?campaign=human&campaign=llm").status_code == 200
+    finally:
+        llm.metadata.pop("hidden_from_regular_users")
+
+
+def test_compare_page_for_a_logged_out_viewer_has_no_real_id(setup):
+    response = setup.get("/analyze/compare?campaign=human&campaign=judges")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    for secret in REAL_IDS + ("model-a", "model-b"):
+        assert secret not in html
+    page = page_of(html)
+    assert [c["letter"] + c["id"] for c in page["campaigns"]] == ["Ahuman", "Bjudges"]
+    assert [a["label"] for a in page["annotators"]] == [
+        "A: Annotator 1",
+        "A: Annotator 2",
+        "A: Annotator 3",
+        "B: Judge 1",
+        "B: Judge 2",
+    ]
+    assert all("alias" not in a for a in page["annotators"])
+    assert {a["key"] for a in page["annotators"]} >= {"judges/g0", "judges/g1"}
+    assert page["tabs"] == ["spans", "agreement"]  # the slider is only in the human campaign
+    assert "toggle-names-btn" not in html
+
+
+def test_compare_page_has_what_its_script_fills(setup):
+    login(setup)
+    html = setup.get("/analyze/compare?campaign=human&campaign=judges").get_data(as_text=True)
+    # analyze.js calls `Analyze.renderJoint` on `#analyze-compare` inside `#analyze-page` and fills these
+    for element in ('id="analyze-page"', 'id="analyze-compare"', 'id="joint-span-tables"', 'id="agreement-groups"'):
+        assert element in html
+    assert "/static/js/analyze.js" in html and "/static/js/annotator-columns.js" in html
+    assert re.search(r'id="joint-summary">Compared on <b>1</b> shared output \(A: 1, B: 1\)', html)
+    assert "Not compared: slider <i>Quality</i> (only in A)" in html
+    statistics = json.loads(re.search(r"window\.statistics = (\{.*\});", html).group(1))
+    assert statistics["spans"]["span"][0]["campaigns"].keys() == {"human", "judges"}
+    assert statistics["agreement"]["matrix"]["raters"][-2:] == ["judges/g0", "judges/g1"]
+    page = page_of(html)
+    assert page["gamma_url"] == "/analyze/compare/agreement/gamma"
+    assert page["can_show_names"] is True
+    assert any(a["label"] == f"A: {REAL_IDS[0]}" and a["alias"].startswith("A: Annotator") for a in page["annotators"])
+
+
+def test_compare_annotator_filter_takes_prefixed_ids(setup):
+    login(setup)
+    html = setup.get("/analyze/compare?campaign=human&campaign=judges&filter=1&annotator=judges/g0").get_data(
+        as_text=True
+    )
+    page = page_of(html)
+    assert page["none_selected"] is True and page["selected"] == ["judges/g0"]
+    assert "Select at least one annotator of each campaign." in html
+    keys = [
+        a["key"]
+        for a in page_of(setup.get("/analyze/compare?campaign=human&campaign=judges").get_data(True))["annotators"]
+    ]
+    human_key = next(k for k in keys if k.startswith("human/"))
+    url = f"/analyze/compare?campaign=human&campaign=judges&filter=1&annotator={human_key}&annotator=judges/g0"
+    page = page_of(setup.get(url).get_data(as_text=True))
+    assert page["selected"] == [human_key, "judges/g0"] and page["filtered"] is True
+    # a key without its campaign prefix selects nothing
+    page = page_of(setup.get("/analyze/compare?campaign=human&campaign=judges&filter=1&annotator=g0").get_data(True))
+    assert page["none_selected"] is True
+
+
+def test_compare_without_shared_output_says_so(setup, tmp_path, monkeypatch):
+    other = make_campaign(tmp_path / "other", [record(5, "model-z", [0])], mode="llm_eval")
+    load = workflows.load_campaign
+    monkeypatch.setattr(
+        workflows, "load_campaign", lambda app, campaign_id: other if campaign_id == "other" else load(app, campaign_id)
+    )
+    html = setup.get("/analyze/compare?campaign=human&campaign=other").get_data(as_text=True)
+    assert 'id="joint-no-shared"' in html and 'id="analyze-tabs"' not in html
+    assert setup.get("/analyze/compare/agreement/gamma?campaign=human&campaign=other").get_json() is None
+    annotation_tables.drop(other.dir)
+
+
+def test_compare_gamma_route_names_only_prefixed_keys(setup):
+    response = setup.get("/analyze/compare/agreement/gamma?campaign=human&campaign=judges")
+    assert response.status_code == 200
+    result = response.get_json()
+    text = response.get_data(as_text=True)
+    for secret in REAL_IDS + ("model-a", "model-b"):
+        assert secret not in text
+    if result is not None:  # pygamma-agreement may be missing
+        assert [g["group"] for g in result["groups"]] == [None, "human", "judges"]
+        assert all("/" in p["a"] and "/" in p["b"] for p in result["pairs"])
+
+
+def test_analyze_list_offers_the_comparison(setup):
+    html = setup.get("/analyze").get_data(as_text=True)
+    assert 'id="compare-btn"' in html
+    assert html.count('class="form-check-input compare-campaign"') == 3
