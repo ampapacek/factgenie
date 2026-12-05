@@ -1,0 +1,36 @@
+{# The annotator filter of Analyze: one block, shown inside a tab (open by default). On the joint page
+(`page.campaigns`) the checkboxes are grouped by campaign and the form keeps the campaigns of the URL. #}
+{% macro filter_block(page, tab) %}
+{% if page.can_filter %}
+<details class="analyze-filter mb-4" open>
+  <summary>Annotators</summary>
+  <form method="get" class="analyze-filter-form mt-2" data-tab="{{ tab }}">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <input type="hidden" name="filter" value="1">
+    {% for c in page.campaigns or [] %}<input type="hidden" name="campaign" value="{{ c.id }}">{% endfor %}
+    {% macro checkbox(a) %}
+    <div class="form-check form-check-inline">
+      <input class="form-check-input" type="checkbox" name="annotator" value="{{ a.key }}"
+        id="{{ tab }}-annotator-{{ a.key }}" {% if a.key in page.selected %}checked{% endif %}>
+      <label class="form-check-label annotator-label" data-key="{{ a.key }}"
+        for="{{ tab }}-annotator-{{ a.key }}">{{ a.alias or a.label }}</label>
+    </div>
+    {% endmacro %}
+    {% if page.campaigns %}
+    {% for c in page.campaigns %}
+    <div class="mb-1 analyze-filter-campaign" data-campaign="{{ c.id }}">
+      <span class="me-2"><b>{{ c.letter }}</b> <small class="text-muted">{{ c.id }}</small></span>
+      {% for a in page.annotators if a.campaign == c.id %}{{ checkbox(a) }}{% endfor %}
+    </div>
+    {% endfor %}
+    <button type="submit" class="btn btn-sm btn-outline-secondary">Apply</button>
+    {% else %}
+    <div class="mb-2">
+      {% for a in page.annotators %}{{ checkbox(a) }}{% endfor %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Apply</button>
+    </div>
+    {% endif %}
+  </form>
+</details>
+{% endif %}
+{% endmacro %}

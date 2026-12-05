@@ -458,15 +458,24 @@ const Analyze = {
         this.state.gammaAsked = true;
         const params = new URLSearchParams(window.location.search);
         params.delete('tab');
-        const url = `${window.url_prefix}/analyze/agreement/gamma/${encodeURIComponent(window.metadata.id)}?${params}`;
+        const url = window.page && window.page.gamma_url
+            ? `${window.page.gamma_url}?${params}`
+            : `${window.url_prefix}/analyze/agreement/gamma/${encodeURIComponent(window.metadata.id)}?${params}`;
         const dash = why => `<span class="text-muted" title="${this.escape(why)}">—</span>`;
         const value = (v, why) => (v === null || v === undefined) ? dash(why) : this.escape(v);
         const noGamma = 'No shared output where both marked spans.';
         $.getJSON(url).done(result => {
             if (!result) {
-                $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean').html(dash('Gamma could not be computed.'));
+                $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean, .agreement-gamma-group').html(dash('Gamma could not be computed.'));
                 return;
             }
+            // the joint page: across and within campaigns
+            $('.agreement-gamma-group').each((_, el) => {
+                const group = el.getAttribute('data-group') || null;
+                const row = (result.groups || []).find(g => (g.group || null) === group);
+                const gamma = row ? row.gamma : { value: null, pairs: 0 };
+                $(el).html(`${value(gamma.value, gamma.pairs ? noGamma : 'No pair of raters here.')} <small class="text-muted">(${this.escape(gamma.pairs)})</small>`);
+            });
             $('#agreement-gamma-value').html(value(result.average.value, noGamma));
             $('#agreement-gamma-pairs').text(result.average.pairs);
             const sums = {};
@@ -485,7 +494,7 @@ const Analyze = {
                 $(el).html(value(mean, noGamma));
             });
         }).fail(() => {
-            $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean').html(dash('Gamma could not be computed.'));
+            $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean, .agreement-gamma-group').html(dash('Gamma could not be computed.'));
         });
     },
 
@@ -601,6 +610,120 @@ const Analyze = {
         $('#coverage-matrix').html(`<table id="coverage-table" class="table table-bordered cov-table">${html}</table>`);
     },
 
+    // ----- several campaigns on one page (`/analyze/compare`) -----
+
+    // The URL of the joint page for these campaign IDs, in this order.
+    compareUrl(prefix, ids) {
+        return `${prefix}/analyze/compare?${ids.map(id => `campaign=${encodeURIComponent(id)}`).join('&')}`;
+    },
+
+    // A table with a column group per campaign: `keys` are the leading columns (`{title, cell(row)}`), `values` the
+    // columns repeated for each campaign (`{title, cell(value, row), tooltip?}`, `value` being `campaignOf(row, id)`).
+    // The first header row names the campaigns by letter, the second the columns.
+    jointTableHtml(id, keys, campaigns, values, rows, campaignOf = (row, cid) => (row.campaigns || {})[cid]) {
+        const head1 = keys.map(k => `<th rowspan="2">${this.escape(k.title)}</th>`).join('') +
+            campaigns.map(c => `<th colspan="${values.length}" class="text-center joint-campaign" title="${this.escape(c.id)}">${this.escape(c.letter)}</th>`).join('');
+        const head2 = campaigns.map(() => values.map(v => {
+            const tip = v.tooltip ? ` title="${this.escape(v.tooltip)}"` : '';
+            return `<th class="text-end"${tip}>${this.escape(v.title)}</th>`;
+        }).join('')).join('');
+        const body = rows.map(row => '<tr>' + keys.map(k => `<td>${k.cell(row)}</td>`).join('') +
+            campaigns.map(c => values.map(v => {
+                const value = campaignOf(row, c.id);
+                return `<td class="text-end">${value === undefined || value === null ? '' : v.cell(value, row)}</td>`;
+            }).join('')).join('') + '</tr>').join('');
+        return `<table id="${id}" class="table table-bordered table-hover table-sm joint-table"><thead><tr>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody></table>`;
+    },
+
+    categoryBadge(categories, index) {
+        const category = (categories || [])[index] || { name: String(index) };
+        return `<span class="badge" style="background-color: ${this.escape(category.color || '#6c757d')}; color: rgb(253, 253, 253);">${this.escape(category.name)}</span>`;
+    },
+
+    // The three span tables of the joint page (by category, by setup, by dataset) as HTML.
+    jointSpanTablesHtml(spans, page) {
+        const category = { title: 'Category', cell: r => this.categoryBadge(page.categories, r.category) };
+        const outputs = { title: 'Shared outputs', cell: r => this.escape(r.outputs) };
+        const values = [
+            { title: 'Annotations', cell: v => this.escape(v.annotation_count), tooltip: 'Annotations of the shared outputs (skipped ones left out).' },
+            { title: 'Count', cell: v => this.escape(v.ann_count), tooltip: 'Spans of the category.' },
+            { title: 'Avg.', cell: v => this.number(v.avg_count), tooltip: 'Spans of the category per annotation.' },
+            { title: 'Prevalence', cell: v => this.number(v.prevalence), tooltip: 'The share of annotations with a span of the category.' },
+        ];
+        const tables = [
+            ['joint-span-table', 'By span categories', [category, outputs], spans.span],
+            ['joint-setup-table', 'By setups', [{ title: 'Setup', cell: r => this.escape(r.setup_id) }, category, outputs], spans.setup],
+            ['joint-dataset-table', 'By datasets', [{ title: 'Dataset', cell: r => this.escape(r.dataset) }, { title: 'Split', cell: r => this.escape(r.split) }, category, outputs], spans.dataset],
+        ];
+        return tables.map(([id, heading, keys, rows]) =>
+            `<h5 class="mt-4">${this.escape(heading)}</h5>` + this.jointTableHtml(id, keys, page.campaigns, values, rows)).join('');
+    },
+
+    jointExtraFieldsHtml(rows, page) {
+        const keys = [{ title: 'Label', cell: r => this.escape(r.label) }, { title: 'Value', cell: r => this.escape(r.value) }];
+        return this.jointTableHtml('joint-extra-fields-table', keys, page.campaigns, [{ title: 'Count', cell: v => this.escape(v) }], rows,
+            (row, cid) => row.counts[cid]);
+    },
+
+    // The slider tables of the joint page: `{overall, setup, example}` as HTML.
+    jointSliderTablesHtml(sliders, page) {
+        const mean = [
+            { title: 'Mean', cell: v => this.escape(v.avg) },
+            { title: 'n', cell: v => this.escape(v.count), tooltip: 'The number of values.' },
+        ];
+        const label = { title: 'Slider', cell: r => this.escape(r.label) };
+        const overall = this.jointTableHtml('joint-slider-overall-table', [label], page.campaigns, mean, sliders.overall);
+        const setup = this.jointTableHtml('joint-slider-setup-table', [{ title: 'Setup', cell: r => this.escape(r.setup_id) }, label],
+            page.campaigns, mean, sliders.by_setup);
+        const hasPreview = sliders.by_example.some(r => r.preview && (r.preview.text || r.preview.id));
+        const keys = [{ title: 'Output', cell: r => this.escape(r.example_idx) }];
+        if (hasPreview) {
+            keys.push({ title: 'ID', cell: r => this.escape((r.preview && r.preview.id) || '') });
+            keys.push({
+                title: 'Preview', cell: r => {
+                    const text = (r.preview && r.preview.text) || '';
+                    return `<span class="preview-text" title="${this.escape(text)}">${this.escape(text)}</span>`;
+                }
+            });
+        }
+        keys.push({ title: 'Setup', cell: r => this.escape(r.setup_id) });
+        const perLabel = sliders.labels.map(l => ({
+            title: l,
+            cell: (v, row) => {
+                const s = v[l];
+                return s ? `<span title="${this.escape(`${s.count} value(s)`)}">${this.escape(s.avg)}</span>` : '';
+            },
+        }));
+        // a row's campaign value: `{label: {avg, count}}` of that campaign
+        const ofCampaign = (row, cid) => {
+            const values = {};
+            for (const l of sliders.labels) {
+                if ((row.sliders[l] || {})[cid]) values[l] = row.sliders[l][cid];
+            }
+            return Object.keys(values).length ? values : null;
+        };
+        const example = this.jointTableHtml('joint-slider-example-table', keys, page.campaigns, perLabel, sliders.by_example, ofCampaign);
+        return { overall, setup, example };
+    },
+
+    // Fills the tables of the joint page (`#analyze-compare`).
+    renderJoint() {
+        const statistics = window.statistics || {};
+        const page = window.page;
+        if (statistics.spans && $('#joint-span-tables').length) {
+            $('#joint-span-tables').html(this.jointSpanTablesHtml(statistics.spans, page));
+        }
+        if (statistics.extra_fields && $('#joint-extra-fields').length) {
+            $('#joint-extra-fields').html(this.jointExtraFieldsHtml(statistics.extra_fields, page));
+        }
+        if (statistics.sliders && $('#joint-slider-overall').length) {
+            const html = this.jointSliderTablesHtml(statistics.sliders, page);
+            $('#joint-slider-overall').html(html.overall);
+            $('#joint-slider-setup').html(html.setup);
+            $('#joint-slider-example').html(html.example);
+        }
+    },
+
     exportCoverage(type) {
         $('#coverage-table').tableExport({ type: type, fileName: `coverage-${window.metadata.id}` });
     },
@@ -624,6 +747,7 @@ $(document).ready(function () {
         Analyze.renderAnnotators();
         Analyze.renderCoverage();
         Analyze.renderCustomTabs();
+        if ($('#analyze-compare').length > 0) Analyze.renderJoint();
         if ($('#tab-agreement').hasClass('active')) Analyze.loadGamma();
         $('#tab-agreement').on('shown.bs.tab', () => Analyze.loadGamma());
         $('#agreement-matrix-measure').on('change', function () {
@@ -644,6 +768,18 @@ $(document).ready(function () {
 
 
 $(document).on('change', '.btn-check-campaign', updateComparisonData);
+
+// The Analyze list: the ticked campaigns, in the order they were ticked, open the joint page.
+const compareTicks = [];
+$(document).on('change', '.compare-campaign', function () {
+    const index = compareTicks.indexOf(this.value);
+    if (this.checked && index < 0) compareTicks.push(this.value);
+    if (!this.checked && index >= 0) compareTicks.splice(index, 1);
+    $('#compare-btn').prop('disabled', compareTicks.length < 2);
+});
+$(document).on('click', '#compare-btn', () => {
+    if (compareTicks.length >= 2) window.location.href = Analyze.compareUrl(window.url_prefix, compareTicks);
+});
 
 if (typeof module !== 'undefined') {
     module.exports = Analyze;

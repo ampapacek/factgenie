@@ -34,6 +34,7 @@ import factgenie.annotators as annotators
 import factgenie.campaign_config as campaign_config
 import factgenie.crowdsourcing as crowdsourcing
 import factgenie.example_parts as example_parts
+import factgenie.joint_analysis as joint_analysis
 import factgenie.llm_campaign as llm_campaign
 import factgenie.llm_runs as llm_runs
 import factgenie.querying as querying
@@ -204,13 +205,18 @@ def analyze_annotators(viewer, campaign, tables):
     ]
 
 
-def analyze_selection(viewer, campaign, tables):
+def analyze_selection(viewer, campaign, tables, prefixed=False):
     """`(annotators, keys, selected)` of an Analyze request: the annotators as `analyze_annotators` gives them, their
     keys and the keys of the `annotator` arguments. All are selected by default; a submitted form (`filter=1`) may
-    untick all of them."""
+    untick all of them. With `prefixed` (the joint page) an `annotator` argument is `<campaign_id>/<key>` and only
+    those of this campaign count; the keys returned are still the campaign's own."""
     annotators_here = analyze_annotators(viewer, campaign, tables)
     keys = [a["key"] for a in annotators_here if a["key"]]
-    selected = [k for k in request.args.getlist("annotator") if k in keys]
+    args = request.args.getlist("annotator")
+    if prefixed:
+        start = f"{campaign.metadata['id']}/"
+        args = [a[len(start) :] for a in args if a.startswith(start)]
+    selected = [k for k in args if k in keys]
     if not selected and request.args.get("filter") != "1":
         selected = keys
     return annotators_here, keys, selected
@@ -313,6 +319,104 @@ def analyze_agreement_gamma(campaign_id):
     if not selected:
         return jsonify(None)
     return jsonify(agreement.gamma_scores(tables, campaign.metadata["config"]["annotation_span_categories"], selected))
+
+
+def analyze_compare_request(viewer):
+    """The campaigns of a joint Analyze request (`campaign` arguments, in order) made comparable:
+    `(campaigns, page_annotators, selected_ids, none_selected, filtered, joint)`. 400 for fewer than two distinct
+    campaigns, 404 when one is unknown or hidden (as for one campaign). A rater is `<campaign_id>/<key>`; its label is
+    prefixed with the campaign's letter and follows the access rules of its campaign."""
+    campaign_ids = list(dict.fromkeys(c for c in request.args.getlist("campaign") if c))
+    if len(campaign_ids) < 2:
+        abort(400, description="Choose two or more different campaigns to compare.")
+    campaigns = [analyze_campaign(viewer, campaign_id) for campaign_id in campaign_ids]
+
+    tables, selected, page_annotators, selected_ids = {}, {}, [], []
+    none_selected = filtered = False
+    for index, campaign in enumerate(campaigns):
+        campaign_id = campaign.metadata["id"]
+        letter = joint_analysis.campaign_letter(index)
+        tables[campaign_id] = campaign_tables(campaign)
+        annotators_here, keys, chosen = analyze_selection(viewer, campaign, tables[campaign_id], prefixed=True)
+        selected[campaign_id] = chosen
+        none_selected = none_selected or (bool(keys) and not chosen)
+        filtered = filtered or len(chosen) < len(keys)
+        selected_ids += [joint_analysis.rater_id(campaign_id, k) for k in chosen]
+        for a in annotators_here:
+            entry = {**a, "key": a["id"], "campaign": campaign_id, "label": f"{letter}: {a['label']}"}
+            if a.get("alias"):
+                entry["alias"] = f"{letter}: {a['alias']}"
+            page_annotators.append(entry)
+    configs = {c.metadata["id"]: c.metadata["config"] for c in campaigns}
+    joint = joint_analysis.joint_tables(tables, configs, selected)
+    return campaigns, page_annotators, selected_ids, none_selected, filtered, joint
+
+
+@app.route("/analyze/compare", methods=["GET"])
+@login_required
+def analyze_compare():
+    """Several campaigns on one Analyze page, compared on the outputs all of them annotated."""
+    viewer = access.viewer(app, request)
+    campaigns, page_annotators, selected_ids, none_selected, filtered, joint = analyze_compare_request(viewer)
+
+    statistics = {} if none_selected else joint_analysis.joint_statistics(joint)
+    if statistics.get("sliders"):
+        datasets = {}
+        for campaign in campaigns:
+            for d in workflows.campaign_dataset_ids(campaign):
+                datasets.setdefault(d, workflows.get_dataset(app, d))
+        rows = statistics["sliders"]["by_example"]
+        keys_of_rows = [(row["dataset"], row["split"], row["example_idx"]) for row in rows]
+        previews = analysis.example_previews({d: v for d, v in datasets.items() if v is not None}, keys_of_rows)
+        analysis.attach_previews(statistics["sliders"], previews)
+        labels = {v.part_config["example_label"] for v in datasets.values() if v is not None}
+    else:
+        labels = set()
+
+    tabs = ["spans"] + (["sliders"] if joint.sliders else []) + ["agreement"]
+    tab = request.args.get("tab")
+    page_campaigns = [
+        {
+            "id": c.metadata["id"],
+            "letter": joint_analysis.campaign_letter(i),
+            "mode": c.metadata["mode"],
+            "outputs": joint.outputs[c.metadata["id"]],
+        }
+        for i, c in enumerate(campaigns)
+    ]
+    return render_template(
+        "pages/analyze_compare.html",
+        statistics=statistics,
+        joint={"categories": joint.categories, "sliders": joint.sliders, "not_compared": joint.not_compared},
+        logged_in=viewer.logged_in,
+        page={
+            "tabs": tabs,
+            "tab": tab if tab in tabs else "spans",
+            "campaigns": page_campaigns,
+            "annotators": page_annotators,
+            "can_show_names": viewer.logged_in and any(a["kind"] == "human" for a in page_annotators),
+            "can_filter": len(page_annotators) > len(campaigns),
+            "selected": selected_ids,
+            "filtered": filtered,
+            "none_selected": none_selected,
+            "categories": joint.categories,
+            "gamma_url": f"{app.config['host_prefix']}/analyze/compare/agreement/gamma",
+            "example_label": labels.pop() if len(labels) == 1 else example_parts.DEFAULT_LABEL,
+        },
+        host_prefix=app.config["host_prefix"],
+    )
+
+
+@app.route("/analyze/compare/agreement/gamma", methods=["GET"])
+@login_required
+def analyze_compare_agreement_gamma():
+    """Gamma of the Agreement tab of the joint page, with the same arguments as the page: `joint_analysis.joint_gamma`
+    or `null`."""
+    viewer = access.viewer(app, request)
+    _, _, _, none_selected, _, joint = analyze_compare_request(viewer)
+    if none_selected or not joint.shared_units:
+        return jsonify(None)
+    return jsonify(joint_analysis.joint_gamma(joint))
 
 
 def annotator_registry(campaign):
