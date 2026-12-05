@@ -368,6 +368,20 @@ def agreement(tables, categories, selected_keys=None, slider_order=()):
     }
 
 
+def pair_groups(rows, group_of, groups, measures):
+    """The pair rows (`{"a", "b", <measure>: value}`) averaged by the groups of their raters (e.g. the campaigns of a
+    joint page): `[{"group": None, ...}, {"group": g, ...} for g in groups]`, the first row over the pairs across groups
+    (raters of two different groups), the others over the pairs within one group. Each row has
+    `{measure: {"value", "pairs"}}` like the averages of `agreement`; a group with no pair has value None, pairs 0.
+    `group_of` is `{rater: group}`. The output of `agreement` itself is not changed."""
+    across = [r for r in rows if group_of.get(r["a"]) != group_of.get(r["b"])]
+    result = [{"group": None, **{m: _summary(r[m] for r in across) for m in measures}}]
+    for group in groups:
+        within = [r for r in rows if group_of.get(r["a"]) == group_of.get(r["b"]) == group]
+        result.append({"group": group, **{m: _summary(r[m] for r in within) for m in measures}})
+    return result
+
+
 def gamma_scores(tables, categories, selected_keys=None):
     """Gamma of the span agreement: `{"average": {"value", "pairs"}, "pairs": [{"a", "b", "gamma"}]}`, or None when
     the packages are missing or there is nothing to compare. A pair's gamma is the mean over the shared outputs where
