@@ -323,7 +323,42 @@ const joint = createWindow(['browse-filters.js', 'annotator-columns.js', 'analyz
 });
 joint.$.fn.bootstrapTable = function () { return this; };
 
+// "Save comparison…" on the joint page and the delete buttons of the Analyze list.
+const saving = createWindow(['browse-filters.js', 'annotator-columns.js', 'analyze.js'], ['Analyze'], w => {
+    w.document.body.innerHTML = '<button id="save-comparison-btn"></button><small id="save-comparison-status"></small>' +
+        '<button class="delete-comparison" data-name="Old one"></button>';
+    w.page = { campaigns: [{ id: 'human', letter: 'A' }, { id: 'judge', letter: 'B' }] };
+    w.url_prefix = '/pre';
+});
+const posted = [];
+saving.$.ajax = options => {
+    posted.push([options.url, JSON.parse(options.data)]);
+    return saving.$.Deferred().resolve({ success: true, message: 'Saved as "Mine".' }).promise();
+};
+
+test('saving posts the name and the campaigns of the page, in page order', () => {
+    saving.prompt = () => '  Mine ';
+    saving.$('#save-comparison-btn').trigger('click');
+    assertEqual(posted.pop(), ['/pre/analyze/comparisons/save', { name: 'Mine', campaigns: ['human', 'judge'] }]);
+    saving.prompt = () => null;
+    saving.$('#save-comparison-btn').trigger('click');
+    assertEqual(posted.length, 0);
+});
+
+test('deleting asks first and posts the name', () => {
+    saving.confirm = () => false;
+    saving.$('.delete-comparison').trigger('click');
+    assertEqual(posted.length, 0);
+    saving.confirm = () => true;
+    try { saving.$('.delete-comparison').trigger('click'); } catch (e) { /* jsdom has no reload */ }
+    assertEqual(posted.pop(), ['/pre/analyze/comparisons/delete', { name: 'Old one' }]);
+});
+
 setTimeout(() => {
+    test('saving shows the answer', () => {
+        assertEqual(saving.$('#save-comparison-status').text(), 'Saved as "Mine".');
+        assertEqual(saving.$('#save-comparison-status').hasClass('text-success'), true);
+    });
     test('the joint page fills its tables when it loads', () => {
         const $j = joint.$;
         assertEqual($j('#joint-span-tables table').length, 3);

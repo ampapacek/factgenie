@@ -14,6 +14,7 @@ INPUT_DIR = PACKAGE_DIR / "data" / "inputs"
 OUTPUT_DIR = PACKAGE_DIR / "data" / "outputs"
 
 DATASET_CONFIG_PATH = PACKAGE_DIR / "data" / "datasets.yml"
+ANALYZE_COMPARISONS_PATH = PACKAGE_DIR / "data" / "analyze_comparisons.yml"
 RESOURCES_CONFIG_PATH = PACKAGE_DIR / "config" / "resources.yml"
 
 MAIN_CONFIG_PATH = PACKAGE_DIR / "config" / "config.yml"

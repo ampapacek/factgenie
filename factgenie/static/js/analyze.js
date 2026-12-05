@@ -783,6 +783,30 @@ $(document).on('click', '#compare-btn', () => {
     if (compareTicks.length >= 2) window.location.href = Analyze.compareUrl(window.url_prefix, compareTicks);
 });
 
+// Saved comparisons: "Save comparison…" on the joint page, the delete buttons in the Analyze list.
+function postComparison(path, data) {
+    return $.ajax({ url: `${window.url_prefix}/analyze/comparisons/${path}`, method: 'POST', contentType: 'application/json', data: JSON.stringify(data) })
+        .then(answer => answer, () => ({ success: false, error: 'The request failed.' }));
+}
+$(document).on('click', '#save-comparison-btn', () => {
+    const name = window.prompt('Name of the comparison (a saved one with the same name is replaced):');
+    if (name === null || !name.trim()) return;
+    const campaigns = window.page.campaigns.map(c => c.id);
+    postComparison('save', { name: name.trim(), campaigns }).then(answer => {
+        $('#save-comparison-status').removeClass('text-success text-danger')
+            .addClass(answer.success ? 'text-success' : 'text-danger')
+            .text(answer.success ? answer.message : answer.error);
+    });
+});
+$(document).on('click', '.delete-comparison', function () {
+    const name = $(this).attr('data-name');
+    if (!window.confirm(`Delete the saved comparison "${name}"? The campaigns stay.`)) return;
+    postComparison('delete', { name }).then(answer => {
+        if (answer.success) window.location.reload();
+        else window.alert(answer.error);
+    });
+});
+
 if (typeof module !== 'undefined') {
     module.exports = Analyze;
 }

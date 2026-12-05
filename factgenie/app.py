@@ -39,9 +39,17 @@ import factgenie.llm_campaign as llm_campaign
 import factgenie.llm_runs as llm_runs
 import factgenie.querying as querying
 import factgenie.redo as redo
+import factgenie.saved_comparisons as saved_comparisons
 import factgenie.utils as utils
 import factgenie.workflows as workflows
-from factgenie import CAMPAIGN_DIR, INPUT_DIR, PACKAGE_DIR, STATIC_DIR, TEMPLATES_DIR
+from factgenie import (
+    ANALYZE_COMPARISONS_PATH,
+    CAMPAIGN_DIR,
+    INPUT_DIR,
+    PACKAGE_DIR,
+    STATIC_DIR,
+    TEMPLATES_DIR,
+)
 from factgenie.annotation_store import StoreError, Unit
 from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
 from factgenie.models import ModelFactory
@@ -174,9 +182,54 @@ def analyze():
     return render_template(
         "pages/analyze.html",
         campaigns=campaigns,
+        comparisons=listed_comparisons(viewer, campaigns),
         logged_in=viewer.logged_in,
         host_prefix=app.config["host_prefix"],
     )
+
+
+def listed_comparisons(viewer, visible):
+    """The saved comparisons the Analyze list shows: `[{name, campaigns, created, url, missing}]`. `missing` lists the
+    campaigns that no longer exist (or are hidden). A comparison with a missing campaign is shown only to a logged-in
+    viewer, who can delete it; to others it is left out, so they never learn a hidden campaign's ID."""
+    shown = []
+    for item in saved_comparisons.load(ANALYZE_COMPARISONS_PATH):
+        missing = [c for c in item["campaigns"] if c not in visible]
+        if missing and not viewer.logged_in:
+            continue
+        query = urllib.parse.urlencode([("campaign", c) for c in item["campaigns"]])
+        shown.append({**item, "missing": missing, "url": f"{app.config['host_prefix']}/analyze/compare?{query}"})
+    return shown
+
+
+@app.route("/analyze/comparisons/save", methods=["POST"])
+@login_required
+def analyze_comparisons_save():
+    """Save the campaigns of a joint page under a name (`{name, campaigns}`); logged-in viewers only."""
+    if not access.viewer(app, request).logged_in:
+        abort(403)
+    data = request.get_json(silent=True) or {}
+    campaign_ids = data.get("campaigns") or []
+    unknown = [c for c in campaign_ids if workflows.load_campaign(app, campaign_id=c) is None]
+    if unknown:
+        return utils.error(f"Unknown campaign: {', '.join(unknown)}")
+    try:
+        entry = saved_comparisons.save(ANALYZE_COMPARISONS_PATH, data.get("name"), campaign_ids)
+    except saved_comparisons.Invalid as e:
+        return utils.error(str(e))
+    return utils.success(f"Saved as \"{entry['name']}\". It is listed on the Analyze page.")
+
+
+@app.route("/analyze/comparisons/delete", methods=["POST"])
+@login_required
+def analyze_comparisons_delete():
+    """Delete a saved comparison by name (`{name}`); logged-in viewers only."""
+    if not access.viewer(app, request).logged_in:
+        abort(403)
+    name = (request.get_json(silent=True) or {}).get("name")
+    if not saved_comparisons.delete(ANALYZE_COMPARISONS_PATH, name):
+        return utils.error("No saved comparison has this name.")
+    return utils.success()
 
 
 ANALYZE_TABS = ("spans", "sliders", "annotators", "coverage", "agreement")
