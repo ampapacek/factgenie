@@ -262,4 +262,74 @@ test('each item of a bucket card links to itself in Browse', () => {
     assertEqual(filtersOf(href).conditions.map(c => c.field), ['annotator', 'setup', 'span_category', 'span_text']);
 });
 
-finish();
+
+// ----- the joint page (several campaigns) -----
+
+const jointPage = {
+    campaigns: [{ id: 'hum', letter: 'A' }, { id: 'llm', letter: 'B' }],
+    categories: [{ name: 'Wrong', color: 'red' }],
+    annotators: [],
+};
+const jointStatistics = {
+    shared_outputs: 2,
+    spans: {
+        span: [{ category: 0, outputs: 2, campaigns: { hum: { annotation_count: 3, ann_count: 2, avg_count: 0.667, prevalence: 0.5 }, llm: { annotation_count: 2, ann_count: 0, avg_count: 0, prevalence: 0 } } }],
+        setup: [{ setup_id: 's1', category: 0, outputs: 2, campaigns: { hum: { annotation_count: 3, ann_count: 2, avg_count: 0.667, prevalence: 0.5 } } }],
+        dataset: [],
+    },
+    extra_fields: [{ label: 'Flag', value: 'yes', counts: { llm: 4 } }],
+    sliders: {
+        labels: ['Quality'],
+        overall: [{ label: 'Quality', campaigns: { hum: { avg: 4, count: 3 }, llm: { avg: 3.5, count: 2 } } }],
+        by_setup: [],
+        by_example: [{ dataset: 'd', split: 't', setup_id: 's1', example_idx: 0, sliders: { Quality: { llm: { avg: 5, count: 1 } } } }],
+    },
+};
+
+test('the joint page URL keeps the campaign order', () => {
+    assertEqual(Analyze.compareUrl('/p', ['b c', 'a']), '/p/analyze/compare?campaign=b%20c&campaign=a');
+});
+
+test('a joint table has a column group per campaign', () => {
+    const html = Analyze.jointSpanTablesHtml(jointStatistics.spans, jointPage);
+    const tables = $('<div>').html(html).find('table');
+    assertEqual(tables.map((_, t) => t.id).get(), ['joint-span-table', 'joint-setup-table', 'joint-dataset-table']);
+    const first = tables.first();
+    const groups = first.find('thead tr').first().find('th.joint-campaign');
+    assertEqual(groups.map((_, th) => [$(th).text(), th.getAttribute('colspan'), th.title]).get(), ['A', '4', 'hum', 'B', '4', 'llm']);
+    assertEqual(first.find('thead tr').eq(1).find('th').length, 8);
+    const cells = first.find('tbody tr').first().find('td').map((_, td) => $(td).text()).get();
+    assertEqual(cells.slice(1), ['2', '3', '2', '0.667', '0.5', '2', '0', '0', '0']);
+    // a campaign without a row in a group has empty cells
+    const setupCells = tables.eq(1).find('tbody td').map((_, td) => $(td).text()).get();
+    assertEqual(setupCells.slice(-4), ['', '', '', '']);
+});
+
+test('joint extra fields and sliders read the right campaign', () => {
+    const extra = $('<div>').html(Analyze.jointExtraFieldsHtml(jointStatistics.extra_fields, jointPage));
+    assertEqual(extra.find('tbody td').map((_, td) => $(td).text()).get(), ['Flag', 'yes', '', '4']);
+    const sliders = Analyze.jointSliderTablesHtml(jointStatistics.sliders, jointPage);
+    assertEqual($('<div>').html(sliders.overall).find('tbody td').map((_, td) => $(td).text()).get(), ['Quality', '4', '3', '3.5', '2']);
+    assertEqual($('<div>').html(sliders.example).find('tbody td').map((_, td) => $(td).text()).get(), ['0', 's1', '', '5']);
+});
+
+// The page script of the joint page: the markup the server renders (ids as in `analyze_compare.html`), then the scripts.
+const joint = createWindow(['browse-filters.js', 'annotator-columns.js', 'analyze.js'], ['Analyze'], w => {
+    w.document.body.innerHTML = '<div id="analyze-page"><div id="analyze-compare"></div><div id="joint-span-tables"></div>' +
+        '<div id="joint-extra-fields"></div><div id="joint-slider-overall"></div><div id="joint-slider-setup"></div><div id="joint-slider-example"></div></div>';
+    w.metadata = { id: null, config: { annotation_span_categories: [] } };
+    w.page = jointPage;
+    w.statistics = jointStatistics;
+});
+joint.$.fn.bootstrapTable = function () { return this; };
+
+setTimeout(() => {
+    test('the joint page fills its tables when it loads', () => {
+        const $j = joint.$;
+        assertEqual($j('#joint-span-tables table').length, 3);
+        assertEqual($j('#joint-extra-fields table').length, 1);
+        assertEqual($j('#joint-slider-overall table').length, 1);
+        assertEqual($j('#joint-slider-example table').length, 1);
+    });
+    finish();
+}, 50);
