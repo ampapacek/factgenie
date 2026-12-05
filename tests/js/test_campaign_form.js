@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
@@ -150,6 +150,22 @@ test('a saved config is known to the form: configs, Load dropdown and name sugge
     assertEqual($('#llmConfig option').map((i, o) => o.value).get().join(','), '[None],new.yaml', 'one option');
     assertEqual($('#datalistOptions option').length, 1, 'one suggestion');
     assertEqual($('#datalistOptions option').val(), 'new', 'name without suffix');
+});
+
+test('the Save config button registers the saved config, so Load offers it without a reload', () => {
+    $('body').append('<input id="config-save-filename" value="from-button"><button id="save-cfg-submit"></button>');
+    window.url_prefix = '';
+    window.configs = {};
+    const origPost = window.$.post;
+    window.$.fn.modal = () => {};
+    window.$.post = (opts) => opts.success({ success: true, warnings: [], config: { saved: true } });
+    try {
+        window.saveConfig('llm_eval');
+    } finally {
+        window.$.post = origPost;
+    }
+    assertEqual(window.configs['from-button.yaml'].saved, true, 'config registered');
+    assertEqual($('#llmConfig option').filter((i, o) => o.value === 'from-button.yaml').length, 1, 'Load option added');
 });
 
 finish();

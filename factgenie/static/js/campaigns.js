@@ -99,7 +99,6 @@ function submitLLMCampaignCreate(campaignId, campaignData, config) {
             if (response.success !== true) {
                 alert(response.error);
             } else {
-                registerSavedConfig(filename, response.config || config);
                 showConfigWarnings(response);
                 window.location.href = `${url_prefix}/${mode}`;
             }
@@ -679,6 +678,7 @@ function saveConfig(mode) {
             if (response.success !== true) {
                 alert(response.error);
             } else {
+                registerSavedConfig(filename, response.config || config);
                 showConfigWarnings(response);
                 // change color of the button save-cfg-submit to green for a second with the label "Saved!", then back to normal
                 $("#save-cfg-submit").removeClass("btn-primary").addClass("btn-success").text("Saved!");
