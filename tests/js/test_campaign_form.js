@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'getExtraFieldsConfig', 'gatherConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
@@ -139,6 +139,17 @@ test('span matching is filled from a config and sent with the form', () => {
     assertEqual(window.gatherConfig().spanMatching, 'normalized', 'sent');
     window.fillLLMForm({}, false);
     assertEqual($("#spanMatching").val(), 'exact', 'a full fill without it sets the default');
+});
+
+test('a saved config is known to the form: configs, Load dropdown and name suggestions, without duplicates', () => {
+    $('body').append('<select id="llmConfig"><option value="[None]">[None]</option></select><datalist id="datalistOptions"></datalist>');
+    window.configs = {};
+    window.registerSavedConfig('new.yaml', { a: 1 });
+    window.registerSavedConfig('new.yaml', { a: 2 });
+    assertEqual(window.configs['new.yaml'].a, 2, 'the entry is updated');
+    assertEqual($('#llmConfig option').map((i, o) => o.value).get().join(','), '[None],new.yaml', 'one option');
+    assertEqual($('#datalistOptions option').length, 1, 'one suggestion');
+    assertEqual($('#datalistOptions option').val(), 'new', 'name without suffix');
 });
 
 finish();

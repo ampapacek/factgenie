@@ -99,6 +99,7 @@ function submitLLMCampaignCreate(campaignId, campaignData, config) {
             if (response.success !== true) {
                 alert(response.error);
             } else {
+                registerSavedConfig(filename, response.config || config);
                 showConfigWarnings(response);
                 window.location.href = `${url_prefix}/${mode}`;
             }
@@ -634,6 +635,24 @@ function runLLMCampaign(campaignId) {
             }
         }
     });
+}
+
+// Make a config that was just saved known to the form: the overwrite check, the Load dropdown and the name suggestions.
+function registerSavedConfig(filename, config) {
+    window.configs = window.configs || {};
+    window.configs[filename] = config;
+
+    for (const selector of ["#crowdsourcingConfig", "#llmConfig"]) {
+        const select = $(selector);
+        if (select.length && select.find("option").filter((i, opt) => opt.value === filename).length === 0) {
+            select.append($("<option>").val(filename).text(filename));
+        }
+    }
+    const datalist = $("#datalistOptions");
+    const suggestion = filename.split(".")[0];
+    if (datalist.length && datalist.find("option").filter((i, opt) => opt.value === suggestion).length === 0) {
+        datalist.append($("<option>").val(suggestion).text(filename));
+    }
 }
 
 function saveConfig(mode) {
