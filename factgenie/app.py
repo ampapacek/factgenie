@@ -324,8 +324,8 @@ def analyze_agreement_gamma(campaign_id):
 def analyze_compare_request(viewer):
     """The campaigns of a joint Analyze request (`campaign` arguments, in order) made comparable:
     `(campaigns, page_annotators, selected_ids, none_selected, filtered, joint)`. 400 for fewer than two distinct
-    campaigns, 404 when one is unknown or hidden (as for one campaign). A rater is `<campaign_id>/<key>`; its label is
-    prefixed with the campaign's letter and follows the access rules of its campaign."""
+    campaigns, 404 when one is unknown or hidden (as for one campaign). A rater is `<campaign_id>/<key>`; its label
+    follows the access rules of its campaign and is shown under its campaign's letter, not prefixed with it."""
     campaign_ids = list(dict.fromkeys(c for c in request.args.getlist("campaign") if c))
     if len(campaign_ids) < 2:
         abort(400, description="Choose two or more different campaigns to compare.")
@@ -333,9 +333,8 @@ def analyze_compare_request(viewer):
 
     tables, selected, page_annotators, selected_ids = {}, {}, [], []
     none_selected = filtered = False
-    for index, campaign in enumerate(campaigns):
+    for campaign in campaigns:
         campaign_id = campaign.metadata["id"]
-        letter = joint_analysis.campaign_letter(index)
         tables[campaign_id] = campaign_tables(campaign)
         annotators_here, keys, chosen = analyze_selection(viewer, campaign, tables[campaign_id], prefixed=True)
         selected[campaign_id] = chosen
@@ -343,10 +342,7 @@ def analyze_compare_request(viewer):
         filtered = filtered or len(chosen) < len(keys)
         selected_ids += [joint_analysis.rater_id(campaign_id, k) for k in chosen]
         for a in annotators_here:
-            entry = {**a, "key": a["id"], "campaign": campaign_id, "label": f"{letter}: {a['label']}"}
-            if a.get("alias"):
-                entry["alias"] = f"{letter}: {a['alias']}"
-            page_annotators.append(entry)
+            page_annotators.append({**a, "key": a["id"], "campaign": campaign_id})
     configs = {c.metadata["id"]: c.metadata["config"] for c in campaigns}
     joint = joint_analysis.joint_tables(tables, configs, selected)
     return campaigns, page_annotators, selected_ids, none_selected, filtered, joint
