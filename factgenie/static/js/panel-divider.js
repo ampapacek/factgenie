@@ -6,9 +6,10 @@ const PanelDivider = {
         const instance = Split([left, right], {
             sizes: start,
             gutterSize: 8,
-            onDragEnd: (newSizes) => {
+            // Split.js 1.3.5 passes no sizes to onDragEnd: read them from the instance
+            onDragEnd: () => {
                 if (storageKey) {
-                    PanelDivider.save(storageKey, newSizes);
+                    PanelDivider.save(storageKey, instance.getSizes());
                 }
             },
             gutter: (index, direction) => {
