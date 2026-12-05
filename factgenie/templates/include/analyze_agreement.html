@@ -10,6 +10,9 @@
       %}{% endmacro %}
       {% set no_f1 = 'Neither ' ~ who ~ ' of the pair marked a span here, so F1 says nothing.' %}
       {% set no_r = 'Needs two or more shared values that vary on both sides.' %}
+      {% set few_shared = ((ag or {}).get('matrix') or {}).get('few_shared') %}
+      {% macro shade_color(v) %}{% if v >= 0 %}rgba(25, 135, 84, {{ (v * 0.6) | round(2) }}){% else %}rgba(220, 53,
+      69, {{ (-v * 0.6) | round(2) }}){% endif %}{% endmacro %}
       {% set no_gamma = 'No shared output where both marked spans.' %}
         <button class="btn btn-sm btn-outline-secondary float-end" type="button" data-bs-toggle="collapse"
           data-bs-target="#agreement-help" aria-expanded="false" aria-controls="agreement-help">Help</button>
@@ -17,7 +20,7 @@
           <div class="card card-body small mt-2 mb-3">
             <p class="mb-2">How much the {{ who }}s agree with each other, compared pair by pair on the outputs both
               of them annotated. The tables average over the pairs; <i>By pair</i> shows each pair, with each
-              {{ who }}'s average with the others in the last column. Greener is better agreement. Skipped outputs are
+              {{ who }}'s average with the others in the last column. Greener is better agreement; red (sliders) means opposite. Skipped outputs are
               left out. A dash means the number cannot be computed (hover for why).</p>
             <dl class="mb-0">
               <dt>F1, same category</dt>
@@ -30,9 +33,12 @@
               <dd>Pairs up the spans of the two (by position and category) and measures how far apart the matched
                 spans are, compared with how far apart random spans would be. 1 is perfect, 0 is chance level, and
                 it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries.</dd>
-              <dt>Sliders: difference · r</dt>
-              <dd>The mean absolute difference of the two values (lower is better) and their correlation <i>r</i> (1:
-                they rank the outputs alike).</dd>
+              <dt>Sliders: r · difference</dt>
+              <dd>The correlation <i>r</i> of the two values (1: they rank the outputs alike, 0: unrelated, below 0:
+                opposite) and their mean absolute difference (Δ, lower is better). A rater who is always one point
+                stricter still has a high r. In <i>By pair</i> the colour follows r: green above 0, red below; n is
+                the number of shared values, and with fewer than {{ few_shared or 'a few' }} the colour is lighter, since r is
+                unreliable there.</dd>
               {% if page.campaigns %}
               <dt>Across and within campaigns</dt>
               <dd>The pairs of raters from two different campaigns (e.g. a judge and a human) are averaged as
@@ -228,14 +234,18 @@
                 {% elif b not in ag.matrix.shared[a] %}<td class="text-muted{{ gs }}" title="No shared output">·</td>
                 {% elif m.lazy %}<td class="agreement-gamma-cell{{ gs }}" data-a="{{ a }}" data-b="{{ b }}"
                   title="{{ ag.matrix.shared[a][b] }} shared outputs"><span class="text-muted">…</span></td>
+                {% elif m.signed %}{% set n = m.counts[a][b] %}<td {% if gs %}class="{{ gs | trim }}" {% endif
+                  %}title="{{ n }} shared value{{ 's' if n != 1 }}{% if n < few_shared %}: r is unreliable with so few{% endif %}"
+                  {% if b in m.shade[a] %}style="background-color: {{ shade_color(m.shade[a][b]) }}" {% endif %}>{{
+                  num(m.cells[a][b], no_r) }} <small class="text-muted">· Δ {{ num(m.second[a][b], no_r) }} · n {{ n
+                    }}</small></td>
                 {% else %}<td {% if gs %}class="{{ gs | trim }}" {% endif %}title="{{ ag.matrix.shared[a][b] }} shared outputs" {% if b in m.shade[a]
-                  %}style="background-color: rgba(25, 135, 84, {{ (m.shade[a][b] * 0.6) | round(2) }})" {% endif %}>{{
-                  num(m.cells[a][b], no_f1) }}{% if m.second %} <small class="text-muted">· r {{ num(m.second[a][b],
-                    no_r) }}</small>{% endif %}</td>
+                  %}style="background-color: {{ shade_color(m.shade[a][b]) }}" {% endif %}>{{ num(m.cells[a][b], no_f1)
+                  }}</td>
                 {% endif %}
                 {% endfor %}
                 <td class="border-start border-2 {% if m.lazy %}agreement-gamma-mean{% endif %}" data-key="{{ a }}">{% if m.lazy %}…{% else %}{{
-                  num(m.mean[a], 'No defined value with the others') }}{% if m.second %} <small class="text-muted">· r
+                  num(m.mean[a], 'No defined value with the others') }}{% if m.second %} <small class="text-muted">· Δ
                     {{ num(m.second_mean[a], no_r) }}</small>{% endif %}{% endif %}</td>
               </tr>
               {% endfor %}

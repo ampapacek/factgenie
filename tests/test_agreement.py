@@ -154,8 +154,28 @@ def test_by_pair_matrix(tables_of, monkeypatch):
     assert f1["mean"] == {a: 0.5, b: 1.0, c: 0.0}
 
     (q,) = [m for m in matrix["measures"] if m["label"] == "Q"]
-    assert q["cells"][a] == {b: 2.0, c: 0.0} and q["second"][a] == {b: None, c: None}
-    assert q["shade"][a][c] == 1.0 and q["shade"][a][b] == 0.0  # a smaller difference is greener
+    # sliders show r first (undefined with one shared value), then the difference and the count
+    assert q["signed"] and q["cells"][a] == {b: None, c: None} and q["second"][a] == {b: 2.0, c: 0.0}
+    assert q["counts"][a] == {b: 1, c: 1} and q["shade"][a] == {}
     # all sliders: a-b average Q (2.0) and P (0.0); a-c has only Q
-    assert measures["sliders-all"]["cells"][a] == {b: 1.0, c: 0.0}
+    assert measures["sliders-all"]["second"][a] == {b: 1.0, c: 0.0}
+    assert not f1["signed"] and f1["counts"] is None
     assert [m["group"] for m in matrix["measures"]][:2] == ["Spans", "Spans"]
+
+
+def test_by_pair_slider_colour_follows_r(tables_of, monkeypatch):
+    monkeypatch.setattr(agreement, "gamma_available", lambda: False)
+    # a-b rank 6 outputs alike, a-c opposite on 6, b-d alike on only 3 (fewer than FEW_SHARED)
+    up, down = [1, 2, 3, 4, 5, 1], [5, 4, 3, 2, 1, 5]
+    records = [record(i, "a", [0], sliders=sliders(Q=v)) for i, v in enumerate(up)]
+    records += [record(i, "b", [0], sliders=sliders(Q=v + 1)) for i, v in enumerate(up)]
+    records += [record(i, "c", [0], sliders=sliders(Q=v)) for i, v in enumerate(down)]
+    records += [record(i, "d", [0], sliders=sliders(Q=v + 2)) for i, v in enumerate(up[:3])]
+    tables = tables_of(records)
+    a, b, c, d = keys_of(tables)
+    matrix = agreement.agreement(tables, CATEGORIES)["matrix"]
+    (q,) = [m for m in matrix["measures"] if m["label"] == "Q"]
+    assert q["cells"][a][b] == 1.0 and q["second"][a][b] == 1.0  # always one point apart, same ranking
+    assert q["shade"][a][b] == 1.0 and q["shade"][a][c] < 0  # opposite ranking: red
+    assert q["counts"][b][d] == 3 and q["shade"][b][d] == pytest.approx(agreement.FEW_SHARED_WEIGHT)
+    assert matrix["few_shared"] == agreement.FEW_SHARED

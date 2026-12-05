@@ -54,6 +54,11 @@ def gamma_available():
     return True
 
 
+# By pair: a slider correlation over fewer shared values than this is shown in a lighter colour
+FEW_SHARED = 5
+FEW_SHARED_WEIGHT = 0.4
+
+
 def _rater_units(submissions):
     """`{rater: set of units}` of the non-skipped records."""
     records = analysis.not_skipped(submissions)
@@ -231,10 +236,11 @@ def _slider_agreement(submissions, pairs, slider_order):
 def _matrix(pairs, spans, sliders, categories):
     """The By pair view: one rater-by-rater matrix per measure, measures in groups ("Spans", "Sliders").
 
-    `cells[a][b]` is the value of the pair (both ways), `shade[a][b]` 0..1 how good it is (for the colour), `mean[a]`
-    the average of `a` with the others. A slider measure shows two numbers: the mean absolute difference (`cells`,
-    which also gives the colour) and the correlation (`second`). Gamma has no values here (`lazy`): the page fills
-    them in when `gamma_scores` answers."""
+    `cells[a][b]` is the value of the pair (both ways), `shade[a][b]` how good it is (for the colour), `mean[a]`
+    the average of `a` with the others. Span measures shade 0..1 (green). A slider measure (`signed`) shows the
+    correlation r (`cells`, shade -1..1: green above 0, red below, lighter with fewer than `FEW_SHARED` shared values),
+    then the mean absolute difference (`second`) and the number of shared values (`counts`). Gamma has no values here
+    (`lazy`): the page fills them in when `gamma_scores` answers."""
     raters = sorted({r for a, b, _ in pairs for r in (a, b)}, key=_rater_order)
     shared = {r: {} for r in raters}
     for a, b, units in pairs:
@@ -248,14 +254,17 @@ def _matrix(pairs, spans, sliders, categories):
 
     measures = []
 
-    def add(group, measure_id, label, values, second=None, lower_is_better=False, lazy=False):
+    def add(group, measure_id, label, values, second=None, counts=None, lazy=False):
         cells = both_ways(values)
-        defined = [v for v in values.values() if v is not None]
-        top = max(defined, default=0) or 1
-        shade = {
-            a: {b: (1 - v / top if lower_is_better else max(0.0, v)) for b, v in row.items() if v is not None}
-            for a, row in cells.items()
-        }
+        count_cells = both_ways(counts) if counts is not None else None
+
+        def shade_of(a, b, v):
+            if count_cells is None:
+                return max(0.0, v)
+            # r, signed; fewer shared values than FEW_SHARED make it lighter: r is unreliable there
+            return v * (1.0 if (count_cells[a].get(b) or 0) >= FEW_SHARED else FEW_SHARED_WEIGHT)
+
+        shade = {a: {b: shade_of(a, b, v) for b, v in row.items() if v is not None} for a, row in cells.items()}
         measure = {
             "group": group,
             "id": measure_id,
@@ -264,6 +273,8 @@ def _matrix(pairs, spans, sliders, categories):
             "shade": shade,
             "mean": {a: _mean(row.values()) for a, row in cells.items()},
             "second": None,
+            "signed": count_cells is not None,
+            "counts": count_cells,
             "lazy": lazy,
         }
         if second is not None:
@@ -299,9 +310,10 @@ def _matrix(pairs, spans, sliders, categories):
                 "Sliders",
                 "sliders-all",
                 "All sliders (average)",
-                {pair: _mean(r["mad"] for r in of_pair) for pair, of_pair in by_pair.items()},
-                second={pair: _mean(r["r"] for r in of_pair) for pair, of_pair in by_pair.items()},
-                lower_is_better=True,
+                {pair: _mean(r["r"] for r in of_pair) for pair, of_pair in by_pair.items()},
+                second={pair: _mean(r["mad"] for r in of_pair) for pair, of_pair in by_pair.items()},
+                # the outputs with a value of any slider
+                counts={pair: max(r["shared"] for r in of_pair) for pair, of_pair in by_pair.items()},
             )
         for index, row in enumerate(sliders["average"]):
             of_label = [r for r in rows if r["label"] == row["label"]]
@@ -309,11 +321,11 @@ def _matrix(pairs, spans, sliders, categories):
                 "Sliders",
                 f"slider-{index}",
                 row["label"],
-                {(r["a"], r["b"]): r["mad"] for r in of_label},
-                second={(r["a"], r["b"]): r["r"] for r in of_label},
-                lower_is_better=True,
+                {(r["a"], r["b"]): r["r"] for r in of_label},
+                second={(r["a"], r["b"]): r["mad"] for r in of_label},
+                counts={(r["a"], r["b"]): r["shared"] for r in of_label},
             )
-    return {"raters": raters, "shared": shared, "measures": measures}
+    return {"raters": raters, "shared": shared, "measures": measures, "few_shared": FEW_SHARED}
 
 
 def _selected_pairs(tables, selected_keys):
