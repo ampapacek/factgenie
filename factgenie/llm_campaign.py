@@ -67,8 +67,8 @@ def create_llm_campaign(app, mode, campaign_id, config, campaign_data, datasets,
             )
     except Exception as e:
         # cleanup
-        shutil.rmtree(os.path.join(CAMPAIGN_DIR, campaign_id))
-        os.remove(os.path.join(OUTPUT_DIR, campaign_id))
+        # the folder may be missing (e.g. if it could not be created): that must not hide the original error
+        shutil.rmtree(os.path.join(CAMPAIGN_DIR, campaign_id), ignore_errors=True)
         raise e
 
 
