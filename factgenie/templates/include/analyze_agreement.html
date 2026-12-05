@@ -10,6 +10,8 @@
       %}{% endmacro %}
       {% set no_f1 = 'Neither ' ~ who ~ ' of the pair marked a span here, so F1 says nothing.' %}
       {% set no_r = 'Needs two or more shared values that vary on both sides.' %}
+      {% macro num2(value, why) %}{% if value is none %}<span class="text-muted" title="{{ why }}">—</span>{% else
+      %}{{ '%.2f' | format(value) }}{% endif %}{% endmacro %}
       {% set few_shared = ((ag or {}).get('matrix') or {}).get('few_shared') %}
       {% macro shade_color(v) %}{% if v >= 0 %}rgba(25, 135, 84, {{ (v * 0.6) | round(2) }}){% else %}rgba(220, 53,
       69, {{ (-v * 0.6) | round(2) }}){% endif %}{% endmacro %}
@@ -236,17 +238,18 @@
                   title="{{ ag.matrix.shared[a][b] }} shared outputs"><span class="text-muted">…</span></td>
                 {% elif m.signed %}{% set n = m.counts[a][b] %}<td {% if gs %}class="{{ gs | trim }}" {% endif
                   %}title="{{ n }} shared value{{ 's' if n != 1 }}{% if n < few_shared %}: r is unreliable with so few{% endif %}"
-                  {% if b in m.shade[a] %}style="background-color: {{ shade_color(m.shade[a][b]) }}" {% endif %}>{{
-                  num(m.cells[a][b], no_r) }} <small class="text-muted">· Δ {{ num(m.second[a][b], no_r) }} · n {{ n
-                    }}</small></td>
+                  {% if b in m.shade[a] %}style="background-color: {{ shade_color(m.shade[a][b]) }}" {% endif %}>r
+                  {{ num2(m.cells[a][b], no_r) }} <small class="text-muted">· Δ {{ num2(m.second[a][b], no_r) }}
+                    · n {{ n }}</small></td>
                 {% else %}<td {% if gs %}class="{{ gs | trim }}" {% endif %}title="{{ ag.matrix.shared[a][b] }} shared outputs" {% if b in m.shade[a]
                   %}style="background-color: {{ shade_color(m.shade[a][b]) }}" {% endif %}>{{ num(m.cells[a][b], no_f1)
                   }}</td>
                 {% endif %}
                 {% endfor %}
-                <td class="border-start border-2 {% if m.lazy %}agreement-gamma-mean{% endif %}" data-key="{{ a }}">{% if m.lazy %}…{% else %}{{
-                  num(m.mean[a], 'No defined value with the others') }}{% if m.second %} <small class="text-muted">· Δ
-                    {{ num(m.second_mean[a], no_r) }}</small>{% endif %}{% endif %}</td>
+                <td class="border-start border-2 {% if m.lazy %}agreement-gamma-mean{% endif %}" data-key="{{ a }}">{% if m.lazy %}…{% elif m.signed %}r {{
+                  num2(m.mean[a], 'No defined value with the others') }} <small class="text-muted">· Δ {{
+                    num2(m.second_mean[a], no_r) }}</small>{% else %}{{ num(m.mean[a], 'No defined value with the others')
+                  }}{% endif %}</td>
               </tr>
               {% endfor %}
               {% endfor %}
