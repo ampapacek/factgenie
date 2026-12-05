@@ -192,6 +192,8 @@
             {% endfor %}
           </select>
         </div>
+        {# the first rater of each campaign: its column starts with the double line #}
+        {% set group_starts = (ag.matrix.groups or []) | map(attribute='raters') | map('first') | list %}
         {% for m in ag.matrix.measures %}
         <div class="table-responsive agreement-matrix" id="agreement-matrix-{{ m.id }}" {% if not loop.first
           %}style="display: none" {% endif %}>
@@ -199,35 +201,34 @@
             <thead>
               {% if ag.matrix.groups %}
               <tr class="agreement-matrix-campaigns">
-                <th></th>
-                {% for group in ag.matrix.groups %}<th colspan="{{ group.raters | length }}">{{ letter(group.campaign_id)
-                  }}</th>{% endfor %}
+                <th colspan="2"></th>
+                {% for group in ag.matrix.groups %}<th class="joint-group-start" colspan="{{ group.raters | length }}"
+                  title="{{ group.campaign_id }}">{{ letter(group.campaign_id) }}</th>{% endfor %}
                 <th class="border-start border-2"></th>
               </tr>
               {% endif %}
               <tr>
-                <th></th>
-                {% for b in ag.matrix.raters %}<th>{{ rater(b) }}</th>{% endfor %}
+                <th {% if ag.matrix.groups %}colspan="2" {% endif %}></th>
+                {% for group in ag.matrix.groups or [{'campaign_id': none, 'raters': ag.matrix.raters}] %}{% for b in
+                group.raters %}<th {% if group.campaign_id and loop.first %}class="joint-group-start" {% endif %}>{{
+                  rater(b) }}</th>{% endfor %}{% endfor %}
                 <th class="border-start border-2" title="The average of this {{ who }} with the others">Average</th>
               </tr>
             </thead>
             <tbody>
               {% for group in ag.matrix.groups or [{'campaign_id': none, 'raters': ag.matrix.raters}] %}
-              {% if group.campaign_id %}
-              <tr class="agreement-matrix-campaign">
-                <th class="text-start bg-light" colspan="{{ ag.matrix.raters | length + 2 }}">{{ letter(group.campaign_id)
-                  }} <small class="text-muted">{{ group.campaign_id }}</small></th>
-              </tr>
-              {% endif %}
               {% for a in group.raters %}
-              <tr>
+              <tr {% if group.campaign_id and loop.first %}class="joint-group-start" {% endif %}>
+                {% if group.campaign_id and loop.first %}<th class="align-middle bg-light" rowspan="{{ group.raters | length }}"
+                  title="{{ group.campaign_id }}">{{ letter(group.campaign_id) }}</th>{% endif %}
                 <th class="text-start">{{ rater(a) }}</th>
                 {% for b in ag.matrix.raters %}
-                {% if a == b %}<td class="bg-body-secondary"></td>
-                {% elif b not in ag.matrix.shared[a] %}<td class="text-muted" title="No shared output">·</td>
-                {% elif m.lazy %}<td class="agreement-gamma-cell" data-a="{{ a }}" data-b="{{ b }}"
+                {% set gs = ' joint-group-start' if b in group_starts else '' %}
+                {% if a == b %}<td class="bg-body-secondary{{ gs }}"></td>
+                {% elif b not in ag.matrix.shared[a] %}<td class="text-muted{{ gs }}" title="No shared output">·</td>
+                {% elif m.lazy %}<td class="agreement-gamma-cell{{ gs }}" data-a="{{ a }}" data-b="{{ b }}"
                   title="{{ ag.matrix.shared[a][b] }} shared outputs"><span class="text-muted">…</span></td>
-                {% else %}<td title="{{ ag.matrix.shared[a][b] }} shared outputs" {% if b in m.shade[a]
+                {% else %}<td {% if gs %}class="{{ gs | trim }}" {% endif %}title="{{ ag.matrix.shared[a][b] }} shared outputs" {% if b in m.shade[a]
                   %}style="background-color: rgba(25, 135, 84, {{ (m.shade[a][b] * 0.6) | round(2) }})" {% endif %}>{{
                   num(m.cells[a][b], no_f1) }}{% if m.second %} <small class="text-muted">· r {{ num(m.second[a][b],
                     no_r) }}</small>{% endif %}</td>

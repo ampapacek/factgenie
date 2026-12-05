@@ -622,15 +622,17 @@ const Analyze = {
     // The first header row names the campaigns by letter, the second the columns.
     jointTableHtml(id, keys, campaigns, values, rows, campaignOf = (row, cid) => (row.campaigns || {})[cid]) {
         const head1 = keys.map(k => `<th rowspan="2">${this.escape(k.title)}</th>`).join('') +
-            campaigns.map(c => `<th colspan="${values.length}" class="text-center joint-campaign" title="${this.escape(c.id)}">${this.escape(c.letter)}</th>`).join('');
-        const head2 = campaigns.map(() => values.map(v => {
+            campaigns.map(c => `<th colspan="${values.length}" class="text-center joint-campaign joint-group-start" title="${this.escape(c.id)}">${this.escape(c.letter)}</th>`).join('');
+        // the first column of each campaign group carries the separating double line
+        const start = i => (i === 0 ? ' joint-group-start' : '');
+        const head2 = campaigns.map(() => values.map((v, i) => {
             const tip = v.tooltip ? ` title="${this.escape(v.tooltip)}"` : '';
-            return `<th class="text-end"${tip}>${this.escape(v.title)}</th>`;
+            return `<th class="text-end${start(i)}"${tip}>${this.escape(v.title)}</th>`;
         }).join('')).join('');
         const body = rows.map(row => '<tr>' + keys.map(k => `<td>${k.cell(row)}</td>`).join('') +
-            campaigns.map(c => values.map(v => {
+            campaigns.map(c => values.map((v, i) => {
                 const value = campaignOf(row, c.id);
-                return `<td class="text-end">${value === undefined || value === null ? '' : v.cell(value, row)}</td>`;
+                return `<td class="text-end${start(i)}">${value === undefined || value === null ? '' : v.cell(value, row)}</td>`;
             }).join('')).join('') + '</tr>').join('');
         return `<table id="${id}" class="table table-bordered table-hover table-sm joint-table"><thead><tr>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody></table>`;
     },
