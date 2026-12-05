@@ -52,6 +52,11 @@
             {% endfor %}
           </dd>
         </dl>
+        {% if logged_in %}
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="save-comparison-btn"
+          title="List this comparison on the Analyze page under a name"><small>Save comparison…</small></button>
+        <small class="ms-2" id="save-comparison-status"></small>
+        {% endif %}
         {% if page.can_show_names %}
         <a class="btn btn-outline-secondary btn-sm" id="toggle-names-btn" onclick="Analyze.toggleNames();"><small>Show
             annotator IDs</small></a>

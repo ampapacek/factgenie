@@ -3,6 +3,7 @@ import re
 
 import pytest
 
+import factgenie.app as app_module
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import annotation_tables
@@ -53,6 +54,7 @@ def setup(tmp_path, monkeypatch):
     judges.metadata["config"].update(models=["model-a", "model-b"], pseudonymize_annotators=True)
     campaigns = {"human": human, "llm": llm, "judges": judges}
     monkeypatch.setattr(utils, "load_dataset_config", lambda: DATASETS)
+    monkeypatch.setattr(app_module, "ANALYZE_COMPARISONS_PATH", str(tmp_path / "analyze_comparisons.yml"))
     monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
     monkeypatch.setattr(workflows, "get_dataset", lambda app, dataset_id: FakeDataset())
     monkeypatch.setattr(
@@ -451,3 +453,72 @@ def test_analyze_list_offers_the_comparison(setup):
     html = setup.get("/analyze").get_data(as_text=True)
     assert 'id="compare-btn"' in html
     assert html.count('class="form-check-input compare-campaign"') == 3
+
+
+# ----- saved comparisons -----
+
+
+def save_comparison(client, name, campaigns):
+    return client.post("/analyze/comparisons/save", json={"name": name, "campaigns": campaigns}).get_json()
+
+
+def test_saved_comparison_is_listed_and_opens_the_joint_page(setup):
+    login(setup)
+    assert save_comparison(setup, "Judge vs humans", ["human", "judges"])["success"]
+    html = setup.get("/analyze").get_data(as_text=True)
+    assert 'id="saved-comparisons"' in html
+    assert "/analyze/compare?campaign=human&amp;campaign=judges" in html
+    assert "Judge vs humans" in html
+    assert "delete-comparison" in html
+
+
+def test_saving_needs_login_a_name_and_two_known_campaigns(setup):
+    assert setup.post("/analyze/comparisons/save", json={"name": "x", "campaigns": ["human", "llm"]}).status_code in (
+        302,
+        403,
+    )
+    login(setup)
+    assert not save_comparison(setup, " ", ["human", "llm"])["success"]
+    assert not save_comparison(setup, "x", ["human", "human"])["success"]
+    assert "unknown" in save_comparison(setup, "x", ["human", "unknown"])["error"]
+    assert 'id="saved-comparisons"' not in setup.get("/analyze").get_data(as_text=True)
+
+
+def test_deleting_a_saved_comparison(setup):
+    login(setup)
+    save_comparison(setup, "One", ["human", "llm"])
+    assert setup.post("/analyze/comparisons/delete", json={"name": "One"}).get_json()["success"]
+    assert not setup.post("/analyze/comparisons/delete", json={"name": "One"}).get_json()["success"]
+    assert 'id="saved-comparisons"' not in setup.get("/analyze").get_data(as_text=True)
+
+
+def test_comparison_with_a_hidden_campaign_is_not_listed_for_a_logged_out_viewer(setup):
+    login(setup)
+    save_comparison(setup, "Hidden one", ["human", "llm"])
+    save_comparison(setup, "Visible one", ["human", "judges"])
+    llm = workflows.load_campaign(None, "llm")
+    llm.metadata["hidden_from_regular_users"] = True
+    try:
+        html = setup.get("/analyze").get_data(as_text=True)
+        assert "Hidden one" in html
+        setup.delete_cookie("auth")
+        html = setup.get("/analyze").get_data(as_text=True)
+        assert "Visible one" in html
+        assert "Hidden one" not in html
+        assert "delete-comparison" not in html
+        assert setup.post("/analyze/comparisons/delete", json={"name": "Visible one"}).status_code in (302, 403)
+    finally:
+        llm.metadata.pop("hidden_from_regular_users")
+
+
+def test_comparison_with_a_deleted_campaign_can_only_be_deleted(setup, tmp_path):
+    (tmp_path / "analyze_comparisons.yml").write_text(
+        "- name: Old one\n  campaigns: [human, gone]\n- name: Fine\n  campaigns: [human, llm]\n"
+    )
+    html = setup.get("/analyze").get_data(as_text=True)
+    assert "Fine" in html and "Old one" not in html and "gone" not in html
+    login(setup)
+    html = setup.get("/analyze").get_data(as_text=True)
+    assert "Cannot" in html and "gone no longer exists" in html
+    assert "/analyze/compare?campaign=human&amp;campaign=gone" not in html
+    assert setup.post("/analyze/comparisons/delete", json={"name": "Old one"}).get_json()["success"]

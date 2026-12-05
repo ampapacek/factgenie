@@ -32,6 +32,39 @@
         more</a>.
     </div>
 
+    {% if comparisons %}
+    <div class="mt-3 mb-4" id="saved-comparisons">
+      <h5>Saved comparisons</h5>
+      <table class="table table-hover">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Campaigns</th>
+            <th scope="col">Saved</th>
+            {% if logged_in %}<th scope="col">Actions</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for comparison in comparisons %}
+          <tr>
+            <td>{% if comparison.missing %}{{ comparison.name }}{% else %}<a href="{{ comparison.url }}"
+                class="blue-link">{{ comparison.name }}</a>{% endif %}</td>
+            <td>{{ comparison.campaigns | join(', ') }}{% if comparison.missing %}<br><small class="text-danger">Cannot
+                be opened: {{ comparison.missing | join(', ') }} no longer exist{{ 's' if comparison.missing | length ==
+                1 }}.</small>{% endif %}</td>
+            <td>{{ comparison.created or '' }}</td>
+            {% if logged_in %}
+            <td><button type="button" class="btn btn-outline-danger btn-sm delete-comparison"
+                data-name="{{ comparison.name }}" title="Delete this saved comparison (the campaigns stay)"><i
+                  class="fa fa-trash"></i></button></td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
     <div class="mt-3" id="campaigns">
       <div class="d-flex align-items-center gap-2 mb-2">
         <button type="button" class="btn btn-sm btn-outline-secondary" id="compare-btn" disabled
