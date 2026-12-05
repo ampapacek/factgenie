@@ -1651,3 +1651,14 @@ th.cov-shade-1 {
 .text-list-answers-multiple .btn.active::before {
     content: "\2713\00a0";
 }
+
+/* Joint Analyze page: a double line between the column groups of the campaigns (A || B || C), also in the By pair
+   matrix of the Agreement tab */
+.joint-table .joint-group-start,
+.agreement-matrix .joint-group-start {
+  border-left: 3px double #6c757d;
+}
+
+.agreement-matrix tr.joint-group-start > * {
+  border-top: 3px double #6c757d;
+}
