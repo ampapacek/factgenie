@@ -372,11 +372,11 @@ def test_compare_page_for_a_logged_out_viewer_has_no_real_id(setup):
     page = page_of(html)
     assert [c["letter"] + c["id"] for c in page["campaigns"]] == ["Ahuman", "Bjudges"]
     assert [a["label"] for a in page["annotators"]] == [
-        "A: Annotator 1",
-        "A: Annotator 2",
-        "A: Annotator 3",
-        "B: Judge 1",
-        "B: Judge 2",
+        "Annotator 1",
+        "Annotator 2",
+        "Annotator 3",
+        "Judge 1",
+        "Judge 2",
     ]
     assert all("alias" not in a for a in page["annotators"])
     assert {a["key"] for a in page["annotators"]} >= {"judges/g0", "judges/g1"}
@@ -399,7 +399,7 @@ def test_compare_page_has_what_its_script_fills(setup):
     page = page_of(html)
     assert page["gamma_url"] == "/analyze/compare/agreement/gamma"
     assert page["can_show_names"] is True
-    assert any(a["label"] == f"A: {REAL_IDS[0]}" and a["alias"].startswith("A: Annotator") for a in page["annotators"])
+    assert any(a["label"] == REAL_IDS[0] and a["alias"].startswith("Annotator") for a in page["annotators"])
 
 
 def test_compare_annotator_filter_takes_prefixed_ids(setup):
