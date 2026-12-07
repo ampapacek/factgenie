@@ -492,7 +492,11 @@ function initAnnotation() {
     $('#outputarea').empty();
     $('#annotationarea').empty();
     annotations = [];
-    $('#errortable .example-reason-col').toggle(reasonsAsked());
+    // the Reason column only while reasons are asked: added or removed, not only hidden
+    $('#errortable .example-reason-col').remove();
+    if (reasonsAsked()) {
+        $('#errortable thead tr').append($('<th>', { scope: 'col', class: 'example-reason-col' }).text('Reason'));
+    }
     renderExampleFields();
 
     spanAnnotator.init("words", true, getAnnotationSpanCategories());
@@ -526,9 +530,9 @@ function initAnnotation() {
     updateOutputArea();
 
     annotatedText = exampleText;
-    $('#example-annotate-note')
-        .text(dropped === 1 ? "1 annotation was removed because the text changed." : `${dropped} annotations were removed because the text changed.`)
-        .toggle(dropped > 0);
+    const note = dropped === 0 ? "" : dropped === 1 ? "1 annotation was removed because the text changed."
+        : `${dropped} annotations were removed because the text changed.`;
+    $('#example-annotate-note').text(note).toggle(note !== "");
     $('#example-paste').removeClass('d-none');
     syncExamplePaste();
     $('#buttons-area')[0].scrollIntoView({ block: 'start' });
@@ -562,7 +566,7 @@ function checkAndOpenModal() {
     $('#example-intro-reasons').toggle(reasonsAsked());
     // "Paste" shows again after "Annotate!" in this opening
     $('#example-paste').addClass('d-none');
-    $('#example-annotate-note').hide();
+    $('#example-annotate-note').text("").hide();
     syncExamplePaste();
     syncExampleAnnotate();
     var modal = new bootstrap.Modal('#exampleAnnotation');

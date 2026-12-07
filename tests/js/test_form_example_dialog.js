@@ -199,7 +199,7 @@ const rows = (w) => w.$('#errorarea tr').map((i, row) => [w.$(row).find('td').sl
         annotate(w);
         drag(w, 0, 4);
         test('reasons off: no Reason column, no reason, no presets, no occurrence index', () => {
-            assertEqual(hidden($('#errortable .example-reason-col')), true, 'header hidden');
+            assertEqual($('#errortable .example-reason-col').length, 0, 'no Reason header');
             assertEqual($('#errorarea tr').first().find('td').length, 2, 'two cells');
             assertEqual(output(w).annotations, [{ text: 'cat', type: 0 }], 'output');
             assertEqual(hidden($('#example-intro-reasons')), true, 'no reasons bullet');
@@ -237,6 +237,34 @@ const rows = (w) => w.$('#errorarea tr').map((i, row) => [w.$(row).find('td').sl
             assertEqual($('#example-text-fields .row-cols-2').length, 0, 'text fields: no grid');
             $('#example-flags input').eq(1).prop('checked', true).trigger('change');
             assertEqual(output(w).flags, [{ label: 'Is it fluent?', value: false }, { label: 'Second flag?', value: true }], 'flags still collected');
+        });
+    }
+
+    {
+        const w = await openDialog('full.yaml', 'The cat sat');
+        const $ = w.$;
+        const headers = () => $('#errortable thead th').map((i, th) => $(th).text().trim()).get();
+        const note = () => $('#example-annotate-note');
+        annotate(w);
+        drag(w, 0, 4);
+        $('#example-text').val('The cat sat on the mat').trigger('input');
+        annotate(w);
+        test('note: nothing removed leaves no note, not even "0 annotations"', () => {
+            assertEqual([note().text(), hidden(note())], ['', true], 'note');
+        });
+
+        test('reasons switched off between two openings: header and cells follow at "Annotate!"', () => {
+            assertEqual(headers(), ['Category', 'Text', 'Reason'], 'header with reasons');
+            w.confirm = () => true;
+            $('#annotateReason')[0].click();  // removes the presets too
+            buttonWithText($, 'Add example to template')[0].click();
+            annotate(w);
+            assertEqual(headers(), ['Category', 'Text'], 'header without reasons');
+            assertEqual($('#errorarea tr').first().find('td').length, 2, 'cells');
+            assertEqual('reason' in output(w).annotations[0], false, 'output');
+            $('#annotateReason')[0].click();
+            annotate(w);
+            assertEqual(headers(), ['Category', 'Text', 'Reason'], 'header back');
         });
     }
 
