@@ -10,7 +10,9 @@ from factgenie.campaign import CampaignMode
 from factgenie.prompting.model_apis import MockingAPI
 from factgenie.prompting.strategies.eval_default import StructuredAnnotationStrategy
 from factgenie.prompting.strategies.eval_raw_output import RawOutputAnnotationStrategy
-from factgenie.prompting.strategies.eval_sentence_split import SentenceSplitAnnotationStrategy
+from factgenie.prompting.strategies.eval_sentence_split import (
+    SentenceSplitAnnotationStrategy,
+)
 from factgenie.prompting.transforms import ParseAnnotations
 
 TEXT = "one two three four five"
