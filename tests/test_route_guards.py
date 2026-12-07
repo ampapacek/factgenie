@@ -132,3 +132,15 @@ def test_annotate_batch_idx_must_be_a_number(annotate_setup):
     login(annotate_setup)
     assert annotate_setup.get("/annotate/c?batch_idx=abc").status_code == 400
     assert annotate_setup.get("/annotate/c?batch_idx=-1").status_code == 400
+
+
+def test_annotate_unknown_or_llm_campaign_is_a_plain_404(annotate_setup, monkeypatch):
+    import factgenie.workflows as workflows
+
+    llm = FakeCampaign()
+    llm.metadata = {**FakeCampaign.metadata, "mode": "llm_eval"}
+    monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: llm if campaign_id == "llm" else None)
+    for url in ("/annotate/nope", "/annotate/llm?annotatorId=a"):
+        response = annotate_setup.get(url)
+        assert response.status_code == 404
+        assert "does not exist or is not open" in response.get_data(as_text=True)

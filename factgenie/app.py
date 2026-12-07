@@ -498,6 +498,8 @@ def annotate(campaign_id):
         elif not batch_idx.strip().isdigit():
             return "The batch index must be a whole number.", 400
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        return "This annotation campaign does not exist or is not open.", 404
 
     service = campaign.metadata["config"]["service"]
     service_ids = crowdsourcing.get_service_ids(service, request.args)
