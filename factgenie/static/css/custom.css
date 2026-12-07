@@ -1662,3 +1662,14 @@ th.cov-shade-1 {
 .agreement-matrix tr.joint-group-start > * {
   border-top: 3px double #6c757d;
 }
+
+/* Advanced settings toggle of the LLM campaign forms: the chevron turns down when open */
+#advanced-settings-toggle .advanced-chevron {
+  width: 0.8em;
+  font-size: 0.8em;
+  transition: transform 0.15s;
+}
+
+#advanced-settings-toggle[aria-expanded="true"] .advanced-chevron {
+  transform: rotate(90deg);
+}

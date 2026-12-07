@@ -162,7 +162,7 @@ test('an edited follow-up prompt warns about a list imported after it was writte
     importedConfig = { text_lists: [IMPORTED_LIST] };
     pickHumanConfig();  // keeps the edited prompt
     assertEqual(warning().css('display') !== 'none', true, 'shown');
-    assertEqual(warning().find('.prompt-warning-text').text(), 'The extra fields changed after this prompt was written: added "What is missing". Update the prompt, or empty it to use the default.', 'text');
+    assertEqual(warning().find('.prompt-warning-text').text(), 'The extra fields changed after this prompt was written: added "What is missing". Update the prompt or click Use default.', 'text');
 });
 
 test('an unedited prompt gives no warning', () => {

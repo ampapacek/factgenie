@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests of the "Add example to template" dialog of the LLM evaluation form
+// Tests of the "Add example to prompts" dialog of the LLM evaluation form
 // (example-annotation.js) on the rendered page: the buttons and spans are
 // used as a user uses them; only the layout lookup of the span under the
 // mouse is replaced (jsdom has no layout).
@@ -21,7 +21,7 @@ async function openDialog(preset, text, data = 'Some data') {
     const $ = w.$;
     selectPreset(w, 'llm', preset);
     await tick();
-    buttonWithText($, 'Add example to template')[0].click();
+    buttonWithText($, 'Add example to prompts')[0].click();
     $('#example-data').val(data).trigger('input');
     $('#example-text').val(text).trigger('input');
     return w;
@@ -32,7 +32,7 @@ function annotate(w) {
 }
 
 function paste(w) {
-    buttonWithText(w.$, 'Paste example into prompt template')[0].click();
+    buttonWithText(w.$, 'Paste example into prompts')[0].click();
 }
 
 // Drags over the words starting at the code point offsets `start` and `end`
@@ -78,7 +78,7 @@ const rows = (w) => w.$('#errorarea tr').map((i, row) => [w.$(row).find('td').sl
         const w = await openPage(PAGES, 'llm_eval');
         const $ = w.$;
         selectPreset(w, 'llm', 'full.yaml');
-        const open = () => buttonWithText($, 'Add example to template')[0].click();
+        const open = () => buttonWithText($, 'Add example to prompts')[0].click();
         const annotateButton = () => $('#example-annotate');
         const paste = () => $('#example-paste');
         open();
@@ -227,7 +227,7 @@ const rows = (w) => w.$('#errorarea tr').map((i, row) => [w.$(row).find('td').sl
         selectPreset(w, 'llm', 'full.yaml');
         $('#flags').nextAll().find('button')[0].click();
         $('#flags input').last().val('Second flag?').trigger('input');
-        buttonWithText($, 'Add example to template')[0].click();
+        buttonWithText($, 'Add example to prompts')[0].click();
         $('#example-data').val('d').trigger('input');
         $('#example-text').val('t').trigger('input');
         annotate(w);
@@ -257,7 +257,7 @@ const rows = (w) => w.$('#errorarea tr').map((i, row) => [w.$(row).find('td').sl
             assertEqual(headers(), ['Category', 'Text', 'Reason'], 'header with reasons');
             w.confirm = () => true;
             $('#annotateReason')[0].click();  // removes the presets too
-            buttonWithText($, 'Add example to template')[0].click();
+            buttonWithText($, 'Add example to prompts')[0].click();
             annotate(w);
             assertEqual(headers(), ['Category', 'Text'], 'header without reasons');
             assertEqual($('#errorarea tr').first().find('td').length, 2, 'cells');
