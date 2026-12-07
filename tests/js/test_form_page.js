@@ -123,6 +123,36 @@ function addCategory(w, name) {
         });
     }
 
+    // --- Preset editor (both forms) ---
+    for (const page of ['llm_eval', 'crowdsourcing']) {
+        const w = await openPage(PAGES, page);
+        const $ = w.$;
+        test(`${page}: the presets open with one empty row, "+" blocked, and a row copies to all`, () => {
+            if (!$('#annotateReason').is(':checked')) $('#annotateReason')[0].click();
+            $('#reasonPresetsSwitch')[0].click();
+            addCategory(w, 'First');
+            addCategory(w, 'Second');
+            const first = $('.span-category').eq(0);
+            first.find('.preset-toggle')[0].click();
+            assertEqual(first.find('.preset-row').length, 1, 'one row');
+            assertEqual(first.find('.preset-add').prop('disabled'), true, '"+" blocked');
+            first.find('[name=presetLabel]').val('Minor').trigger('input');
+            first.find('[name=presetGroup]').val('Severity').trigger('input');
+            assertEqual(first.find('.preset-add').prop('disabled'), false, '"+" free');
+            first.find('.preset-copy')[0].click();
+            assertEqual(w.getAnnotationSpanCategories().map(c => c.reason_presets), [[{ label: 'Minor', group: 'Severity' }], [{ label: 'Minor', group: 'Severity' }]], 'copied');
+            assertEqual($('.span-category').eq(1).find('.preset-count').text(), '1', 'count of the target');
+            assertEqual($('.preset-help').length, 0, 'no help line per category');
+        });
+
+        test(`${page}: the explanation of presets is the tooltip of the switch`, () => {
+            const title = $('#reasonPresetsSwitchBox [data-bs-toggle=tooltip]').attr('title');
+            const first = page === 'llm_eval' ? 'Tags the model can attach to a span, next to its reason.' : 'Tags an annotator can attach to a span in the reason dialog.';
+            assertEqual(title, `${first} Presets with the same group exclude each other (e.g. Severe / NotSevere). The label is what people see; the code is what records store and defaults to the label.`, 'tooltip');
+            assertEqual($('label[for=reasonPresetsSwitch]').text().trim(), 'Reason presets', 'label');
+        });
+    }
+
     await openPage(PAGES, 'llm_gen');
     await tick();
     test('no script errors on the pages, also in the inline handlers', () => {
