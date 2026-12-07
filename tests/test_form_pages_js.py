@@ -135,8 +135,8 @@ CONFIGS = {
         "presets-no-reason.yaml": LLM_EVAL_PRESETS_NO_REASON,
     },
     "llm_gen": {"full.yaml": LLM_GEN_CONFIG},
-    # "full.yaml" is also an LLM eval config: the preset list holds both
-    "crowdsourcing": {"human.yaml": CROWDSOURCING_CONFIG, "full.yaml": CROWDSOURCING_CONFIG},
+    # "full.yaml" is also an LLM eval config: the preset list holds both; its unknown key is not imported
+    "crowdsourcing": {"human.yaml": CROWDSOURCING_CONFIG, "full.yaml": {**CROWDSOURCING_CONFIG, "custom_key": "x"}},
 }
 
 

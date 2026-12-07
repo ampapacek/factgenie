@@ -8,7 +8,7 @@
 const { runner, assertEqual } = require('./lib/env');
 const { tick } = require('./lib/page');
 const form = require('./lib/form');
-const { selectPreset } = form;
+const { selectPreset, createCampaign } = form;
 
 const PAGES = process.argv[2];
 const { test, finish } = runner();
@@ -150,6 +150,56 @@ function addCategory(w, name) {
             const first = page === 'llm_eval' ? 'Tags the model can attach to a span, next to its reason.' : 'Tags an annotator can attach to a span in the reason dialog.';
             assertEqual(title, `${first} Presets with the same group exclude each other (e.g. Severe / NotSevere). The label is what people see; the code is what records store and defaults to the label.`, 'tooltip');
             assertEqual($('label[for=reasonPresetsSwitch]').text().trim(), 'Reason presets', 'label');
+        });
+    }
+
+    // --- One preset list ---
+    {
+        const w = await openPage(PAGES, 'llm_eval');
+        const $ = w.$;
+        const groups = () => $('#llmConfig optgroup').map((i, g) => [[g.label, $(g).find('option').map((j, o) => o.value).get().sort()]]).get();
+
+        test('llm_eval: one preset list with the LLM and the human annotation configs, no Import button', () => {
+            assertEqual($('#llmConfig option').first().val(), '[None]', 'first');
+            assertEqual(groups(), [
+                ['LLM configs', ['llm:full.yaml', 'llm:plain.yaml', 'llm:presets-no-reason.yaml']],
+                ['Human annotation configs', ['human:full.yaml', 'human:human.yaml']],
+            ], 'groups');
+            assertEqual($('#crowdsourcingImportConfig').length, 0, 'no second list');
+            assertEqual($('button').filter((i, b) => $(b).text().trim() === 'Import').length, 0, 'no Import button');
+            assertEqual($('#llmConfig').closest('.row').find('[data-bs-toggle=tooltip]').attr('title').startsWith('Fill the form from a saved config. An LLM config fills the whole form.'), true, 'tooltip');
+        });
+
+        test('llm_eval: a human config with the same name as an LLM config fills its own part and keeps the rest', () => {
+            selectPreset(w, 'llm', 'plain.yaml');
+            selectPreset(w, 'human', 'full.yaml');
+            const sent = createCampaign(w);
+            assertEqual(sent.config.annotationSpanCategories.map(c => c.name), ['Wrong', 'Other'], 'categories of the human config');
+            assertEqual(sent.config.systemMessage, 'Mark the errors.', 'annotator instructions as the system message');
+            assertEqual(sent.config.promptTemplate, 'Annotate {text}.', 'prompt of the LLM config kept');
+            assertEqual(sent.baseConfig.system_msg, 'Mark the errors.', 'the imported part is the base config');
+            assertEqual('custom_key' in sent.baseConfig, false, 'a left-out key stays out');
+            assertEqual(hidden($('#presetNotice')), false, 'notice shown');
+            assertEqual($('#presetNotice').text().includes('Not imported:') && $('#presetNotice').text().includes('custom_key: unknown key'), true, 'notice lists the left-out key');
+        });
+
+        test('llm_eval: an LLM config is the base config and clears the notice; [None] gives an empty base', () => {
+            selectPreset(w, 'llm', 'full.yaml');
+            assertEqual(hidden($('#presetNotice')), true, 'notice hidden');
+            assertEqual(createCampaign(w).baseConfig.custom_key, 'kept through the base config', 'base config');
+            selectPreset(w, 'llm', '[None]');
+            assertEqual(w.selectedBaseConfig(), {}, 'empty base');
+        });
+    }
+
+    {
+        const w = await openPage(PAGES, 'llm_gen');
+        const $ = w.$;
+        test('llm_gen: one preset list without groups', () => {
+            assertEqual($('#llmConfig optgroup').length, 0, 'no groups');
+            assertEqual($('#llmConfig option').map((i, o) => o.value).get(), ['[None]', 'llm:full.yaml'], 'options');
+            selectPreset(w, 'llm', 'full.yaml');
+            assertEqual($('#start-with').val(), 'Sure, here is the output:\n"', 'filled');
         });
     }
 

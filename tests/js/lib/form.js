@@ -44,12 +44,6 @@ function selectPreset(w, kind, name) {
     const select = $('#llmConfig').length ? $('#llmConfig') : $('#crowdsourcingConfig');
     const values = select.find('option').map((i, o) => o.value).get();
     const value = name === '[None]' ? name : [`${kind}:${name}`, name].find(v => values.includes(v));
-    if (w.mode === 'llm_eval' && kind === 'human' && $('#crowdsourcingImportConfig').length) {
-        // the form before the rework: a separate list with an Import button
-        $('#crowdsourcingImportConfig').val(name);
-        w.importCrowdsourcingConfig();
-        return;
-    }
     if (value === undefined) {
         throw new Error(`no preset ${kind}:${name} in ${values.join(', ')}`);
     }

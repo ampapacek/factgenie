@@ -67,38 +67,35 @@
               <div class="col-auto">
                 <select class="form-select" id="llmConfig" name="llmConfig" onchange="updateLLMMetricConfig();">
                   <option value="[None]">[None]</option>
+                  {% if mode == 'llm_eval' %}
+                  <optgroup label="LLM configs" id="llmConfigGroup">
+                    {% for config_name in configs.keys() %}
+                    <option value="llm:{{ config_name }}">{{ config_name }}</option>
+                    {% endfor %}
+                  </optgroup>
+                  <optgroup label="Human annotation configs">
+                    {% for config_name in crowdsourcing_configs.keys() %}
+                    <option value="human:{{ config_name }}">{{ config_name }}</option>
+                    {% endfor %}
+                  </optgroup>
+                  {% else %}
                   {% for config_name in configs.keys() %}
-                  <option value="{{ config_name }}">{{ config_name }}</option>
+                  <option value="llm:{{ config_name }}">{{ config_name }}</option>
                   {% endfor %}
+                  {% endif %}
                 </select>
               </div>
               <div class="col-auto">
-                <i class="fa fa-question-circle opacity-25" aria-hidden="true" data-bs-toggle="tooltip" title="Add your custom preset to
-          factgenie/config/"></i>
+                {% if mode == 'llm_eval' %}
+                <i class="fa fa-question-circle opacity-25" aria-hidden="true" data-bs-toggle="tooltip"
+                  title="Fill the form from a saved config. An LLM config fills the whole form. A human annotation config brings its categories, extra fields and annotator instructions (as the system message) and keeps the rest of the form."></i>
+                {% else %}
+                <i class="fa fa-question-circle opacity-25" aria-hidden="true" data-bs-toggle="tooltip"
+                  title="Fill the form from a saved config."></i>
+                {% endif %}
               </div>
+              <div class="col-12" id="presetNotice" style="display: none;"></div>
             </div>
-
-            {% if mode == 'llm_eval' %}
-            <div class="row g-3 mb-3 align-items-center">
-              <div class="col-auto">
-                <span style="margin-left: 5px;">Import crowdsourcing config</span>
-              </div>
-              <div class="col-auto">
-                <select class="form-select" id="crowdsourcingImportConfig" name="crowdsourcingImportConfig">
-                  <option value="[None]">[None]</option>
-                  {% for config_name in crowdsourcing_configs.keys() %}
-                  <option value="{{ config_name }}">{{ config_name }}</option>
-                  {% endfor %}
-                </select>
-              </div>
-              <div class="col-auto">
-                <button type="button" class="btn btn-outline-secondary" onclick="importCrowdsourcingConfig();">
-                  Import
-                </button>
-              </div>
-              <div class="col-12" id="crowdsourcingImportNotice" style="display: none;"></div>
-            </div>
-            {% endif %}
 
             <div class="rounded-box mt-4">
               {% if mode == 'llm_eval' %}
@@ -176,8 +173,8 @@
                   <i class="fa fa-user"></i>
                   <span style="margin-left: 5px; margin-right: 10px;">System message</span>
                   <div class="mb-2">
-                    <small class="form-text text-muted">Role and rules for the model (optional). Importing a crowdsourcing config puts its annotator
-                      instructions here.
+                    <small class="form-text text-muted">Role and rules for the model (optional). Picking a human annotation config as the preset
+                      puts its annotator instructions here.
                     </small>
                   </div>
                 </div>

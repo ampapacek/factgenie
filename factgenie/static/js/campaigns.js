@@ -396,10 +396,29 @@ function duplicateEval(inputDuplicateId, campaignId) {
 }
 
 
+// The preset picked in the LLM forms: {kind: "llm" or "human", name}, or null for "[None]".
+function selectedPreset() {
+    const value = $("#llmConfig").val() || "[None]";
+    const match = value.match(/^(llm|human):(.*)$/s);
+    return match ? { kind: match[1], name: match[2] } : null;
+}
+
+// The part of the picked human annotation config the LLM form imported.
+let importedHumanConfig = {};
+
 function selectedBaseConfig() {
-    // the selected YAML config, so that its keys without a form field reach the campaign; {} for "[None]"
-    const selected = $("#crowdsourcingConfig").val() || $("#llmConfig").val();
-    return (window.configs && window.configs[selected]) || {};
+    // the selected config, so that its keys without a form field reach the campaign; {} for "[None]"
+    if ($("#crowdsourcingConfig").length) {
+        return (window.configs && window.configs[$("#crowdsourcingConfig").val()]) || {};
+    }
+    const preset = selectedPreset();
+    if (preset === null) {
+        return {};
+    }
+    if (preset.kind === "human") {
+        return importedHumanConfig;
+    }
+    return (window.configs && window.configs[preset.name]) || {};
 }
 
 function showConfigWarnings(response) {
@@ -636,16 +655,21 @@ function runLLMCampaign(campaignId) {
     });
 }
 
-// Make a config that was just saved known to the form: the overwrite check, the Load dropdown and the name suggestions.
+// Make a config that was just saved known to the form: the overwrite check, the preset list and the name suggestions.
 function registerSavedConfig(filename, config) {
     window.configs = window.configs || {};
     window.configs[filename] = config;
 
-    for (const selector of ["#crowdsourcingConfig", "#llmConfig"]) {
-        const select = $(selector);
-        if (select.length && select.find("option").filter((i, opt) => opt.value === filename).length === 0) {
-            select.append($("<option>").val(filename).text(filename));
-        }
+    const crowdsourcing = $("#crowdsourcingConfig");
+    if (crowdsourcing.length && crowdsourcing.find("option").filter((i, opt) => opt.value === filename).length === 0) {
+        crowdsourcing.append($("<option>").val(filename).text(filename));
+    }
+    // an LLM form puts it into the group of LLM configs (the select itself in the LLM generation form)
+    const llm = $("#llmConfig");
+    const value = `llm:${filename}`;
+    if (llm.length && llm.find("option").filter((i, opt) => opt.value === value).length === 0) {
+        const group = $("#llmConfigGroup");
+        (group.length ? group : llm).append($("<option>").val(value).text(filename));
     }
     const datalist = $("#datalistOptions");
     const suggestion = filename.split(".")[0];
@@ -964,9 +988,11 @@ function updateCrowdsourcingConfig() {
 
 
 function updateLLMMetricConfig() {
-    const llmConfigValue = $('#llmConfig').val();
+    const preset = selectedPreset();
+    $("#presetNotice").empty().hide();
+    importedHumanConfig = {};
 
-    if (llmConfigValue === "[None]") {
+    if (preset === null) {
         $("#model-name").val("");
         $("#prompt-template").val("");
         $("#system-message").val("");
@@ -989,7 +1015,11 @@ function updateLLMMetricConfig() {
         }
         return;
     }
-    fillLLMForm(window.configs[llmConfigValue], false);
+    if (preset.kind === "human") {
+        importHumanConfig(preset.name);
+        return;
+    }
+    fillLLMForm(window.configs[preset.name], false);
 }
 
 function fillLLMForm(cfg, partial) {
@@ -1091,13 +1121,11 @@ function fillLLMForm(cfg, partial) {
     scheduleOpenRouterValidation();
 }
 
-function importCrowdsourcingConfig() {
-    const name = $("#crowdsourcingImportConfig").val();
-    const notice = $("#crowdsourcingImportNotice");
-    notice.empty().hide();
-    if (name === "[None]") {
-        return;
-    }
+// A human annotation (crowdsourcing) config picked in the LLM evaluation form: the
+// server gives the part an LLM campaign can use, which fills the form and is kept
+// as the base config. What was left out is listed below the preset list.
+function importHumanConfig(name) {
+    const notice = $("#presetNotice");
     $.ajax({
         type: "POST",
         url: `${url_prefix}/llm_eval/import_crowdsourcing_config`,
@@ -1109,7 +1137,8 @@ function importCrowdsourcingConfig() {
                 notice.show();
                 return;
             }
-            fillLLMForm(response.config, true);
+            importedHumanConfig = response.config;
+            fillLLMForm(JSON.parse(JSON.stringify(response.config)), true);
             const lines = [];
             if (response.left_out.length > 0) {
                 lines.push("Not imported:");
