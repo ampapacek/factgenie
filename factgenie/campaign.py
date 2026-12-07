@@ -284,6 +284,15 @@ class HumanCampaign(Campaign):
         return overview_df.to_dict(orient="records")
 
 
+PROBLEM_FIELDS = ("span_problems", "reason_presets_problems", "text_lists_problems")
+
+
+def record_problems(record):
+    """What went wrong when an LLM answer was turned into this record (empty for older records and for fine ones)."""
+    metadata = record.get("metadata") or {}
+    return [problem for field in PROBLEM_FIELDS for problem in metadata.get(field) or []]
+
+
 class LLMCampaign(Campaign):
     def get_stats(self):
         return {
@@ -319,6 +328,7 @@ class LLMCampaignEval(LLMCampaign):
             for ex in finished_examples
         }
         overview_db["record"] = {}
+        problems = {}
 
         for i, row in self.db.iterrows():
             key = (row["dataset"], row["split"], row["setup_id"], row["example_idx"], int(row["annotator_group"]))
@@ -326,7 +336,9 @@ class LLMCampaignEval(LLMCampaign):
 
             annotations = example.get("annotations", [])
             overview_db.at[i, "record"] = str(annotations)
+            problems[i] = record_problems(example)
 
+        overview_db["problems"] = [problems.get(i, []) for i in overview_db.index]
         overview_db = overview_db.to_dict(orient="records")
 
         return overview_db

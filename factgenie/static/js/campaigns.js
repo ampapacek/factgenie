@@ -940,6 +940,10 @@ function showResult(example) {
     $(`#annotCard${CSS.escape(rowId)}`).show();
     $(`#clearOutput${CSS.escape(rowId)}`).show();
     $(`#statusBtn${CSS.escape(rowId)}`).removeClass("bg-free").addClass("bg-finished").text("finished");
+    const problems = example.problems || [];
+    const mark = $(`#problems${CSS.escape(rowId)}`);
+    mark.find(".problems-count").text(problems.length);
+    mark.attr("title", problems.join("\n")).toggle(problems.length > 0);
 }
 
 function pollLLMCampaignStatus(campaignId) {

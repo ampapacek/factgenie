@@ -30,7 +30,7 @@ from types import SimpleNamespace
 import factgenie.campaign_config as campaign_config
 import factgenie.workflows as workflows
 from factgenie import OUTPUT_DIR
-from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus
+from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus, record_problems
 from factgenie.llm_campaign import load_additional_context_for_example
 from factgenie.models import ModelFactory
 
@@ -140,7 +140,10 @@ def finished_results(campaign):
     records = {}
     for record in campaign.get_finished_examples():
         value = str(record.get("annotations", [])) if mode == CampaignMode.LLM_EVAL else str(record.get("output", ""))
-        records[_row_key(mode, record, lambda: record["metadata"]["annotator_group"])] = value
+        records[_row_key(mode, record, lambda: record["metadata"]["annotator_group"])] = (
+            value,
+            record_problems(record) if mode == CampaignMode.LLM_EVAL else [],
+        )
 
     finished = db[db["status"] == ExampleStatus.FINISHED].sort_values("end", kind="stable", na_position="last")
 
@@ -156,7 +159,8 @@ def finished_results(campaign):
                 "setup_id": str(row.get("setup_id", "")),
                 "example_idx": int(row["example_idx"]),
                 "annotator_group": int(row["annotator_group"]),
-                "record": records[key],
+                "record": records[key][0],
+                "problems": records[key][1],
             }
         )
     return results

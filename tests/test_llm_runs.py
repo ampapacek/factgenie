@@ -385,3 +385,27 @@ def test_the_record_is_written_before_the_row_is_finished(setup, monkeypatch):
     llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
 
     assert seen == [[ExampleStatus.FREE, ExampleStatus.FREE], [ExampleStatus.FINISHED, ExampleStatus.FREE]]
+
+
+def test_finished_results_carry_the_problems_of_the_record(setup):
+    (setup.dir / "files").mkdir(exist_ok=True)
+    write_metadata(setup, mode=CampaignMode.LLM_EVAL)
+    finish_examples(setup, [0, 1])
+    records = [
+        {
+            "dataset": "ds",
+            "split": "test",
+            "setup_id": "",
+            "example_idx": i,
+            "annotations": [],
+            "metadata": {"annotator_group": 0, **extra},
+        }
+        for i, extra in enumerate(
+            [{"span_problems": ["span 'x' not found in the output"], "text_lists_problems": ["bad <b>"]}, {}]
+        )
+    ]
+    with open(setup.dir / "files" / "records.jsonl", "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in records)
+
+    results = llm_runs.finished_results(setup.campaign)
+    assert [r["problems"] for r in results] == [["span 'x' not found in the output", "bad <b>"], []]
