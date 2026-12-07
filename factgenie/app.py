@@ -800,16 +800,27 @@ def crowdsourcing_detail(campaign_id):
     )
 
 
+def new_campaign_id(typed, warnings):
+    """The id a new campaign gets: the typed one, slugified; "" when nothing usable is left. Adds a warning to
+    `warnings` when the id differs from what was typed."""
+    campaign_id = slugify(typed) if isinstance(typed, str) else ""
+    if campaign_id and campaign_id != typed:
+        warnings.append(f"The campaign ID was changed to '{campaign_id}'.")
+    return campaign_id
+
+
 @app.route("/crowdsourcing/create", methods=["POST"])
 @login_required
 def crowdsourcing_create():
     data = request.get_json()
 
-    campaign_id = slugify(data.get("campaignId"))
     campaign_data = data.get("campaignData")
     config = data.get("config")
 
     warnings = []
+    campaign_id = new_campaign_id(data.get("campaignId"), warnings)
+    if not campaign_id:
+        return utils.error("Enter a campaign ID.")
 
     try:
         config = crowdsourcing.parse_crowdsourcing_config(config, data.get("baseConfig"), warnings)
@@ -1450,11 +1461,13 @@ def llm_campaign_create():
     mode = utils.get_mode_from_path(request.path)
     data = request.get_json()
 
-    campaign_id = slugify(data.get("campaignId"))
     campaign_data = data.get("campaignData")
     config = data.get("config")
 
     warnings = []
+    campaign_id = new_campaign_id(data.get("campaignId"), warnings)
+    if not campaign_id:
+        return utils.error("Enter a campaign ID.")
 
     datasets = app.db["datasets_obj"]
 
