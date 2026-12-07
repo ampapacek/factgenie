@@ -591,3 +591,17 @@ def test_clearing_does_not_interleave_with_a_save_of_another_process(campaign):
     # the clear runs after the save: everything is free and no record is left
     assert list(db(campaign)["status"]) == [ExampleStatus.FREE] * 7
     assert stored(campaign) == []
+
+
+def test_clearing_an_external_campaign_without_a_table_removes_its_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign_module, "CAMPAIGN_DIR", tmp_path)
+    campaign_dir = tmp_path / "ext"
+    os.makedirs(campaign_dir / "files")
+    (campaign_dir / "files" / "import.jsonl").write_text('{"example_idx": 0}\n')
+    metadata = {"id": "ext", "mode": CampaignMode.EXTERNAL, "status": "finished", "config": {}}
+    (campaign_dir / "metadata.json").write_text(json.dumps(metadata))
+
+    campaign_module.ExternalCampaign("ext").clear_all_outputs()
+
+    assert os.listdir(campaign_dir / "files") == []
+    assert json.loads((campaign_dir / "metadata.json").read_text())["status"] == "idle"
