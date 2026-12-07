@@ -27,20 +27,24 @@
             <dl class="mb-0">
               <dt>F1, same category</dt>
               <dd>How much the two markings overlap, in characters, counting only overlaps with the same category: 1
-                when both mark exactly the same, 0 when nothing overlaps.</dd>
+                when both mark exactly the same, 0 when nothing overlaps. An output where one rater marked something and the other nothing scores 0.</dd>
               <dt>F1, any category</dt>
               <dd>The same, whatever the categories: do they find the same problems, even if they name them
                 differently?</dd>
               <dt>Gamma (γ)</dt>
               <dd>Pairs up the spans of the two (by position and category) and measures how far apart the matched
                 spans are, compared with how far apart random spans would be. 1 is perfect, 0 is chance level, and
-                it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries.</dd>
+                it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries. It uses only the
+                outputs where both raters marked spans, so it can be higher than F1 when one rater often marks nothing.</dd>
               <dt>Sliders: r · difference</dt>
               <dd>The correlation <i>r</i> of the two values (1: they rank the outputs alike, 0: unrelated, below 0:
                 opposite) and their mean absolute difference (Δ, lower is better). A rater who is always one point
                 stricter still has a high r. In <i>By pair</i> the colour follows r: green above 0, red below; n is
                 the number of shared values, and with fewer than {{ few_shared or 'a few' }} the colour is lighter, since r is
                 unreliable there.</dd>
+              <dt>Averages</dt>
+              <dd>Plain means of the pair values, regardless of how many outputs a pair shares. A correlation from
+                very few shared values is unreliable (two values always give r = ±1).</dd>
               {% if page.campaigns %}
               <dt>Across and within campaigns</dt>
               <dd>The pairs of raters from two different campaigns (e.g. a judge and a human) are averaged as
@@ -71,6 +75,7 @@
         {% if ag.groups %}
         {% set no_within = 'No pair of raters here: a campaign with one selected rater has no pair within it.' %}
         <h5 class="mt-4">Across and within campaigns</h5>
+        <div class="table-responsive">
         <table class="table table-bordered table-sm w-auto" id="agreement-groups">
           <thead>
             <tr>
@@ -103,6 +108,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
         <div class="small text-muted mb-3">In brackets: the number of pairs.</div>
         {% endif %}
 
@@ -164,6 +170,7 @@
 
         {% if ag.sliders %}
         <h5 class="mt-5">Sliders</h5>
+        <div class="table-responsive">
         <table class="table table-bordered table-sm w-auto" id="agreement-sliders">
           <thead>
             <tr>
@@ -185,6 +192,7 @@
             {% endfor %}
           </tbody>
         </table>
+        </div>
 
         {% endif %}
 

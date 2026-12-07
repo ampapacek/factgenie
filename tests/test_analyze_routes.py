@@ -393,7 +393,10 @@ def test_compare_page_has_what_its_script_fills(setup):
     for element in ('id="analyze-page"', 'id="analyze-compare"', 'id="joint-span-tables"', 'id="agreement-groups"'):
         assert element in html
     assert "/static/js/analyze.js" in html and "/static/js/annotator-columns.js" in html
-    assert re.search(r'id="joint-summary">Compared on <b>1</b> shared output \(A: 1, B: 1\)', html)
+    assert re.search(
+        r'id="joint-summary">Compared on <b>1</b> output\s+that all campaigns annotated \(outputs per campaign before this restriction:\s+A 1, B 1\)',
+        html,
+    )
     assert "Not compared: slider <i>Quality</i> (only in A)" in html
     statistics = json.loads(re.search(r"window\.statistics = (\{.*\});", html).group(1))
     assert statistics["spans"]["span"][0]["campaigns"].keys() == {"human", "judges"}
