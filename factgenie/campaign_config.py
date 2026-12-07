@@ -261,6 +261,7 @@ def _reason_presets(value, path, report):
             if isinstance(code, str) and code in seen:
                 report.problem(f"{path}[{i}]", f"code {code!r} is already used by {path}[{seen[code]}]")
             seen.setdefault(code, i)
+        _same_names([p.get("label") for p in value if isinstance(p, dict)], path, "presets", report)
     return value
 
 
@@ -426,6 +427,16 @@ def _duplicates(labels, path, what, report):
         seen.add(label)
 
 
+def _same_names(names, path, plural, report):
+    """One problem per name that two or more entries (`plural`, e.g. "categories") share."""
+    seen, reported = set(), set()
+    for name in names:
+        if isinstance(name, str) and name in seen and name not in reported:
+            report.problem(path, f"two {plural} are named {name!r}")
+            reported.add(name)
+        seen.add(name)
+
+
 def _code_or_null(value, path, report):
     return value if value is None else _code(value, path, report)
 
@@ -547,6 +558,8 @@ def _categories(value, path, report):
     value = _list_of(_category)(value, path, report)
     if report.mode == LLM_EVAL and isinstance(value, list) and not value:
         report.problem(path, "needs at least one category")
+    if isinstance(value, list):
+        _same_names([c.get("name") for c in value if isinstance(c, dict)], path, "categories", report)
     return value
 
 
@@ -554,8 +567,14 @@ def _categories(value, path, report):
 EXTRA_FIELD_KINDS = (("flags", "flags"), ("text_fields", "text fields"), ("options", "options"), ("sliders", "sliders"))
 
 
-def _crowdsourcing_needs_an_answer(config, report):
-    """A crowdsourcing form needs something to fill in."""
+def _extra_fields_problems(config, report):
+    """A crowdsourcing form needs something to fill in; the labels of one kind of extra field are the keys of its
+    results, so they must differ."""
+    for key, plural in EXTRA_FIELD_KINDS:
+        items = config.get(key)
+        if isinstance(items, list):
+            labels = [i.get("label") if isinstance(i, dict) else i for i in items]
+            _same_names(labels, key, plural, report)
     if report.mode == CROWDSOURCING:
         keys = ("annotation_span_categories", "text_lists") + tuple(key for key, _ in EXTRA_FIELD_KINDS)
         if not any(config.get(key) for key in keys) and all(isinstance(config.get(key), list) for key in keys):
@@ -898,7 +917,7 @@ def _normalize(config, report):
             out[row.name] = copy.deepcopy(default)
 
     _presets_without_reason(out, report)
-    _crowdsourcing_needs_an_answer(out, report)
+    _extra_fields_problems(out, report)
     # the tabs are checked against the rest of the config once their shape is right
     if not any(p.startswith("analyze_tabs") for p in report.problems):
         report.problems.extend(analyze_tab_problems(out))
