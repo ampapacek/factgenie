@@ -314,6 +314,130 @@ function addCategory(w, name) {
         });
     }
 
+    // --- Prompt warnings ---
+    {
+        const w = await openPage(PAGES, 'llm_eval');
+        const $ = w.$;
+        const warning = () => $('#prompt-warning');
+        const state = () => [hidden(warning()) ? null : warning().find('.prompt-warning-text').text(), !hidden(warning().find('.prompt-up-to-date'))];
+        const CHANGED = (what) => `The categories changed after this prompt was written: ${what}. Update the prompt or click Use default.`;
+        const useDefault = () => $('button').filter((i, b) => $(b).text().replace(/\s+/g, ' ').trim() === 'Use default')[0].click();
+        const prompt = $('#prompt-template');
+
+        test('prompt: no categories and an empty prompt give no warning', () => {
+            assertEqual(state(), [null, false], 'warning');
+        });
+
+        addCategory(w, 'Wrong');
+        await tick();
+        test('prompt: an empty prompt with a category asks to fill it', () => {
+            assertEqual(state(), ['The prompt is empty. Press Tab to accept the grey text or click Use default.', false], 'warning');
+        });
+
+        const tab = new w.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        prompt[0].dispatchEvent(tab);
+        test('prompt: Tab writes the grey text, then no warning', () => {
+            assertEqual([tab.defaultPrevented, prompt.val().includes('0: Wrong')], [true, true], 'filled');
+            assertEqual(state(), [null, false], 'warning');
+        });
+
+        addCategory(w, 'Other');
+        await tick();
+        test('prompt: an added category is named, with the "up to date" link', () => {
+            assertEqual(state(), [CHANGED('added "Other"'), true], 'warning');
+        });
+
+        prompt.val(prompt.val() + '\n1: Other').trigger('input');
+        test('prompt: typing does not clear it', () => {
+            assertEqual(state()[0], CHANGED('added "Other"'), 'warning');
+        });
+
+        warning().find('.prompt-up-to-date')[0].click();
+        test('prompt: "The prompt is up to date" takes the current categories', () => {
+            assertEqual(state(), [null, false], 'warning');
+        });
+
+        $('.span-category').first().find('.btn-danger').first()[0].click();
+        await tick();
+        test('prompt: a removed category is named, and one that moved to another index too', () => {
+            assertEqual(state()[0], CHANGED('removed "Wrong"; moved "Other"'), 'warning');
+        });
+
+        useDefault();
+        $('.span-category').first().find("input[name='annotationSpanCategoryName']").val('Renamed').trigger('input');
+        test('prompt: Use default clears it, a renamed category shows as added and removed', () => {
+            assertEqual(state()[0], CHANGED('added "Renamed"; removed "Other"'), 'warning');
+        });
+
+        selectPreset(w, 'llm', 'plain.yaml');
+        await tick();
+        test('prompt: a loaded config was written for its categories', () => {
+            assertEqual(state(), [null, false], 'warning');
+        });
+
+        selectPreset(w, 'human', 'human.yaml');
+        await tick();
+        test('prompt: a human config that brings other categories keeps the prompt and warns', () => {
+            assertEqual(prompt.val(), 'Annotate {text}.', 'prompt kept');
+            assertEqual(state()[0], CHANGED('added "Other"'), 'warning');
+        });
+
+        selectPreset(w, 'llm', '[None]');
+        await tick();
+        test('prompt: [None] empties the prompt and the categories: no warning', () => {
+            assertEqual(state(), [null, false], 'warning');
+        });
+    }
+
+    {
+        const w = await openPage(PAGES, 'llm_eval');
+        const $ = w.$;
+        const warning = () => $('#extra-fields-prompt-warning');
+        const state = () => (hidden(warning()) ? null : warning().find('.prompt-warning-text').text());
+        const editor = $('#extra-fields-prompt-template');
+        const addFlag = (label) => {
+            $('#flags').nextAll().find('button')[0].click();
+            $('#flags input').last().val(label).trigger('input');
+        };
+
+        test('follow-up prompt: the old note on edited prompts is gone', () => {
+            assertEqual($('#extra-fields-prompt-editor').text().includes('sent word for word'), false, 'note');
+        });
+
+        addFlag('Fluent?');
+        await tick();
+        test('follow-up prompt: shown with a field, an unedited prompt is refreshed and not warned about', () => {
+            assertEqual([hidden($('#extra-fields-prompt-editor')), editor.val()], [false, form.FOLLOW_UP_PROMPT], 'editor');
+            addFlag('Complete?');
+            assertEqual(state(), null, 'warning');
+        });
+
+        editor.val('My own follow-up').trigger('input');
+        addFlag('Short?');
+        await tick();
+        test('follow-up prompt: an edited prompt warns about fields added after it was written', () => {
+            assertEqual(editor.val(), 'My own follow-up', 'kept');
+            assertEqual(state(), 'The extra fields changed after this prompt was written: added "Short?". Update the prompt, or empty it to use the default.', 'warning');
+        });
+
+        warning().find('.prompt-up-to-date')[0].click();
+        test('follow-up prompt: "The prompt is up to date" hides it', () => {
+            assertEqual(state(), null, 'warning');
+        });
+
+        $('#flags .btn-danger').first()[0].click();
+        await tick();
+        test('follow-up prompt: a removed field is named', () => {
+            assertEqual(state(), 'The extra fields changed after this prompt was written: removed "Fluent?". Update the prompt, or empty it to use the default.', 'warning');
+        });
+
+        selectPreset(w, 'llm', 'full.yaml');
+        await tick();
+        test('follow-up prompt: a loaded edited prompt was written for its fields', () => {
+            assertEqual([editor.val(), state()], ['Answer the flags: {text}', null], 'loaded');
+        });
+    }
+
     await openPage(PAGES, 'llm_gen');
     await tick();
     test('no script errors on the pages, also in the inline handlers', () => {

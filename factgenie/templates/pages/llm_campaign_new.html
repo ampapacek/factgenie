@@ -216,6 +216,10 @@
                       example to template</button>
                     <small class="form-text text-muted ms-2">Press Tab in the empty field to accept the grey text.</small>
                   </div>
+                  <div id="prompt-warning" class="alert alert-warning small mt-2 mb-0 py-1" style="display: none;">
+                    <span class="prompt-warning-text"></span>
+                    <a href="#" class="prompt-up-to-date ms-1">The prompt is up to date</a>
+                  </div>
                   {% endif %}
                 </div>
               </div>
@@ -236,9 +240,10 @@
                 <div class="form-group mt-1">
                   <textarea class="form-control" id="extra-fields-prompt-template" name="extra-fields-prompt-template"
                     rows="12"></textarea>
-                  <small class="form-text text-muted">An edited prompt is sent word for word: a field or list
-                    added later is only asked for if you add it here too.</small>
-                  <div id="extra-fields-prompt-warning" class="alert alert-warning small mt-2 mb-0" style="display: none;"></div>
+                  <div id="extra-fields-prompt-warning" class="alert alert-warning small mt-2 mb-0 py-1" style="display: none;">
+                    <span class="prompt-warning-text"></span>
+                    <a href="#" class="prompt-up-to-date ms-1">The prompt is up to date</a>
+                  </div>
                 </div>
               </div>
               {% endif %}

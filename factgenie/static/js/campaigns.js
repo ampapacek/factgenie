@@ -651,6 +651,7 @@ function prefillPrompt() {
         }
     }
     $("#prompt-template").val(prompt);
+    promptIsUpToDate();
 }
 
 // Keeps the placeholder in step with the categories (added, removed or edited rows)
@@ -660,8 +661,12 @@ function initPromptHelp() {
     const container = document.getElementById("annotation-span-categories");
     if (container) {
         // preset rows are added and removed inside the category elements
-        new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true, subtree: true });
-        $(container).on("input", updatePromptPlaceholder);
+        const update = () => {
+            updatePromptPlaceholder();
+            updatePromptWarning();
+        };
+        new MutationObserver(update).observe(container, { childList: true, subtree: true });
+        $(container).on("input", update);
     }
     $("#annotateReason").on("change", updatePromptPlaceholder);
     $("#prompt-template").on("keydown", function (event) {
@@ -670,10 +675,89 @@ function initPromptHelp() {
         if ($(this).val().length === 0 && prompt !== null) {
             event.preventDefault();
             $(this).val(prompt);
+            promptIsUpToDate();
         }
     });
+    $("#prompt-template").on("input", updatePromptWarning);
     updatePromptPlaceholder();
+    updatePromptWarning();
 }
+
+// Prompt warnings: each prompt remembers what it was written for (the span
+// categories, by index, for the prompt template; the labels of the extra
+// fields for the follow-up prompt) and warns when that changed since.
+
+// The categories (name by index) the prompt template was written for. It is
+// set by "Use default", by Tab and by loading a config, not by typing; while
+// the prompt is empty it follows the categories.
+let promptWrittenFor = [];
+// The labels of the extra fields the follow-up prompt was written for.
+let followUpWrittenFor = [];
+
+function categoryNames() {
+    return getAnnotationSpanCategories().map((category) => (category.name || "").trim());
+}
+
+function extraFieldLabels() {
+    const fields = getExtraFieldsConfig();
+    return [
+        ...fields.flags,
+        ...fields.options.map((option) => option.label),
+        ...fields.sliders.map((slider) => slider.label),
+        ...fields.textFields,
+        ...fields.textLists.map((list) => list.label),
+    ].map((label) => label.trim());
+}
+
+// What changed from `before` to `now`, as "added ...", "removed ..." and, with
+// `ordered`, "moved ..." (a name at another index).
+function listChanges(before, now, ordered) {
+    const quoted = (names) => names.map((name) => `"${name}"`).join(", ");
+    const added = now.filter((name) => !before.includes(name));
+    const removed = before.filter((name) => !now.includes(name));
+    const moved = ordered ? now.filter((name, i) => before.includes(name) && before.indexOf(name) !== i) : [];
+    const parts = [];
+    if (added.length) parts.push(`added ${quoted(added)}`);
+    if (removed.length) parts.push(`removed ${quoted(removed)}`);
+    if (moved.length) parts.push(`moved ${quoted(moved)}`);
+    return parts;
+}
+
+// Shows `text` in a warning line (hidden for null), with the "up to date" link or without.
+function setPromptWarning(warning, text, withLink) {
+    warning.find(".prompt-warning-text").text(text || "");
+    warning.find(".prompt-up-to-date").toggle(Boolean(withLink));
+    warning.toggle(text !== null);
+}
+
+function updatePromptWarning() {
+    const warning = $("#prompt-warning");
+    if (warning.length === 0) return;
+    const now = categoryNames();
+    if (($("#prompt-template").val() || "").trim() === "") {
+        promptWrittenFor = now;
+        setPromptWarning(warning, now.length > 0 ? "The prompt is empty. Press Tab to accept the grey text or click Use default." : null, false);
+        return;
+    }
+    if (JSON.stringify(now) === JSON.stringify(promptWrittenFor)) {
+        setPromptWarning(warning, null);
+        return;
+    }
+    const parts = listChanges(promptWrittenFor, now, true);
+    setPromptWarning(warning, `The categories changed after this prompt was written${parts.length ? ": " + parts.join("; ") : ""}. `
+        + "Update the prompt or click Use default.", true);
+}
+
+// The prompt template fits the current categories.
+function promptIsUpToDate() {
+    promptWrittenFor = categoryNames();
+    updatePromptWarning();
+}
+
+$(document).on("click", "#prompt-warning .prompt-up-to-date", function (event) {
+    event.preventDefault();
+    promptIsUpToDate();
+});
 
 
 function runLLMCampaign(campaignId) {
@@ -1047,6 +1131,7 @@ function updateLLMMetricConfig() {
         setModelNames([]);
         $("#prompt-template").val("");
         $("#system-message").val("");
+        updatePromptWarning();
         $("#api-url").val("");
         $("#model-arguments").empty();
         $("#annotation-span-categories").empty();
@@ -1170,6 +1255,11 @@ function fillLLMForm(cfg, partial) {
 
     updateReasonControls();  // the reason checkbox may have changed without its change event
     updatePromptPlaceholder();
+    if (has("prompt_template")) {
+        promptIsUpToDate();  // a loaded prompt was written for the loaded categories
+    } else {
+        updatePromptWarning();
+    }
     scheduleOpenRouterValidation();
     if (advancedSettingsUsed(cfg)) openAdvancedSettings();
 }
@@ -1267,6 +1357,7 @@ function fillExtraFields(cfg, partial = false) {
     if (!keepEdited) {
         editor.data("autoGenerated", !cfg.extra_fields_prompt_template);
         editor.val(cfg.extra_fields_prompt_template || "");
+        followUpWrittenFor = extraFieldLabels();  // a loaded prompt was written for the loaded fields
     }
     updateExtraFieldsPromptEditor(!keepEdited && !cfg.extra_fields_prompt_template);
 }
@@ -1281,6 +1372,7 @@ function updateExtraFieldsPromptEditor(forceOverwrite = false) {
     const editor = $("#extra-fields-prompt-template");
     const request = ++extraFieldsPromptRequest;
     const payload = { ...getExtraFieldsConfig(), promptStrat: $("#prompt-strat").val() };
+    const labels = extraFieldLabels();
 
     $.post({
         url: `${url_prefix}/llm_eval/extra_fields_prompt`,
@@ -1297,29 +1389,33 @@ function updateExtraFieldsPromptEditor(forceOverwrite = false) {
             } else if (forceOverwrite || !editor.val().trim() || editor.data("autoGenerated") !== false) {
                 editor.val(response.prompt);
                 editor.data("autoGenerated", true);
+                followUpWrittenFor = labels;
             }
             updateExtraFieldsPromptWarning();
         },
     });
 }
 
-function textListsMissingFromPrompt(prompt, lists) {
-    // the labels of the lists an edited follow-up prompt does not mention
-    return lists.map(list => list.label).filter(label => !prompt.includes(label));
-}
-
+// Only an edited follow-up prompt is warned about: an unedited one is refreshed by the server.
 function updateExtraFieldsPromptWarning() {
     const editor = $("#extra-fields-prompt-template");
     const warning = $("#extra-fields-prompt-warning");
-    const missing = editor.data("autoGenerated") === false
-        ? textListsMissingFromPrompt(editor.val(), getTextLists())
-        : [];
-    warning.text(missing.length > 0
-        ? `The edited prompt does not mention the text list${missing.length > 1 ? "s" : ""} ${missing.map(l => `"${l}"`).join(", ")}. `
-        + "The model will not be asked for it, and it stays empty in every record."
-        : "");
-    warning.toggle(missing.length > 0);
+    const now = extraFieldLabels();
+    const same = JSON.stringify([...now].sort()) === JSON.stringify([...followUpWrittenFor].sort());
+    if (editor.data("autoGenerated") !== false || same) {
+        setPromptWarning(warning, null);
+        return;
+    }
+    const parts = listChanges(followUpWrittenFor, now, false);
+    setPromptWarning(warning, `The extra fields changed after this prompt was written${parts.length ? ": " + parts.join("; ") : ""}. `
+        + "Update the prompt, or empty it to use the default.", true);
 }
+
+$(document).on("click", "#extra-fields-prompt-warning .prompt-up-to-date", function (event) {
+    event.preventDefault();
+    followUpWrittenFor = extraFieldLabels();
+    updateExtraFieldsPromptWarning();
+});
 
 $(document).on("input", "#extra-fields-prompt-template", function () {
     $(this).data("autoGenerated", false);

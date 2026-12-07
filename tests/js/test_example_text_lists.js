@@ -18,6 +18,9 @@ const LISTS = [
 const window = createWindow(['utils.js', 'example-annotation.js'],
     ['renderExampleFields', 'updateOutputArea', 'pasteExampleIntoPrompt', 'collectExampleTextLists'], (w) => {
     w.getExtraFieldsConfig = () => ({ flags: [], options: [], sliders: [], textFields: [], textLists: LISTS });
+    // from campaigns.js
+    w.updatePromptWarning = () => {};
+    w.updateExtraFieldsPromptWarning = () => {};
     w.document.body.innerHTML = `
       <textarea id="prompt-template"></textarea>
       <textarea id="extra-fields-prompt-template"></textarea>

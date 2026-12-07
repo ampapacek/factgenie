@@ -20,7 +20,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpan
       <div id="annotation-span-categories"></div><select id="annotationGranularity"></select>
       <select id="spanMatching"><option value="exact">exact</option><option value="normalized">normalized</option><option value="fuzzy">fuzzy</option></select>
       <div id="flags"></div><div id="options"></div><div id="sliders"></div><div id="textFields"></div><div id="textLists"></div>
-      <div id="extra-fields-prompt-editor"><textarea id="extra-fields-prompt-template"></textarea><div id="extra-fields-prompt-warning"></div></div>`;
+      <div id="extra-fields-prompt-editor"><textarea id="extra-fields-prompt-template"></textarea><div id="extra-fields-prompt-warning"><span class="prompt-warning-text"></span><a class="prompt-up-to-date"></a></div></div>`;
 });
 const { test, finish } = runner();
 const $ = window.$;
@@ -153,13 +153,16 @@ test('a config import fills the text lists, and the form sends them back with th
     assertEqual(list.choice_groups[0].options, [{ label: 'Yes', code: 'Imp' }, { label: 'No', code: null }], 'answers with codes');
 });
 
-test('an edited follow-up prompt that leaves out a list gets a warning naming it', () => {
+test('an edited follow-up prompt warns about a list imported after it was written', () => {
     const warning = () => $("#extra-fields-prompt-warning");
+    importedConfig = { flags: [], text_lists: [] };
+    pickHumanConfig();  // the server's prompt, for no fields
     $("#extra-fields-prompt-template").val('Answer the flags only.').trigger('input');
+    assertEqual(warning().css('display'), 'none', 'no warning while the fields are unchanged');
+    importedConfig = { text_lists: [IMPORTED_LIST] };
+    pickHumanConfig();  // keeps the edited prompt
     assertEqual(warning().css('display') !== 'none', true, 'shown');
-    assertEqual(warning().text().includes('"What is missing"'), true, 'names the list');
-    $("#extra-fields-prompt-template").val('Also fill "What is missing".').trigger('input');
-    assertEqual(warning().css('display'), 'none', 'hidden once the list is mentioned');
+    assertEqual(warning().find('.prompt-warning-text').text(), 'The extra fields changed after this prompt was written: added "What is missing". Update the prompt, or empty it to use the default.', 'text');
 });
 
 test('an unedited prompt gives no warning', () => {
