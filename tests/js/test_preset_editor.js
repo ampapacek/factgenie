@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Tests for the reason preset editor of the span categories in the campaign forms
-// (utils.js): rows filled from a loaded config and collected back, edits, copying
-// to all categories, the count and the note when reasons are off.
+// (utils.js): rows filled from a loaded config and collected back, edits, the
+// first row and the blocked "+", copying a preset to all categories, the count
+// and the note when reasons are off.
 // Usage: node tests/js/test_preset_editor.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const EXPOSE = ['setPresetsSwitch', 'addAnnotationSpanCategory', 'getAnnotationSpanCategories', 'copyPresetsToAllCategories', 'addPresetRow', 'deletePresetRow', 'deleteSpanCategory', 'togglePresets'];
+const EXPOSE = ['setPresetsSwitch', 'addAnnotationSpanCategory', 'getAnnotationSpanCategories', 'copyPresetToAllCategories', 'addPresetRow', 'deletePresetRow', 'deleteSpanCategory', 'togglePresets'];
 
 function formWindow(mode, extraScripts = [], withSwitch = false) {
     return createWindow(['utils.js', ...extraScripts], EXPOSE.concat(extraScripts.length ? ['buildDefaultPrompt'] : []), (w) => {
@@ -13,7 +14,6 @@ function formWindow(mode, extraScripts = [], withSwitch = false) {
         w.default_prompts = { llm_eval: 'Categories:\n{error_list}\nEnd' };
         w.document.body.innerHTML = `
           <input type="checkbox" id="annotateReason" checked>
-          <input type="checkbox" id="annotation-field-reason" checked>
           ${withSwitch ? '<input type="checkbox" id="reasonPresetsSwitch">' : ''}
           <div id="annotation-span-categories"></div>`;
         w.Huebee = class {
@@ -96,46 +96,78 @@ test('a category deleted with its x takes its presets along', () => {
     assertEqual(cs.$('.preset-row').length, 0, 'preset rows');
 });
 
-test('copy to all categories: no question when the others have none', () => {
-    load(cs, CATEGORIES.concat([{ name: 'Third', color: 'rgb(0, 0, 0)', description: '' }]));
+const addButton = (w, i) => category(w, i).find('.preset-add');
+
+test('opening the presets of a category without any shows one empty row, and "+" is blocked', () => {
+    load(cs, CATEGORIES);
+    cs.togglePresets(category(cs, 1).find('.preset-toggle')[0]);
+    assertEqual(rows(cs, 1).length, 1, 'one row');
+    assertEqual(field(cs, 1, 0, 'presetLabel').val(), '', 'empty');
+    assertEqual(addButton(cs, 1).prop('disabled'), true, '"+" blocked');
+    field(cs, 1, 0, 'presetLabel').val('Typed').trigger('input');
+    assertEqual(addButton(cs, 1).prop('disabled'), false, '"+" free once the row has a label');
+    cs.addPresetRow(addButton(cs, 1)[0]);
+    assertEqual([rows(cs, 1).length, addButton(cs, 1).prop('disabled')], [2, true], 'blocked again by the new row');
+    cs.togglePresets(category(cs, 1).find('.preset-toggle')[0]);
+    cs.togglePresets(category(cs, 1).find('.preset-toggle')[0]);
+    assertEqual(rows(cs, 1).length, 2, 'opening again adds no row');
+    cs.togglePresets(category(cs, 0).find('.preset-toggle')[0]);
+    assertEqual([rows(cs, 0).length, addButton(cs, 0).prop('disabled')], [5, false], 'a category with presets gets no empty row');
+});
+
+test('"+" is free again when the empty last row is deleted', () => {
+    load(cs, [CATEGORIES[1]]);
+    cs.togglePresets(category(cs, 0).find('.preset-toggle')[0]);
+    cs.deletePresetRow(rows(cs, 0).eq(0).find('button')[0]);
+    assertEqual([rows(cs, 0).length, addButton(cs, 0).prop('disabled')], [0, false], 'free');
+});
+
+const copyButton = (w, i, row) => rows(w, i).eq(row).find('.preset-copy');
+
+test('copy to all: each row has the button, with its tooltip', () => {
+    load(cs, CATEGORIES);
+    assertEqual(copyButton(cs, 0, 0).text(), 'Copy to all', 'label');
+    assertEqual(copyButton(cs, 0, 0).attr('title'), 'Add this preset to every other category', 'tooltip');
+    assertEqual(cs.$('button').filter((i, b) => cs.$(b).text().includes('Copy to all categories')).length, 0, 'no block-level button');
+});
+
+test('copy to all adds the preset to every other category without asking', () => {
+    load(cs, CATEGORIES.concat([{ name: 'Third', color: 'rgb(0, 0, 0)', description: '', reason_presets: [{ label: 'Own' }] }]));
     let asked = 0;
     cs.confirm = () => { asked += 1; return true; };
-    cs.copyPresetsToAllCategories(category(cs, 0).find('.category-presets button').eq(1)[0]);
+    cs.copyPresetToAllCategories(copyButton(cs, 0, 3)[0]);
     assertEqual(asked, 0, 'asked');
     const all = cs.getAnnotationSpanCategories();
-    assertEqual(all.map(c => c.reason_presets), [PRESETS, PRESETS, PRESETS], 'presets');
-    assertEqual(category(cs, 2).find('.preset-count').text(), '5', 'count of a target');
+    assertEqual(all.map(c => c.reason_presets), [PRESETS, [PRESETS[3]], [{ label: 'Own' }, PRESETS[3]]], 'presets');
+    assertEqual(category(cs, 2).find('.preset-count').text(), '2', 'count of a target');
 });
 
-test('copy to all categories asks before replacing other presets, and cancel keeps them', () => {
-    const own = [{ label: 'Own' }];
-    load(cs, [CATEGORIES[0], { ...CATEGORIES[1], reason_presets: own }]);
-    let question = '';
-    cs.confirm = (text) => { question = text; return false; };
-    cs.copyPresetsToAllCategories(category(cs, 0).find('.category-presets button').eq(1)[0]);
-    assertEqual(question, 'Replace the presets of 1 other category?', 'question');
-    assertEqual(cs.getAnnotationSpanCategories()[1].reason_presets, own, 'kept on cancel');
-    cs.confirm = () => true;
-    cs.copyPresetsToAllCategories(category(cs, 0).find('.category-presets button').eq(1)[0]);
-    assertEqual(cs.getAnnotationSpanCategories()[1].reason_presets, PRESETS, 'replaced');
+test('copy to all replaces a preset with the same code (or label without a code)', () => {
+    load(cs, [CATEGORIES[0], { ...CATEGORIES[1], reason_presets: [{ label: 'InTop10', group: 'Old' }, { label: 'Other', code: 'InSource' }, { label: 'Kept' }] }]);
+    cs.copyPresetToAllCategories(copyButton(cs, 0, 0)[0]);  // InTop10, no code
+    cs.copyPresetToAllCategories(copyButton(cs, 0, 3)[0]);  // code InSource
+    assertEqual(cs.getAnnotationSpanCategories()[1].reason_presets, [PRESETS[0], PRESETS[3], { label: 'Kept' }], 'replaced in place');
 });
 
-test('crowdsourcing: the note shows when reasons are off and a category has presets', () => {
+test('copy to all puts the preset above an empty last row, and skips a row without a label', () => {
+    load(cs, [CATEGORIES[0], CATEGORIES[1]]);
+    cs.togglePresets(category(cs, 1).find('.preset-toggle')[0]);  // one empty row
+    cs.copyPresetToAllCategories(copyButton(cs, 0, 4)[0]);
+    assertEqual(rows(cs, 1).map((i, r) => cs.$(r).find('[name=presetLabel]').val()).get(), ['Plain', ''], 'rows');
+    cs.addPresetRow(addButton(cs, 0)[0]);
+    cs.copyPresetToAllCategories(copyButton(cs, 0, 5)[0]);
+    assertEqual(cs.getAnnotationSpanCategories()[1].reason_presets, [{ label: 'Plain' }], 'nothing copied from an empty row');
+});
+
+test('crowdsourcing: the note shows for a loaded config with presets and reasons off', () => {
+    cs.$('#annotateReason').prop('checked', false);
     load(cs, CATEGORIES);
     const hint = (i) => category(cs, i).find('.preset-hint');
-    assertEqual(hint(0).hasClass('d-none'), true, 'hidden with reasons on');
-    cs.$('#annotateReason').prop('checked', false).trigger('change');
     assertEqual(hint(0).hasClass('d-none'), false, 'shown with reasons off');
-    assertEqual(hint(0).text(), 'Not used: Collect annotation reasons is off.', 'text');
+    assertEqual(hint(0).text(), 'Not used: reasons are off.', 'text');
     assertEqual(hint(1).hasClass('d-none'), true, 'hidden without presets');
     cs.$('#annotateReason').prop('checked', true).trigger('change');
-    assertEqual(hint(0).hasClass('d-none'), true, 'hidden again');
-});
-
-test('crowdsourcing: the help speaks of the annotator, not of judges', () => {
-    load(cs, CATEGORIES);
-    const help = category(cs, 0).find('.preset-help').text();
-    assertEqual([help.includes('annotator'), help.includes('judge')], [true, false], 'help');
+    assertEqual(hint(0).hasClass('d-none'), true, 'hidden once reasons are on');
 });
 
 const sw = formWindow('crowdsourcing', [], true);
@@ -181,17 +213,13 @@ test('switch: off without presets does not ask', () => {
 
 const llm = formWindow('llm_eval', ['campaigns.js']);
 
-test('llm_eval: the note follows the reason field, and the prompt lists presets added in the form', () => {
+test('llm_eval: the prompt lists presets added in the form', () => {
     load(llm, [CATEGORIES[1]]);
     llm.addPresetRow(category(llm, 0).find('.category-presets button').first()[0]);
     field(llm, 0, 0, 'presetLabel').val('Fresh').trigger('input');
     field(llm, 0, 0, 'presetGroup').val('g');
     assertEqual(llm.buildDefaultPrompt().includes('   - Fresh [group g]'), true, 'prompt');
-    llm.$('#annotation-field-reason').prop('checked', false).trigger('change');
-    const hint = category(llm, 0).find('.preset-hint');
-    assertEqual([hint.hasClass('d-none'), hint.text()], [false, 'Not used: the reason field is off.'], 'note');
-    const help = category(llm, 0).find('.preset-help').text();
-    assertEqual([help.includes('judge'), help.includes('annotator')], [true, false], 'help');
+    assertEqual(category(llm, 0).find('.preset-help').length, 0, 'no help line per category');
 });
 
 finish();

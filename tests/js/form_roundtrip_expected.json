@@ -1,0 +1,671 @@
+{
+  "crowdsourcing full then none": {
+    "baseConfig": {},
+    "config": {
+      "annotateReason": false,
+      "annotationGranularity": "words",
+      "annotationOverlapAllowed": false,
+      "annotationSpanCategories": [],
+      "annotationView": "rendered",
+      "annotatorInstructions": "",
+      "annotatorsPerExample": "",
+      "batchOrder": "random",
+      "citationDisplay": "",
+      "examplesPerBatch": "",
+      "finalMessage": "",
+      "flags": [],
+      "idleTime": "",
+      "options": [],
+      "outputFormat": "plain",
+      "pseudonymizeAnnotators": true,
+      "saveMode": "batch",
+      "service": "local",
+      "skip": null,
+      "sliders": [],
+      "sortOrder": "keep-all",
+      "textFields": [],
+      "textLists": [],
+      "viewSwitch": "readonly"
+    }
+  },
+  "crowdsourcing full": {
+    "baseConfig": {
+      "annotate_reason": true,
+      "annotation_granularity": "words",
+      "annotation_overlap_allowed": true,
+      "annotation_span_categories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong",
+          "reason_presets": [
+            {
+              "group": "S",
+              "label": "Severe"
+            },
+            {
+              "group": "S",
+              "label": "NotSevere"
+            }
+          ]
+        },
+        {
+          "color": "rgb(102, 102, 102)",
+          "description": "Anything else",
+          "name": "Other"
+        }
+      ],
+      "annotator_instructions": "Mark the errors.",
+      "annotators_per_example": 2,
+      "examples_per_batch": 5,
+      "final_message": "Thanks.",
+      "flags": [
+        "Is it fluent?"
+      ],
+      "idle_time": 60,
+      "options": [
+        {
+          "label": "Quality",
+          "values": [
+            "good",
+            "bad"
+          ]
+        }
+      ],
+      "service": "local",
+      "skip": {
+        "label": "Skip it",
+        "reason": true
+      },
+      "sliders": [
+        {
+          "label": "Score",
+          "max": 10,
+          "min": 0,
+          "step": 1
+        }
+      ],
+      "sort_order": "keep-all",
+      "text_fields": [
+        "Comment"
+      ],
+      "text_lists": [
+        {
+          "choice_groups": [],
+          "description": "One per item.",
+          "label": "Missing facts"
+        }
+      ]
+    },
+    "config": {
+      "annotateReason": true,
+      "annotationGranularity": "words",
+      "annotationOverlapAllowed": true,
+      "annotationSpanCategories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong",
+          "reason_presets": [
+            {
+              "group": "S",
+              "label": "Severe"
+            },
+            {
+              "group": "S",
+              "label": "NotSevere"
+            }
+          ]
+        },
+        {
+          "color": "rgb(102, 102, 102)",
+          "description": "Anything else",
+          "name": "Other"
+        }
+      ],
+      "annotationView": "rendered",
+      "annotatorInstructions": "Mark the errors.",
+      "annotatorsPerExample": "2",
+      "batchOrder": "random",
+      "citationDisplay": "",
+      "examplesPerBatch": "5",
+      "finalMessage": "Thanks.",
+      "flags": [
+        "Is it fluent?"
+      ],
+      "idleTime": "60",
+      "options": [
+        {
+          "label": "Quality",
+          "values": [
+            "good",
+            "bad"
+          ]
+        }
+      ],
+      "outputFormat": "plain",
+      "pseudonymizeAnnotators": true,
+      "saveMode": "batch",
+      "service": "local",
+      "skip": {
+        "label": "Skip it",
+        "reason": true,
+        "reasonLabel": ""
+      },
+      "sliders": [
+        {
+          "label": "Score",
+          "max": "10",
+          "min": "0",
+          "step": "1"
+        }
+      ],
+      "sortOrder": "keep-all",
+      "textFields": [
+        "Comment"
+      ],
+      "textLists": [
+        {
+          "choice_groups": [],
+          "description": "One per item.",
+          "empty_confirmation": false,
+          "label": "Missing facts"
+        }
+      ],
+      "viewSwitch": "readonly"
+    }
+  },
+  "llm_eval full then plain": {
+    "baseConfig": {
+      "annotation_span_categories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong"
+        }
+      ],
+      "api_provider": "openai",
+      "extra_args": {
+        "with_reason": false
+      },
+      "models": [
+        "model-a"
+      ],
+      "prompt_template": "Annotate {text}."
+    },
+    "config": {
+      "annotationGranularity": "words",
+      "annotationOverlapAllowed": true,
+      "annotationSpanCategories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong"
+        }
+      ],
+      "apiProvider": "openai",
+      "apiUrl": "",
+      "extraArguments": {
+        "with_occurence_index": false,
+        "with_reason": false
+      },
+      "extraFieldsPromptTemplate": "",
+      "flags": [],
+      "modelArguments": {},
+      "models": [
+        "model-a"
+      ],
+      "options": [],
+      "promptStrat": null,
+      "promptTemplate": "Annotate {text}.",
+      "purpose": "metric",
+      "sliders": [],
+      "spanMatching": "exact",
+      "systemMessage": "",
+      "textFields": [],
+      "textLists": []
+    }
+  },
+  "llm_eval full": {
+    "baseConfig": {
+      "annotation_granularity": "chars",
+      "annotation_overlap_allowed": true,
+      "annotation_span_categories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong",
+          "note": "a key without a form field",
+          "reason_presets": [
+            {
+              "group": "Severity",
+              "label": "Minor"
+            },
+            {
+              "code": "Maj",
+              "group": "Severity",
+              "label": "Major"
+            },
+            {
+              "code": "InSource",
+              "label": "In the source"
+            }
+          ]
+        },
+        {
+          "color": "rgb(102, 102, 102)",
+          "description": "Anything else",
+          "name": "Other"
+        }
+      ],
+      "api_provider": "openai",
+      "api_url": "http://localhost:11434",
+      "custom_key": "kept through the base config",
+      "extra_args": {
+        "level": "3",
+        "remove_suffix": "\"",
+        "with_occurence_index": true,
+        "with_reason": true
+      },
+      "extra_fields_prompt_template": "Answer the flags: {text}",
+      "flags": [
+        "Is it fluent?"
+      ],
+      "model_args": {
+        "seed": 42,
+        "temperature": 0
+      },
+      "models": [
+        "model-a",
+        "org/model-b"
+      ],
+      "options": [
+        {
+          "label": "Quality",
+          "values": [
+            "good",
+            "bad"
+          ]
+        }
+      ],
+      "prompt_strat": "default",
+      "prompt_template": "Given {data}, annotate {text}.\n0: Wrong\n1: Other",
+      "sliders": [
+        {
+          "label": "Score",
+          "max": 10,
+          "min": 0,
+          "step": 1
+        }
+      ],
+      "span_matching": "normalized",
+      "system_msg": "You are careful & exact <always>.",
+      "text_fields": [
+        "Comment"
+      ],
+      "text_lists": [
+        {
+          "choice_groups": [
+            {
+              "label": "Important",
+              "options": [
+                {
+                  "code": "Imp",
+                  "label": "Yes"
+                },
+                "No"
+              ]
+            }
+          ],
+          "description": "One fact per item.",
+          "empty_confirmation": true,
+          "empty_label": "Nothing missing",
+          "label": "Missing facts",
+          "max_items": 3
+        }
+      ]
+    },
+    "config": {
+      "annotationGranularity": "chars",
+      "annotationOverlapAllowed": true,
+      "annotationSpanCategories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong",
+          "note": "a key without a form field",
+          "reason_presets": [
+            {
+              "group": "Severity",
+              "label": "Minor"
+            },
+            {
+              "code": "Maj",
+              "group": "Severity",
+              "label": "Major"
+            },
+            {
+              "code": "InSource",
+              "label": "In the source"
+            }
+          ]
+        },
+        {
+          "color": "rgb(102, 102, 102)",
+          "description": "Anything else",
+          "name": "Other"
+        }
+      ],
+      "apiProvider": "openai",
+      "apiUrl": "http://localhost:11434",
+      "extraArguments": {
+        "level": "3",
+        "remove_suffix": "\"",
+        "with_occurence_index": true,
+        "with_reason": true
+      },
+      "extraFieldsPromptTemplate": "Answer the flags: {text}",
+      "flags": [
+        "Is it fluent?"
+      ],
+      "modelArguments": {
+        "seed": "42",
+        "temperature": "0"
+      },
+      "models": [
+        "model-a",
+        "org/model-b"
+      ],
+      "options": [
+        {
+          "label": "Quality",
+          "values": [
+            "good",
+            "bad"
+          ]
+        }
+      ],
+      "promptStrat": "default",
+      "promptTemplate": "Given {data}, annotate {text}.\n0: Wrong\n1: Other",
+      "purpose": "metric",
+      "sliders": [
+        {
+          "label": "Score",
+          "max": "10",
+          "min": "0",
+          "step": "1"
+        }
+      ],
+      "spanMatching": "normalized",
+      "systemMessage": "You are careful & exact <always>.",
+      "textFields": [
+        "Comment"
+      ],
+      "textLists": [
+        {
+          "choice_groups": [
+            {
+              "label": "Important",
+              "options": [
+                {
+                  "code": "Imp",
+                  "label": "Yes"
+                },
+                {
+                  "code": null,
+                  "label": "No"
+                }
+              ]
+            }
+          ],
+          "description": "One fact per item.",
+          "empty_confirmation": true,
+          "empty_label": "Nothing missing",
+          "label": "Missing facts",
+          "max_items": 3
+        }
+      ]
+    }
+  },
+  "llm_eval human": {
+    "config": {
+      "annotationGranularity": "words",
+      "annotationOverlapAllowed": true,
+      "annotationSpanCategories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong",
+          "reason_presets": [
+            {
+              "group": "S",
+              "label": "Severe"
+            },
+            {
+              "group": "S",
+              "label": "NotSevere"
+            }
+          ]
+        },
+        {
+          "color": "rgb(102, 102, 102)",
+          "description": "Anything else",
+          "name": "Other"
+        }
+      ],
+      "apiProvider": "openai",
+      "apiUrl": "",
+      "extraArguments": {
+        "with_occurence_index": false,
+        "with_reason": true
+      },
+      "extraFieldsPromptTemplate": "",
+      "flags": [
+        "Is it fluent?"
+      ],
+      "modelArguments": {},
+      "models": [],
+      "options": [
+        {
+          "label": "Quality",
+          "values": [
+            "good",
+            "bad"
+          ]
+        }
+      ],
+      "promptStrat": "default",
+      "promptTemplate": "",
+      "purpose": "metric",
+      "sliders": [
+        {
+          "label": "Score",
+          "max": "10",
+          "min": "0",
+          "step": "1"
+        }
+      ],
+      "spanMatching": "exact",
+      "systemMessage": "Mark the errors.",
+      "textFields": [
+        "Comment"
+      ],
+      "textLists": [
+        {
+          "choice_groups": [],
+          "description": "One per item.",
+          "empty_confirmation": false,
+          "label": "Missing facts",
+          "max_items": null,
+          "placeholder": "",
+          "required": false
+        }
+      ]
+    }
+  },
+  "llm_eval plain then human": {
+    "config": {
+      "annotationGranularity": "words",
+      "annotationOverlapAllowed": true,
+      "annotationSpanCategories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong",
+          "reason_presets": [
+            {
+              "group": "S",
+              "label": "Severe"
+            },
+            {
+              "group": "S",
+              "label": "NotSevere"
+            }
+          ]
+        },
+        {
+          "color": "rgb(102, 102, 102)",
+          "description": "Anything else",
+          "name": "Other"
+        }
+      ],
+      "apiProvider": "openai",
+      "apiUrl": "",
+      "extraArguments": {
+        "with_occurence_index": false,
+        "with_reason": true
+      },
+      "extraFieldsPromptTemplate": "",
+      "flags": [
+        "Is it fluent?"
+      ],
+      "modelArguments": {},
+      "models": [
+        "model-a"
+      ],
+      "options": [
+        {
+          "label": "Quality",
+          "values": [
+            "good",
+            "bad"
+          ]
+        }
+      ],
+      "promptStrat": null,
+      "promptTemplate": "Annotate {text}.",
+      "purpose": "metric",
+      "sliders": [
+        {
+          "label": "Score",
+          "max": "10",
+          "min": "0",
+          "step": "1"
+        }
+      ],
+      "spanMatching": "exact",
+      "systemMessage": "Mark the errors.",
+      "textFields": [
+        "Comment"
+      ],
+      "textLists": [
+        {
+          "choice_groups": [],
+          "description": "One per item.",
+          "empty_confirmation": false,
+          "label": "Missing facts",
+          "max_items": null,
+          "placeholder": "",
+          "required": false
+        }
+      ]
+    }
+  },
+  "llm_eval plain": {
+    "baseConfig": {
+      "annotation_span_categories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong"
+        }
+      ],
+      "api_provider": "openai",
+      "extra_args": {
+        "with_reason": false
+      },
+      "models": [
+        "model-a"
+      ],
+      "prompt_template": "Annotate {text}."
+    },
+    "config": {
+      "annotationGranularity": "words",
+      "annotationOverlapAllowed": false,
+      "annotationSpanCategories": [
+        {
+          "color": "rgb(214, 39, 40)",
+          "description": "A wrong fact",
+          "name": "Wrong"
+        }
+      ],
+      "apiProvider": "openai",
+      "apiUrl": "",
+      "extraArguments": {
+        "with_occurence_index": false,
+        "with_reason": false
+      },
+      "extraFieldsPromptTemplate": "",
+      "flags": [],
+      "modelArguments": {},
+      "models": [
+        "model-a"
+      ],
+      "options": [],
+      "promptStrat": null,
+      "promptTemplate": "Annotate {text}.",
+      "purpose": "metric",
+      "sliders": [],
+      "spanMatching": "exact",
+      "systemMessage": "",
+      "textFields": [],
+      "textLists": []
+    }
+  },
+  "llm_gen full": {
+    "baseConfig": {
+      "api_provider": "ollama",
+      "api_url": "http://localhost:11434/",
+      "extra_args": {
+        "remove_suffix": "\""
+      },
+      "model": "llama3.3:70b",
+      "model_args": {
+        "num_ctx": 32768,
+        "temperature": 1
+      },
+      "prompt_strat": "default",
+      "prompt_template": "Summarize {data}.",
+      "start_with": "Sure, here is the output:\n\"",
+      "system_msg": "You are an expert."
+    },
+    "config": {
+      "annotationOverlapAllowed": false,
+      "apiProvider": "ollama",
+      "apiUrl": "http://localhost:11434/",
+      "extraArguments": {
+        "remove_suffix": "\""
+      },
+      "modelArguments": {
+        "num_ctx": "32768",
+        "temperature": "1"
+      },
+      "modelName": "llama3.3:70b",
+      "promptStrat": "default",
+      "promptTemplate": "Summarize {data}.",
+      "purpose": "gen",
+      "startWith": "Sure, here is the output:\n\"",
+      "systemMessage": "You are an expert."
+    }
+  }
+}

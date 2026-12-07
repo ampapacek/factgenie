@@ -26,9 +26,59 @@ function clearOpenRouterModelStatus() {
         .text("");
 }
 
-// The models of the form: one per line (an LLM evaluation campaign has one judge per model).
+// The models of the form: one per field (an LLM evaluation campaign has one judge
+// per model), empty fields left out. The LLM generation form has one model field.
 function modelNames() {
-    return ($("#model-name").val() || "").split("\n").map((name) => name.trim()).filter((name) => name.length > 0);
+    const fields = $("#model-names .model-name-input");
+    const values = fields.length ? fields.map((i, field) => $(field).val()).get() : [$("#model-name").val() || ""];
+    return values.map((name) => (name || "").trim()).filter((name) => name.length > 0);
+}
+
+function createModelField(name) {
+    const field = $(`
+        <div class="input-group mt-1 model-field">
+        <input type="text" class="form-control model-name-input" placeholder="Model identifier">
+        <button type="button" class="btn btn-outline-danger model-remove" title="Remove this model" onclick="removeModelField(this);">x</button>
+        </div>
+    `);
+    field.find("input").val(name || "");
+    return field;
+}
+
+// One field per model; an empty list gives one empty field.
+function setModelNames(names) {
+    const list = $("#model-names").empty();
+    (names.length ? names : [""]).forEach((name) => list.append(createModelField(name)));
+    syncModelFields();
+}
+
+function addModelField() {
+    const field = createModelField("");
+    $("#model-names").append(field);
+    syncModelFields();
+    field.find("input").trigger("focus");
+}
+
+function removeModelField(button) {
+    $(button).closest(".model-field").remove();
+    if ($("#model-names .model-field").length === 0) {
+        $("#model-names").append(createModelField(""));
+    }
+    onModelsChanged();
+}
+
+// A lone field has no x; "Add another" shows once the last field is filled.
+function syncModelFields() {
+    const fields = $("#model-names .model-field");
+    fields.find(".model-remove").toggleClass("d-none", fields.length < 2);
+    const last = fields.last().find("input").val() || "";
+    $("#add-model").toggleClass("d-none", last.trim() === "");
+}
+
+function onModelsChanged() {
+    syncModelFields();
+    showRepeatedModels();
+    scheduleOpenRouterValidation();
 }
 
 // The models listed more than once (a judge per model, so each may be listed once).
@@ -396,10 +446,29 @@ function duplicateEval(inputDuplicateId, campaignId) {
 }
 
 
+// The preset picked in the LLM forms: {kind: "llm" or "human", name}, or null for "[None]".
+function selectedPreset() {
+    const value = $("#llmConfig").val() || "[None]";
+    const match = value.match(/^(llm|human):(.*)$/s);
+    return match ? { kind: match[1], name: match[2] } : null;
+}
+
+// The part of the picked human annotation config the LLM form imported.
+let importedHumanConfig = {};
+
 function selectedBaseConfig() {
-    // the selected YAML config, so that its keys without a form field reach the campaign; {} for "[None]"
-    const selected = $("#crowdsourcingConfig").val() || $("#llmConfig").val();
-    return (window.configs && window.configs[selected]) || {};
+    // the selected config, so that its keys without a form field reach the campaign; {} for "[None]"
+    if ($("#crowdsourcingConfig").length) {
+        return (window.configs && window.configs[$("#crowdsourcingConfig").val()]) || {};
+    }
+    const preset = selectedPreset();
+    if (preset === null) {
+        return {};
+    }
+    if (preset.kind === "human") {
+        return importedHumanConfig;
+    }
+    return (window.configs && window.configs[preset.name]) || {};
 }
 
 function showConfigWarnings(response) {
@@ -458,8 +527,8 @@ function gatherConfig() {
 
         // Add annotation field checkboxes to extra arguments for llm_eval mode
         if (window.mode == "llm_eval") {
-            // Add with_reason and with_occurence_index from checkboxes
-            config.extraArguments.with_reason = $("#annotation-field-reason").is(":checked");
+            // with_reason and with_occurence_index come from their checkboxes
+            config.extraArguments.with_reason = $("#annotateReason").is(":checked");
             config.extraArguments.with_occurence_index = $("#annotation-field-occurrence").is(":checked");
 
             config.annotationSpanCategories = getAnnotationSpanCategories();
@@ -529,7 +598,7 @@ const PRESET_CODES_PROMPT = 'Each annotation may also contain a field "reason_pr
 // The judges are asked for preset codes when reasons are asked and some category
 // has reason presets (the same rule as campaign_config.llm_asks_presets).
 function llmAsksPresets(categories) {
-    return $("#annotation-field-reason").is(":checked") &&
+    return reasonsAsked() &&
         categories.some((category) => Array.isArray(category.reason_presets) && category.reason_presets.length > 0);
 }
 
@@ -582,6 +651,7 @@ function prefillPrompt() {
         }
     }
     $("#prompt-template").val(prompt);
+    promptIsUpToDate();
 }
 
 // Keeps the placeholder in step with the categories (added, removed or edited rows)
@@ -591,20 +661,103 @@ function initPromptHelp() {
     const container = document.getElementById("annotation-span-categories");
     if (container) {
         // preset rows are added and removed inside the category elements
-        new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true, subtree: true });
-        $(container).on("input", updatePromptPlaceholder);
+        const update = () => {
+            updatePromptPlaceholder();
+            updatePromptWarning();
+        };
+        new MutationObserver(update).observe(container, { childList: true, subtree: true });
+        $(container).on("input", update);
     }
-    $("#annotation-field-reason").on("change", updatePromptPlaceholder);
+    $("#annotateReason").on("change", updatePromptPlaceholder);
     $("#prompt-template").on("keydown", function (event) {
         if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
         const prompt = buildDefaultPrompt();
         if ($(this).val().length === 0 && prompt !== null) {
             event.preventDefault();
             $(this).val(prompt);
+            promptIsUpToDate();
         }
     });
+    $("#prompt-template").on("input", updatePromptWarning);
     updatePromptPlaceholder();
+    updatePromptWarning();
 }
+
+// Prompt warnings: each prompt remembers what it was written for (the span
+// categories, by index, for the prompt template; the labels of the extra
+// fields for the follow-up prompt) and warns when that changed since.
+
+// The categories (name by index) the prompt template was written for. It is
+// set by "Use default", by Tab and by loading a config, not by typing; while
+// the prompt is empty it follows the categories.
+let promptWrittenFor = [];
+// The labels of the extra fields the follow-up prompt was written for.
+let followUpWrittenFor = [];
+
+function categoryNames() {
+    return getAnnotationSpanCategories().map((category) => (category.name || "").trim());
+}
+
+function extraFieldLabels() {
+    const fields = getExtraFieldsConfig();
+    return [
+        ...fields.flags,
+        ...fields.options.map((option) => option.label),
+        ...fields.sliders.map((slider) => slider.label),
+        ...fields.textFields,
+        ...fields.textLists.map((list) => list.label),
+    ].map((label) => label.trim());
+}
+
+// What changed from `before` to `now`, as "added ...", "removed ..." and, with
+// `ordered`, "moved ..." (a name at another index).
+function listChanges(before, now, ordered) {
+    const quoted = (names) => names.map((name) => `"${name}"`).join(", ");
+    const added = now.filter((name) => !before.includes(name));
+    const removed = before.filter((name) => !now.includes(name));
+    const moved = ordered ? now.filter((name, i) => before.includes(name) && before.indexOf(name) !== i) : [];
+    const parts = [];
+    if (added.length) parts.push(`added ${quoted(added)}`);
+    if (removed.length) parts.push(`removed ${quoted(removed)}`);
+    if (moved.length) parts.push(`moved ${quoted(moved)}`);
+    return parts;
+}
+
+// Shows `text` in a warning line (hidden for null), with the "up to date" link or without.
+function setPromptWarning(warning, text, withLink) {
+    warning.find(".prompt-warning-text").text(text || "");
+    warning.find(".prompt-up-to-date").toggle(Boolean(withLink));
+    warning.toggle(text !== null);
+}
+
+function updatePromptWarning() {
+    const warning = $("#prompt-warning");
+    if (warning.length === 0) return;
+    const now = categoryNames();
+    if (($("#prompt-template").val() || "").trim() === "") {
+        promptWrittenFor = now;
+        setPromptWarning(warning, now.length > 0 ? "The prompt is empty. Press Tab to accept the grey text or click Use default." : null, false);
+        return;
+    }
+    if (JSON.stringify(now) === JSON.stringify(promptWrittenFor)) {
+        setPromptWarning(warning, null);
+        return;
+    }
+    const parts = listChanges(promptWrittenFor, now, true);
+    setPromptWarning(warning, `The categories changed after this prompt was written${parts.length ? ": " + parts.join("; ") : ""}. `
+        + "Update the prompt or click Use default.", true);
+}
+
+// The prompt template fits the current categories.
+function promptIsUpToDate() {
+    promptWrittenFor = categoryNames();
+    updatePromptWarning();
+}
+
+$(document).on("click", "#prompt-warning .prompt-up-to-date", function (event) {
+    event.preventDefault();
+    promptIsUpToDate();
+});
 
 
 function runLLMCampaign(campaignId) {
@@ -636,16 +789,21 @@ function runLLMCampaign(campaignId) {
     });
 }
 
-// Make a config that was just saved known to the form: the overwrite check, the Load dropdown and the name suggestions.
+// Make a config that was just saved known to the form: the overwrite check, the preset list and the name suggestions.
 function registerSavedConfig(filename, config) {
     window.configs = window.configs || {};
     window.configs[filename] = config;
 
-    for (const selector of ["#crowdsourcingConfig", "#llmConfig"]) {
-        const select = $(selector);
-        if (select.length && select.find("option").filter((i, opt) => opt.value === filename).length === 0) {
-            select.append($("<option>").val(filename).text(filename));
-        }
+    const crowdsourcing = $("#crowdsourcingConfig");
+    if (crowdsourcing.length && crowdsourcing.find("option").filter((i, opt) => opt.value === filename).length === 0) {
+        crowdsourcing.append($("<option>").val(filename).text(filename));
+    }
+    // an LLM form puts it into the group of LLM configs (the select itself in the LLM generation form)
+    const llm = $("#llmConfig");
+    const value = `llm:${filename}`;
+    if (llm.length && llm.find("option").filter((i, opt) => opt.value === value).length === 0) {
+        const group = $("#llmConfigGroup");
+        (group.length ? group : llm).append($("<option>").val(value).text(filename));
     }
     const datalist = $("#datalistOptions");
     const suggestion = filename.split(".")[0];
@@ -964,12 +1122,16 @@ function updateCrowdsourcingConfig() {
 
 
 function updateLLMMetricConfig() {
-    const llmConfigValue = $('#llmConfig').val();
+    const preset = selectedPreset();
+    $("#presetNotice").empty().hide();
+    importedHumanConfig = {};
 
-    if (llmConfigValue === "[None]") {
+    if (preset === null) {
         $("#model-name").val("");
+        setModelNames([]);
         $("#prompt-template").val("");
         $("#system-message").val("");
+        updatePromptWarning();
         $("#api-url").val("");
         $("#model-arguments").empty();
         $("#annotation-span-categories").empty();
@@ -983,12 +1145,17 @@ function updateLLMMetricConfig() {
 
         // Reset annotation field checkboxes to default values for llm_eval mode
         if (mode == "llm_eval") {
-            $("#annotation-field-reason").prop("checked", true);  // Default: checked
+            $("#annotateReason").prop("checked", true);  // Default: checked
             $("#annotation-field-occurrence").prop("checked", false);  // Default: unchecked
+            updateReasonControls();
         }
         return;
     }
-    fillLLMForm(window.configs[llmConfigValue], false);
+    if (preset.kind === "human") {
+        importHumanConfig(preset.name);
+        return;
+    }
+    fillLLMForm(window.configs[preset.name], false);
 }
 
 function fillLLMForm(cfg, partial) {
@@ -998,7 +1165,7 @@ function fillLLMForm(cfg, partial) {
     // Supporting a deprecated `type` field
     const api_provider = cfg.api_provider || cfg.type;
     const prompt_strat = cfg.prompt_strat;
-    const model_name = mode === "llm_eval" ? (cfg.models || []).join("\n") : cfg.model;
+    const model_name = cfg.model;
     const prompt_template = cfg.prompt_template;
     const system_msg = cfg.system_msg;
     const annotation_overlap_allowed = cfg.annotation_overlap_allowed;
@@ -1009,10 +1176,11 @@ function fillLLMForm(cfg, partial) {
     // for metric, we need to select the appropriate one from the values in the select box
     if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
     if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
-    if (has(mode === "llm_eval" ? "models" : "model")) {
-        $("#model-name").val(model_name);
+    if (mode === "llm_eval" && has("models")) {
+        setModelNames(cfg.models || []);
         showRepeatedModels();
     }
+    if (mode !== "llm_eval" && has("model")) $("#model-name").val(model_name);
     if (has("prompt_template")) $("#prompt-template").val(prompt_template);
     if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
@@ -1034,7 +1202,7 @@ function fillLLMForm(cfg, partial) {
         // Handle special annotation field checkboxes for llm_eval mode
         if (mode == "llm_eval" && (key === "with_reason" || key === "with_occurence_index")) {
             if (key === "with_reason") {
-                $("#annotation-field-reason").prop("checked", value);
+                $("#annotateReason").prop("checked", value);
                 withReasonSet = true;
             } else if (key === "with_occurence_index") {
                 $("#annotation-field-occurrence").prop("checked", value);
@@ -1058,7 +1226,7 @@ function fillLLMForm(cfg, partial) {
     // Set default values for annotation field checkboxes if they weren't explicitly set
     if (mode == "llm_eval" && !partial) {
         if (!withReasonSet) {
-            $("#annotation-field-reason").prop("checked", true);  // Default: checked
+            $("#annotateReason").prop("checked", true);  // Default: checked
         }
         if (!withOccurrenceSet) {
             $("#annotation-field-occurrence").prop("checked", false);  // Default: unchecked
@@ -1085,18 +1253,43 @@ function fillLLMForm(cfg, partial) {
         $("#start-with").val(start_with);
     }
 
-    updatePresetHints();  // the reason checkbox may have changed without its change event
+    updateReasonControls();  // the reason checkbox may have changed without its change event
     updatePromptPlaceholder();
+    if (has("prompt_template")) {
+        promptIsUpToDate();  // a loaded prompt was written for the loaded categories
+    } else {
+        updatePromptWarning();
+    }
     scheduleOpenRouterValidation();
+    if (advancedSettingsUsed(cfg)) openAdvancedSettings();
 }
 
-function importCrowdsourcingConfig() {
-    const name = $("#crowdsourcingImportConfig").val();
-    const notice = $("#crowdsourcingImportNotice");
-    notice.empty().hide();
-    if (name === "[None]") {
-        return;
-    }
+// Whether a config sets something of the Advanced settings block to other than its default.
+function advancedSettingsUsed(cfg) {
+    const filled = (value) => value !== undefined && value !== null && String(value).trim() !== "";
+    const extra = Object.keys(cfg.extra_args || {}).filter((key) => key !== "with_reason" && key !== "with_occurence_index");
+    return (filled(cfg.prompt_strat) && cfg.prompt_strat !== "default")
+        || (filled(cfg.annotation_granularity) && cfg.annotation_granularity !== "words")
+        || (filled(cfg.span_matching) && cfg.span_matching !== "exact")
+        || (cfg.extra_args || {}).with_occurence_index === true
+        || filled(cfg.api_url)
+        || Object.keys(cfg.model_args || {}).length > 0
+        || extra.length > 0
+        || filled(cfg.start_with);
+}
+
+// Opens the Advanced settings block; it never closes by itself.
+function openAdvancedSettings() {
+    const block = document.getElementById("advanced-settings");
+    if (!block || block.classList.contains("show")) return;
+    bootstrap.Collapse.getOrCreateInstance(block, { toggle: false }).show();
+}
+
+// A human annotation (crowdsourcing) config picked in the LLM evaluation form: the
+// server gives the part an LLM campaign can use, which fills the form and is kept
+// as the base config. What was left out is listed below the preset list.
+function importHumanConfig(name) {
+    const notice = $("#presetNotice");
     $.ajax({
         type: "POST",
         url: `${url_prefix}/llm_eval/import_crowdsourcing_config`,
@@ -1108,7 +1301,8 @@ function importCrowdsourcingConfig() {
                 notice.show();
                 return;
             }
-            fillLLMForm(response.config, true);
+            importedHumanConfig = response.config;
+            fillLLMForm(JSON.parse(JSON.stringify(response.config)), true);
             const lines = [];
             if (response.left_out.length > 0) {
                 lines.push("Not imported:");
@@ -1163,6 +1357,7 @@ function fillExtraFields(cfg, partial = false) {
     if (!keepEdited) {
         editor.data("autoGenerated", !cfg.extra_fields_prompt_template);
         editor.val(cfg.extra_fields_prompt_template || "");
+        followUpWrittenFor = extraFieldLabels();  // a loaded prompt was written for the loaded fields
     }
     updateExtraFieldsPromptEditor(!keepEdited && !cfg.extra_fields_prompt_template);
 }
@@ -1177,6 +1372,7 @@ function updateExtraFieldsPromptEditor(forceOverwrite = false) {
     const editor = $("#extra-fields-prompt-template");
     const request = ++extraFieldsPromptRequest;
     const payload = { ...getExtraFieldsConfig(), promptStrat: $("#prompt-strat").val() };
+    const labels = extraFieldLabels();
 
     $.post({
         url: `${url_prefix}/llm_eval/extra_fields_prompt`,
@@ -1193,29 +1389,33 @@ function updateExtraFieldsPromptEditor(forceOverwrite = false) {
             } else if (forceOverwrite || !editor.val().trim() || editor.data("autoGenerated") !== false) {
                 editor.val(response.prompt);
                 editor.data("autoGenerated", true);
+                followUpWrittenFor = labels;
             }
             updateExtraFieldsPromptWarning();
         },
     });
 }
 
-function textListsMissingFromPrompt(prompt, lists) {
-    // the labels of the lists an edited follow-up prompt does not mention
-    return lists.map(list => list.label).filter(label => !prompt.includes(label));
-}
-
+// Only an edited follow-up prompt is warned about: an unedited one is refreshed by the server.
 function updateExtraFieldsPromptWarning() {
     const editor = $("#extra-fields-prompt-template");
     const warning = $("#extra-fields-prompt-warning");
-    const missing = editor.data("autoGenerated") === false
-        ? textListsMissingFromPrompt(editor.val(), getTextLists())
-        : [];
-    warning.text(missing.length > 0
-        ? `The edited prompt does not mention the text list${missing.length > 1 ? "s" : ""} ${missing.map(l => `"${l}"`).join(", ")}. `
-        + "The model will not be asked for it, and it stays empty in every record."
-        : "");
-    warning.toggle(missing.length > 0);
+    const now = extraFieldLabels();
+    const same = JSON.stringify([...now].sort()) === JSON.stringify([...followUpWrittenFor].sort());
+    if (editor.data("autoGenerated") !== false || same) {
+        setPromptWarning(warning, null);
+        return;
+    }
+    const parts = listChanges(followUpWrittenFor, now, false);
+    setPromptWarning(warning, `The extra fields changed after this prompt was written${parts.length ? ": " + parts.join("; ") : ""}. `
+        + "Update the prompt, or empty it to use the default.", true);
 }
+
+$(document).on("click", "#extra-fields-prompt-warning .prompt-up-to-date", function (event) {
+    event.preventDefault();
+    followUpWrittenFor = extraFieldLabels();
+    updateExtraFieldsPromptWarning();
+});
 
 $(document).on("input", "#extra-fields-prompt-template", function () {
     $(this).data("autoGenerated", false);
@@ -1232,6 +1432,9 @@ $(document).on("change", "#prompt-strat", function () {
 
 $(document).ready(function () {
     initPromptHelp();
+    if ($("#model-names").length && $("#model-names .model-field").length === 0) {
+        setModelNames([]);
+    }
     // rows are added and deleted by the buttons of utils.js
     if (window.mode === "llm_eval") {
         const observer = new MutationObserver(() => updateExtraFieldsPromptEditor());
@@ -1247,4 +1450,4 @@ $(document).ready(function () {
 
 $("#api-provider").on("change", scheduleOpenRouterValidation);
 $("#model-name").on("input", scheduleOpenRouterValidation);
-$("#model-name").on("input", showRepeatedModels);
+$(document).on("input", "#model-names .model-name-input", onModelsChanged);

@@ -4,21 +4,23 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'importCrowdsourcingConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'addModelField', 'removeModelField', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
     w.document.body.innerHTML = `
-      <select id="crowdsourcingImportConfig"><option value="cs-config" selected>cs-config</option></select>
-      <div id="crowdsourcingImportNotice"></div>
-      <select id="api-provider"></select><textarea id="model-name"></textarea><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
+      <select id="llmConfig"><option value="[None]">[None]</option>
+        <optgroup label="LLM configs" id="llmConfigGroup"></optgroup>
+        <optgroup label="Human annotation configs"><option value="human:cs-config">cs-config</option></optgroup></select>
+      <div id="presetNotice"></div>
+      <select id="api-provider"></select><div id="model-names"></div><button id="add-model" class="d-none"></button><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
       <textarea id="prompt-template"></textarea><textarea id="system-message"></textarea>
       <div id="model-arguments"></div><div id="extra-arguments"></div>
-      <input type="checkbox" id="annotation-field-reason"><input type="checkbox" id="annotation-field-occurrence">
+      <input type="checkbox" id="annotateReason"><input type="checkbox" id="annotation-field-occurrence">
       <div id="annotation-span-categories"></div><select id="annotationGranularity"></select>
       <select id="spanMatching"><option value="exact">exact</option><option value="normalized">normalized</option><option value="fuzzy">fuzzy</option></select>
       <div id="flags"></div><div id="options"></div><div id="sliders"></div><div id="textFields"></div><div id="textLists"></div>
-      <div id="extra-fields-prompt-editor"><textarea id="extra-fields-prompt-template"></textarea><div id="extra-fields-prompt-warning"></div></div>`;
+      <div id="extra-fields-prompt-editor"><textarea id="extra-fields-prompt-template"></textarea><div id="extra-fields-prompt-warning"><span class="prompt-warning-text"></span><a class="prompt-up-to-date"></a></div></div>`;
 });
 const { test, finish } = runner();
 const $ = window.$;
@@ -33,6 +35,12 @@ $.ajax = (options) => {
         options.success({ enabled: true, prompt: DEFAULT_PROMPT });
     }
 };
+
+// picks the human annotation config in the preset list, as the select's change handler does
+function pickHumanConfig() {
+    $("#llmConfig").val('human:cs-config');
+    window.updateLLMMetricConfig();
+}
 
 test('a category name and description with a quote, < and & come back unchanged', () => {
     const name = 'He said "no" <b> & left';
@@ -49,6 +57,15 @@ function extraArguments() {
     }).get();
 }
 
+test('a picked human config is the base config, so its keys without a form field reach the campaign', () => {
+    importedConfig = { system_msg: 'Mark the errors.', unknown_key: 1 };
+    pickHumanConfig();
+    assertEqual(window.selectedBaseConfig(), { system_msg: 'Mark the errors.', unknown_key: 1 }, 'base config');
+    $("#llmConfig").val('[None]');
+    window.updateLLMMetricConfig();
+    assertEqual(window.selectedBaseConfig(), {}, 'none');
+});
+
 test('a config import keeps the typed extra arguments and the edited follow-up prompt', () => {
     $("#extra-arguments").empty()
         .append(window.createArgElem('max_tokens', '512'))
@@ -60,40 +77,62 @@ test('a config import keeps the typed extra arguments and the edited follow-up p
         flags: ['Is it fluent?'],
         options: [], sliders: [], text_fields: [],
     };
-    window.importCrowdsourcingConfig();
+    pickHumanConfig();
     assertEqual(extraArguments(), [['max_tokens', '512'], ['seed', '9']], 'extra arguments');
-    assertEqual($("#annotation-field-reason").prop('checked'), false, 'with reason');
+    assertEqual($("#annotateReason").prop('checked'), false, 'with reason');
     assertEqual($("#extra-fields-prompt-template").val(), 'My own prompt', 'follow-up prompt');
     assertEqual($("#flags input").length, 1, 'imported flags');
 });
 
 test('a config import refreshes a follow-up prompt the user did not edit', () => {
     $("#extra-fields-prompt-template").val('Old default').data('autoGenerated', true);
-    window.importCrowdsourcingConfig();
+    pickHumanConfig();
     assertEqual($("#extra-fields-prompt-template").val(), DEFAULT_PROMPT, 'follow-up prompt');
 });
 
 test('a config import with its own follow-up prompt replaces an edited one', () => {
     $("#extra-fields-prompt-template").val('My own prompt').trigger('input');
     importedConfig = { flags: ['Is it fluent?'], extra_fields_prompt_template: 'Imported prompt' };
-    window.importCrowdsourcingConfig();
+    pickHumanConfig();
     assertEqual($("#extra-fields-prompt-template").val(), 'Imported prompt', 'follow-up prompt');
 });
 
-test('the models of an LLM evaluation are one per line, empty lines left out', () => {
+const modelFields = () => $("#model-names .model-name-input");
+const modelValues = () => modelFields().map((i, f) => $(f).val()).get();
+const addHidden = () => $("#add-model").hasClass('d-none');
+const removeShown = () => $("#model-names .model-remove").map((i, b) => !$(b).hasClass('d-none')).get();
+
+test('the models of an LLM evaluation are one per field, empty fields left out', () => {
     window.fillLLMForm({ models: ['model-a', 'org/model-b'] }, true);
-    assertEqual($("#model-name").val(), 'model-a\norg/model-b', 'filled');
-    $("#model-name").val(' model-a \n\norg/model-b\n');
+    assertEqual(modelValues(), ['model-a', 'org/model-b'], 'filled');
+    modelFields().eq(0).val(' model-a ');
+    window.addModelField();
     assertEqual(window.modelNames(), ['model-a', 'org/model-b'], 'read');
     window.fillLLMForm({ system_msg: 'x' }, true);
-    assertEqual($("#model-name").val(), ' model-a \n\norg/model-b\n', 'a partial fill without models keeps them');
+    assertEqual(modelValues(), [' model-a ', 'org/model-b', ''], 'a partial fill without models keeps them');
+    window.fillLLMForm({ models: [] }, true);
+    assertEqual(modelValues(), [''], 'no models: one empty field');
+});
+
+test('"Add another" shows once the last field is filled; a lone field has no x', () => {
+    window.fillLLMForm({ models: [] }, true);
+    assertEqual([addHidden(), removeShown()], [true, [false]], 'one empty field');
+    modelFields().last().val('model-a').trigger('input');
+    assertEqual([addHidden(), removeShown()], [false, [false]], 'filled');
+    window.addModelField();
+    assertEqual([addHidden(), removeShown()], [true, [true, true]], 'second field');
+    window.removeModelField($("#model-names .model-remove").last()[0]);
+    assertEqual([modelValues(), addHidden(), removeShown()], [['model-a'], false, [false]], 'removed');
+    window.removeModelField($("#model-names .model-remove").last()[0]);
+    assertEqual(modelValues(), [''], 'removing the last field leaves an empty one');
 });
 
 test('a model listed twice is reported while typing and the note goes when it is fixed', () => {
-    $("#model-name").val('model-a\nmodel-b\n model-a').trigger('input');
+    window.fillLLMForm({ models: ['model-a', 'model-b', 'x'] }, true);
+    modelFields().last().val(' model-a').trigger('input');
     assertEqual($("#model-names-status").hasClass('d-none'), false, 'shown');
     assertEqual($("#model-names-status").text().includes('model-a'), true, 'names the model');
-    $("#model-name").val('model-a\nmodel-b').trigger('input');
+    modelFields().last().val('model-c').trigger('input');
     assertEqual($("#model-names-status").hasClass('d-none'), true, 'hidden');
 });
 
@@ -105,7 +144,7 @@ const IMPORTED_LIST = {
 test('a config import fills the text lists, and the form sends them back with their YAML-only settings', () => {
     $("#extra-fields-prompt-template").val('').data('autoGenerated', true);
     importedConfig = { flags: [], text_lists: [IMPORTED_LIST] };
-    window.importCrowdsourcingConfig();
+    pickHumanConfig();
     assertEqual($("#textLists .text-list").length, 1, 'one list card');
     const [list] = window.getExtraFieldsConfig().textLists;
     assertEqual(list.label, 'What is missing', 'label');
@@ -114,19 +153,22 @@ test('a config import fills the text lists, and the form sends them back with th
     assertEqual(list.choice_groups[0].options, [{ label: 'Yes', code: 'Imp' }, { label: 'No', code: null }], 'answers with codes');
 });
 
-test('an edited follow-up prompt that leaves out a list gets a warning naming it', () => {
+test('an edited follow-up prompt warns about a list imported after it was written', () => {
     const warning = () => $("#extra-fields-prompt-warning");
+    importedConfig = { flags: [], text_lists: [] };
+    pickHumanConfig();  // the server's prompt, for no fields
     $("#extra-fields-prompt-template").val('Answer the flags only.').trigger('input');
+    assertEqual(warning().css('display'), 'none', 'no warning while the fields are unchanged');
+    importedConfig = { text_lists: [IMPORTED_LIST] };
+    pickHumanConfig();  // keeps the edited prompt
     assertEqual(warning().css('display') !== 'none', true, 'shown');
-    assertEqual(warning().text().includes('"What is missing"'), true, 'names the list');
-    $("#extra-fields-prompt-template").val('Also fill "What is missing".').trigger('input');
-    assertEqual(warning().css('display'), 'none', 'hidden once the list is mentioned');
+    assertEqual(warning().find('.prompt-warning-text').text(), 'The extra fields changed after this prompt was written: added "What is missing". Update the prompt, or empty it to use the default.', 'text');
 });
 
 test('an unedited prompt gives no warning', () => {
     importedConfig = { text_lists: [IMPORTED_LIST] };
     $("#extra-fields-prompt-template").val('Old default').data('autoGenerated', true);
-    window.importCrowdsourcingConfig();
+    pickHumanConfig();
     assertEqual($("#extra-fields-prompt-warning").css('display'), 'none', 'hidden');
 });
 
@@ -141,13 +183,14 @@ test('span matching is filled from a config and sent with the form', () => {
     assertEqual($("#spanMatching").val(), 'exact', 'a full fill without it sets the default');
 });
 
-test('a saved config is known to the form: configs, Load dropdown and name suggestions, without duplicates', () => {
-    $('body').append('<select id="llmConfig"><option value="[None]">[None]</option></select><datalist id="datalistOptions"></datalist>');
+test('a saved config is known to the form: configs, the LLM group of the preset list and name suggestions, without duplicates', () => {
+    $('body').append('<datalist id="datalistOptions"></datalist>');
     window.configs = {};
     window.registerSavedConfig('new.yaml', { a: 1 });
     window.registerSavedConfig('new.yaml', { a: 2 });
     assertEqual(window.configs['new.yaml'].a, 2, 'the entry is updated');
-    assertEqual($('#llmConfig option').map((i, o) => o.value).get().join(','), '[None],new.yaml', 'one option');
+    assertEqual($('#llmConfigGroup option').map((i, o) => o.value).get().join(','), 'llm:new.yaml', 'one option in the LLM group');
+    assertEqual($('#llmConfig option').length, 3, 'nothing else added');
     assertEqual($('#datalistOptions option').length, 1, 'one suggestion');
     assertEqual($('#datalistOptions option').val(), 'new', 'name without suffix');
 });
@@ -165,7 +208,7 @@ test('the Save config button registers the saved config, so Load offers it witho
         window.$.post = origPost;
     }
     assertEqual(window.configs['from-button.yaml'].saved, true, 'config registered');
-    assertEqual($('#llmConfig option').filter((i, o) => o.value === 'from-button.yaml').length, 1, 'Load option added');
+    assertEqual($('#llmConfig option').filter((i, o) => o.value === 'llm:from-button.yaml').length, 1, 'preset option added');
 });
 
 finish();

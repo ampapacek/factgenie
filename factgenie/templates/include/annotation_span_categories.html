@@ -11,15 +11,28 @@
             </small>
         </div>
     </div>
-    <div class="form-check form-switch mb-1">
-        <input class="form-check-input" type="checkbox" id="reasonPresetsSwitch">
-        <label class="form-check-label small" for="reasonPresetsSwitch">Reason presets: predefined reasons per category
-            (e.g. Minor / Major)</label>
-    </div>
     <div id="annotation-span-categories">
     </div>
     <div class="col-auto mt-1">
         <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addAnnotationSpanCategory();">+</button>
     </div>
+    <div class="col-12 mt-3" id="reason-controls">
+        <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="annotateReason" name="annotateReason" {% if mode == 'llm_eval' %}checked{% endif %}>
+            <label class="form-check-label" for="annotateReason">Ask for a reason</label>
+        </div>
+        <small class="form-text text-muted d-block ms-4">
+            {% if mode == 'llm_eval' %}
+            The model explains each annotation in a <code>reason</code> field. Your prompt should ask for it.
+            {% else %}
+            Annotators write a reason after each annotation.
+            {% endif %}
+        </small>
+        <div class="form-check form-switch ms-4 mt-1{% if mode != 'llm_eval' %} d-none{% endif %}" id="reasonPresetsSwitchBox">
+            <input class="form-check-input" type="checkbox" id="reasonPresetsSwitch">
+            <label class="form-check-label small" for="reasonPresetsSwitch">Reason presets</label>
+            <i class="fa fa-question-circle opacity-25 ms-1" aria-hidden="true" data-bs-toggle="tooltip"
+                title="{% if mode == 'llm_eval' %}Tags the model can attach to a span, next to its reason.{% else %}Tags an annotator can attach to a span in the reason dialog.{% endif %} Presets with the same group exclude each other (e.g. Severe / NotSevere). The label is what people see; the code is what records store and defaults to the label."></i>
+        </div>
+    </div>
 </div>
-
