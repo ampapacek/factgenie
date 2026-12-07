@@ -203,6 +203,46 @@ function addCategory(w, name) {
         });
     }
 
+    // --- Models as a list (LLM eval) ---
+    {
+        const w = await openPage(PAGES, 'llm_eval');
+        const $ = w.$;
+        const fields = () => $('#model-names .model-name-input');
+        const values = () => fields().map((i, f) => $(f).val()).get();
+        const add = () => $('#add-model');
+        test('llm_eval: the models start as one empty field, "Add another" appears once it is filled', () => {
+            assertEqual(values(), [''], 'one empty field');
+            assertEqual(hidden(add()), true, 'no "Add another"');
+            assertEqual($('#model-name').length, 0, 'no textarea');
+            fields().last().val('model-a');
+            fields().last()[0].dispatchEvent(new w.Event('input', { bubbles: true }));
+            assertEqual(hidden(add()), false, '"Add another" shown');
+            add()[0].click();
+            assertEqual([values(), hidden(add())], [['model-a', ''], true], 'a new empty field');
+            fields().last().val('model-a');
+            fields().last()[0].dispatchEvent(new w.Event('input', { bubbles: true }));
+            assertEqual(hidden($('#model-names-status')), false, 'repeated model reported');
+            $('#model-names .model-remove').last()[0].click();
+            assertEqual([values(), hidden($('#model-names-status'))], [['model-a'], true], 'removed with its x');
+        });
+
+        test('llm_eval: a config fills one field per model, sent as the list', () => {
+            selectPreset(w, 'llm', 'full.yaml');
+            assertEqual(values(), ['model-a', 'org/model-b'], 'fields');
+            assertEqual(createCampaign(w).config.models, ['model-a', 'org/model-b'], 'sent');
+            selectPreset(w, 'llm', '[None]');
+            assertEqual(values(), [''], 'reset');
+        });
+    }
+
+    {
+        const w = await openPage(PAGES, 'llm_gen');
+        const $ = w.$;
+        test('llm_gen: one model field without "Add another"', () => {
+            assertEqual([$('#model-name').length, $('#model-names').length, $('#add-model').length], [1, 0, 0], 'fields');
+        });
+    }
+
     await openPage(PAGES, 'llm_gen');
     await tick();
     test('no script errors on the pages, also in the inline handlers', () => {

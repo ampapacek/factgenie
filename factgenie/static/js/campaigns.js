@@ -26,9 +26,59 @@ function clearOpenRouterModelStatus() {
         .text("");
 }
 
-// The models of the form: one per line (an LLM evaluation campaign has one judge per model).
+// The models of the form: one per field (an LLM evaluation campaign has one judge
+// per model), empty fields left out. The LLM generation form has one model field.
 function modelNames() {
-    return ($("#model-name").val() || "").split("\n").map((name) => name.trim()).filter((name) => name.length > 0);
+    const fields = $("#model-names .model-name-input");
+    const values = fields.length ? fields.map((i, field) => $(field).val()).get() : [$("#model-name").val() || ""];
+    return values.map((name) => (name || "").trim()).filter((name) => name.length > 0);
+}
+
+function createModelField(name) {
+    const field = $(`
+        <div class="input-group mt-1 model-field">
+        <input type="text" class="form-control model-name-input" placeholder="Model identifier">
+        <button type="button" class="btn btn-outline-danger model-remove" title="Remove this model" onclick="removeModelField(this);">x</button>
+        </div>
+    `);
+    field.find("input").val(name || "");
+    return field;
+}
+
+// One field per model; an empty list gives one empty field.
+function setModelNames(names) {
+    const list = $("#model-names").empty();
+    (names.length ? names : [""]).forEach((name) => list.append(createModelField(name)));
+    syncModelFields();
+}
+
+function addModelField() {
+    const field = createModelField("");
+    $("#model-names").append(field);
+    syncModelFields();
+    field.find("input").trigger("focus");
+}
+
+function removeModelField(button) {
+    $(button).closest(".model-field").remove();
+    if ($("#model-names .model-field").length === 0) {
+        $("#model-names").append(createModelField(""));
+    }
+    onModelsChanged();
+}
+
+// A lone field has no x; "Add another" shows once the last field is filled.
+function syncModelFields() {
+    const fields = $("#model-names .model-field");
+    fields.find(".model-remove").toggleClass("d-none", fields.length < 2);
+    const last = fields.last().find("input").val() || "";
+    $("#add-model").toggleClass("d-none", last.trim() === "");
+}
+
+function onModelsChanged() {
+    syncModelFields();
+    showRepeatedModels();
+    scheduleOpenRouterValidation();
 }
 
 // The models listed more than once (a judge per model, so each may be listed once).
@@ -994,6 +1044,7 @@ function updateLLMMetricConfig() {
 
     if (preset === null) {
         $("#model-name").val("");
+        setModelNames([]);
         $("#prompt-template").val("");
         $("#system-message").val("");
         $("#api-url").val("");
@@ -1029,7 +1080,7 @@ function fillLLMForm(cfg, partial) {
     // Supporting a deprecated `type` field
     const api_provider = cfg.api_provider || cfg.type;
     const prompt_strat = cfg.prompt_strat;
-    const model_name = mode === "llm_eval" ? (cfg.models || []).join("\n") : cfg.model;
+    const model_name = cfg.model;
     const prompt_template = cfg.prompt_template;
     const system_msg = cfg.system_msg;
     const annotation_overlap_allowed = cfg.annotation_overlap_allowed;
@@ -1040,10 +1091,11 @@ function fillLLMForm(cfg, partial) {
     // for metric, we need to select the appropriate one from the values in the select box
     if (has("api_provider") || has("type")) $("#api-provider").val(api_provider);
     if (has("prompt_strat")) $("#prompt-strat").val(prompt_strat);
-    if (has(mode === "llm_eval" ? "models" : "model")) {
-        $("#model-name").val(model_name);
+    if (mode === "llm_eval" && has("models")) {
+        setModelNames(cfg.models || []);
         showRepeatedModels();
     }
+    if (mode !== "llm_eval" && has("model")) $("#model-name").val(model_name);
     if (has("prompt_template")) $("#prompt-template").val(prompt_template);
     if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
@@ -1262,6 +1314,9 @@ $(document).on("change", "#prompt-strat", function () {
 
 $(document).ready(function () {
     initPromptHelp();
+    if ($("#model-names").length && $("#model-names .model-field").length === 0) {
+        setModelNames([]);
+    }
     // rows are added and deleted by the buttons of utils.js
     if (window.mode === "llm_eval") {
         const observer = new MutationObserver(() => updateExtraFieldsPromptEditor());
@@ -1277,4 +1332,4 @@ $(document).ready(function () {
 
 $("#api-provider").on("change", scheduleOpenRouterValidation);
 $("#model-name").on("input", scheduleOpenRouterValidation);
-$("#model-name").on("input", showRepeatedModels);
+$(document).on("input", "#model-names .model-name-input", onModelsChanged);

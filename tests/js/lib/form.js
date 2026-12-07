@@ -32,7 +32,9 @@ async function openPage(dir, name) {
         $.post = answer;
         $.get = () => {};
     });
-    await tick();  // $(document).ready
+    // after the page's own $(document).ready handlers, which run in order
+    await new Promise(resolve => w.$(resolve));
+    await tick();
     return w;
 }
 

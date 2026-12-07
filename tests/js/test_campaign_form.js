@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'addModelField', 'removeModelField', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
@@ -13,7 +13,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpan
         <optgroup label="LLM configs" id="llmConfigGroup"></optgroup>
         <optgroup label="Human annotation configs"><option value="human:cs-config">cs-config</option></optgroup></select>
       <div id="presetNotice"></div>
-      <select id="api-provider"></select><textarea id="model-name"></textarea><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
+      <select id="api-provider"></select><div id="model-names"></div><button id="add-model" class="d-none"></button><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
       <textarea id="prompt-template"></textarea><textarea id="system-message"></textarea>
       <div id="model-arguments"></div><div id="extra-arguments"></div>
       <input type="checkbox" id="annotateReason"><input type="checkbox" id="annotation-field-occurrence">
@@ -97,20 +97,42 @@ test('a config import with its own follow-up prompt replaces an edited one', () 
     assertEqual($("#extra-fields-prompt-template").val(), 'Imported prompt', 'follow-up prompt');
 });
 
-test('the models of an LLM evaluation are one per line, empty lines left out', () => {
+const modelFields = () => $("#model-names .model-name-input");
+const modelValues = () => modelFields().map((i, f) => $(f).val()).get();
+const addHidden = () => $("#add-model").hasClass('d-none');
+const removeShown = () => $("#model-names .model-remove").map((i, b) => !$(b).hasClass('d-none')).get();
+
+test('the models of an LLM evaluation are one per field, empty fields left out', () => {
     window.fillLLMForm({ models: ['model-a', 'org/model-b'] }, true);
-    assertEqual($("#model-name").val(), 'model-a\norg/model-b', 'filled');
-    $("#model-name").val(' model-a \n\norg/model-b\n');
+    assertEqual(modelValues(), ['model-a', 'org/model-b'], 'filled');
+    modelFields().eq(0).val(' model-a ');
+    window.addModelField();
     assertEqual(window.modelNames(), ['model-a', 'org/model-b'], 'read');
     window.fillLLMForm({ system_msg: 'x' }, true);
-    assertEqual($("#model-name").val(), ' model-a \n\norg/model-b\n', 'a partial fill without models keeps them');
+    assertEqual(modelValues(), [' model-a ', 'org/model-b', ''], 'a partial fill without models keeps them');
+    window.fillLLMForm({ models: [] }, true);
+    assertEqual(modelValues(), [''], 'no models: one empty field');
+});
+
+test('"Add another" shows once the last field is filled; a lone field has no x', () => {
+    window.fillLLMForm({ models: [] }, true);
+    assertEqual([addHidden(), removeShown()], [true, [false]], 'one empty field');
+    modelFields().last().val('model-a').trigger('input');
+    assertEqual([addHidden(), removeShown()], [false, [false]], 'filled');
+    window.addModelField();
+    assertEqual([addHidden(), removeShown()], [true, [true, true]], 'second field');
+    window.removeModelField($("#model-names .model-remove").last()[0]);
+    assertEqual([modelValues(), addHidden(), removeShown()], [['model-a'], false, [false]], 'removed');
+    window.removeModelField($("#model-names .model-remove").last()[0]);
+    assertEqual(modelValues(), [''], 'removing the last field leaves an empty one');
 });
 
 test('a model listed twice is reported while typing and the note goes when it is fixed', () => {
-    $("#model-name").val('model-a\nmodel-b\n model-a').trigger('input');
+    window.fillLLMForm({ models: ['model-a', 'model-b', 'x'] }, true);
+    modelFields().last().val(' model-a').trigger('input');
     assertEqual($("#model-names-status").hasClass('d-none'), false, 'shown');
     assertEqual($("#model-names-status").text().includes('model-a'), true, 'names the model');
-    $("#model-name").val('model-a\nmodel-b').trigger('input');
+    modelFields().last().val('model-c').trigger('input');
     assertEqual($("#model-names-status").hasClass('d-none'), true, 'hidden');
 });
 

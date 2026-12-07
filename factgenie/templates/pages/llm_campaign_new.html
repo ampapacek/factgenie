@@ -245,7 +245,7 @@
                   {% if mode == 'llm_eval' %}
                   <span style="margin-left: 5px; margin-right: 10px;">Models</span>
                   <div class="mb-2">
-                    <small class="form-text text-muted">The identifiers of the models you are querying, one per line.
+                    <small class="form-text text-muted">The identifiers of the models you are querying, one per field.
                       Each model is a separate annotator: it annotates every output with the same prompt and
                       settings.
                     </small>
@@ -259,8 +259,13 @@
                   {% endif %}
                 </div>
                 <div class="form-group mt-1">
-                  <textarea class="form-control" id="model-name" name="model-name"
-                    rows="{% if mode == 'llm_eval' %}2{% else %}1{% endif %}"></textarea>
+                  {% if mode == 'llm_eval' %}
+                  <div id="model-names"></div>
+                  <button type="button" class="btn btn-outline-secondary btn-sm mt-1 d-none" id="add-model"
+                    onclick="addModelField();">Add another</button>
+                  {% else %}
+                  <textarea class="form-control" id="model-name" name="model-name" rows="1"></textarea>
+                  {% endif %}
                   <small id="model-names-status" class="form-text text-danger d-none mt-1"></small>
                   <small id="openrouter-model-status" class="form-text text-muted d-none mt-1"></small>
                 </div>
