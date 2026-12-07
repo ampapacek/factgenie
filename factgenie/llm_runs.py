@@ -190,6 +190,9 @@ def clear_outputs(campaign, idx=None):
         metadata = _read_metadata(campaign)
         if is_alive(metadata):
             raise RunActive(f"Campaign {campaign.campaign_id} is running. Pause it before clearing outputs.")
+        # the paused run may still be processing an example: without its run id the run discards that result
+        metadata.pop("run_id", None)
+        _write_metadata(campaign, metadata)
         campaign.metadata = metadata
         campaign.load_db()
         if idx is None:
@@ -283,16 +286,6 @@ def _keep_beating(campaign, run_id):
     finally:
         stop.set()
         thread.join()
-
-
-def _is_current_run(campaign, run_id):
-    """False once a newer run was started (the current example of a paused run may still be saved)."""
-    with _locked(campaign):
-        metadata = _read_metadata(campaign)
-        if metadata.get("run_id") != run_id:
-            return False
-        campaign.metadata = metadata
-        return True
 
 
 def _end_run(campaign, run_id, error=None):
@@ -398,6 +391,36 @@ def format_error(row, error):
     return message
 
 
+def _save_result(mode, campaign, run_id, i, res, annotator_id, start):
+    """
+    Save the record and finish row `i` of the freshly read db.csv, leaving other rows as other code left them.
+    False (nothing saved) if the run is no longer current: a newer run took over, or the outputs were cleared
+    while the example was processed. The current example of a merely paused run is still saved.
+    """
+    with _locked(campaign):
+        metadata = _read_metadata(campaign)
+        if metadata.get("run_id") != run_id:
+            return False
+        campaign.metadata = metadata
+
+        # the record first, then db.csv: a failed write leaves the example unfinished, never finished without
+        # its record
+        with campaign.store().transaction() as tx:
+            if tx.db.loc[i, "status"] != ExampleStatus.FREE:
+                return True  # taken meanwhile by other code: keep its state
+            finished_row = tx.db.loc[i].copy()
+            finished_row["annotator_id"] = annotator_id
+            finished_row["start"] = start
+            finished_row["end"] = float(time.time())
+            finished_row["status"] = ExampleStatus.FINISHED
+            workflows.save_record(mode=mode, campaign=campaign, row=finished_row, result=res)
+            tx.db.loc[i, ["annotator_id", "start", "end", "status"]] = finished_row[
+                ["annotator_id", "start", "end", "status"]
+            ].values
+        campaign.db = tx.db
+    return True
+
+
 def run_loop(app, campaign, mode, models, run_id):
     """Process all free examples of a claimed campaign; a row is run by `models[annotator_group]`.
     Returns the final campaign status."""
@@ -438,20 +461,8 @@ def run_loop(app, campaign, mode, models, run_id):
             with _keep_beating(campaign, run_id):
                 res = _process_example(app, mode, campaign_id, row, datasets, model, config)
 
-            # a run started after this one died must not get this result mixed into its db
-            if not _is_current_run(campaign, run_id):
+            if not _save_result(mode, campaign, run_id, i, res, judges[group], db.loc[i, "start"]):
                 break
-
-            # the record first, then db.csv: a failed write leaves the example unfinished, never finished without
-            # its record
-            finished_row = db.loc[i].copy()
-            finished_row["end"] = float(time.time())
-            finished_row["status"] = ExampleStatus.FINISHED
-            workflows.save_record(mode=mode, campaign=campaign, row=finished_row, result=res)
-
-            db.loc[i, "end"] = finished_row["end"]
-            db.loc[i, "status"] = ExampleStatus.FINISHED
-            campaign.update_db(db)
 
             stats = campaign.get_stats()
             logger.info(f"-" * 50)
