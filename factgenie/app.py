@@ -1400,7 +1400,11 @@ def export_outputs():
 
 @app.route("/files/<path:filename>", methods=["GET", "POST"])
 def download_file(filename):
-    # serving external files for datasets
+    # serving external files for datasets: the first path segment is the dataset, with the same visibility rule
+    dataset_id = filename.split("/", 1)[0]
+    viewer = access.viewer(app, request)
+    if not access.can_see_dataset(viewer, utils.load_dataset_config().get(dataset_id, {})):
+        return "This file is not available.", 404
     return send_from_directory(INPUT_DIR, filename)
 
 

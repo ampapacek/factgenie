@@ -68,3 +68,27 @@ def test_save_config_writes_a_plain_name(client, tmp_path, monkeypatch):
     response = post(client, "/save_config", filename="ok.yaml", mode="crowdsourcing", config={})
     assert response.get_json()["success"], response.get_json()
     assert (tmp_path / "config" / "CROWDSOURCING_CONFIG_DIR" / "ok.yaml").exists()
+
+
+@pytest.fixture
+def files_setup(client, tmp_path, monkeypatch):
+    import factgenie.app as app_module
+
+    for dataset in ("open", "secret", "unlisted"):
+        (tmp_path / "inputs" / dataset).mkdir(parents=True)
+        (tmp_path / "inputs" / dataset / "a.txt").write_text(dataset)
+    monkeypatch.setattr(app_module, "INPUT_DIR", tmp_path / "inputs")
+    datasets = {"open": {"enabled": True}, "secret": {"enabled": True, "hidden_from_regular_users": True}}
+    monkeypatch.setattr(utils, "load_dataset_config", lambda: datasets)
+    return client
+
+
+def test_files_of_a_visible_dataset_are_open(files_setup):
+    assert files_setup.get("/files/open/a.txt").get_data(as_text=True) == "open"
+
+
+@pytest.mark.parametrize("dataset", ["secret", "unlisted"])
+def test_files_of_hidden_or_unknown_dataset_need_login(files_setup, dataset):
+    assert files_setup.get(f"/files/{dataset}/a.txt").status_code == 404
+    login(files_setup)
+    assert files_setup.get(f"/files/{dataset}/a.txt").get_data(as_text=True) == dataset
