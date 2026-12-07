@@ -6,6 +6,8 @@ prompt and the transforms that a prompting strategy appends to ask for them.
 - `followup_prompt(config, with_context)`: the prompt text, built here and nowhere else (the form asks the server).
 - `steps(config, conversation_field, annotations_field)`: the transforms to append; empty without extra fields.
 """
+import json
+
 from factgenie.campaign_config import TEXT_LIST_EMPTY_LABEL
 from factgenie.prompting import transforms as t
 
@@ -133,7 +135,13 @@ def followup_prompt(config: dict, with_context: bool = False, annotations_field:
         '  "text_fields": {"Label": "free text"}' + ("," if fields["text_lists"] else ""),
     ]
     if fields["text_lists"]:
-        lines += ['  "text_lists": {"List label": [{"text": "item text", "choices": {"Choice label": "value"}}]}']
+        # the choices are shown only when a list has them, with the labels of the first such list
+        groups = next((l["choice_groups"] for l in fields["text_lists"] if l["choice_groups"]), [])
+        choices = ""
+        if groups:
+            labels = ", ".join(f'{json.dumps(g["label"], ensure_ascii=False)}: "value"' for g in groups)
+            choices = ', "choices": {' + labels + "}"
+        lines += ['  "text_lists": {"List label": [{"text": "item text"' + choices + "}]}"]
     lines += [
         "}",
         "",

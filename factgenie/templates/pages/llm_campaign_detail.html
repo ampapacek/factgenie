@@ -124,6 +124,9 @@
                   <td>{{ example.example_idx }}</td>
 
                   <td><span class="badge bg-{{ example.status }}" id="statusBtn{{ rowId }}">{{ example.status }}</span>
+                    <span class="badge bg-warning text-dark" id="problems{{ rowId }}"
+                      {% if example.problems %}title="{{ example.problems | join('\n') }}"{% else %}style="display: none;"{% endif %}><i
+                        class="fa fa-exclamation-triangle"></i> <span class="problems-count">{{ example.problems | length }}</span></span>
                   </td>
                   <td>
                     <div class="card detail-out-card" id="annotCard{{ rowId }}" {% if example.status !='finished' %}

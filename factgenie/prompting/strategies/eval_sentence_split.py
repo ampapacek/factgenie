@@ -48,6 +48,7 @@ class SentenceSplitAnnotationStrategy(SequentialStrategy):
                 annotation_granularity,
                 span_matching,
                 presets_problems,
+                SequentialStrategy.SPAN_PROBLEMS,
             ),
         ]
         # the sentences are asked about one by one, so the follow-up is a separate question that repeats the context
@@ -56,6 +57,7 @@ class SentenceSplitAnnotationStrategy(SequentialStrategy):
             t.Metadata(
                 [PROMPT, THINKING_TRACE]
                 + ([presets_problems] if presets_problems else [])
+                + [SequentialStrategy.SPAN_PROBLEMS]
                 + extra_fields.metadata_fields(self.config)
             )
         )
