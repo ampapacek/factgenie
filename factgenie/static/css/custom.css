@@ -1095,7 +1095,12 @@ a:hover {
     background-color: rgb(108, 117, 125);
 }
 
+/* The left panel (question, documents) stays in view while the right panel scrolls. align-self keeps it as high
+   as its content, so it can stick; the divider (Split.js) still spans the whole row. */
 #centerpanel {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
     max-height: 100vh;
     overflow-y: auto;
 }
