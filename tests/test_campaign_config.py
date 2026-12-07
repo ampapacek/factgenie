@@ -19,6 +19,7 @@ from factgenie.campaign_config import (
 CONFIG_DIR = os.path.join(os.path.dirname(cc.__file__), "config")
 MODE_DIRS = {"crowdsourcing": "crowdsourcing", "llm_eval": "llm-eval", "llm_gen": "llm-gen"}
 
+SLIDER = {"label": "Quality", "min": 0, "max": 10, "step": 1}
 CATEGORY = {"name": "Wrong", "color": "rgb(214, 39, 40)", "description": "Contradicts the data."}
 
 # Payloads shaped as `gatherConfig` in campaigns.js sends them.
@@ -323,6 +324,52 @@ def test_judge_config_and_label():
     assert cc.judge_label(None, 0, "camp") == "camp"
 
 
+def test_crowdsourcing_needs_a_category_or_another_answer():
+    empty = {"annotation_span_categories": [], "flags": [], "text_fields": [], "options": [], "sliders": []}
+    message = "annotation_span_categories: needs at least one category (or, instead, a flag, option, slider, text field or text list)"
+    assert problems_of(stored_c(**empty), "crowdsourcing") == [message]
+    assert problems_of({"service": "local", "sort_order": "keep-all"}, "crowdsourcing") == [message]
+    for key, value in [
+        ("annotation_span_categories", [CATEGORY]),
+        ("flags", ["Is it empty?"]),
+        ("text_fields", ["Comment"]),
+        ("options", [{"label": "Fluency", "values": ["ok"]}]),
+        ("sliders", [SLIDER]),
+        ("text_lists", [{"label": "Missing"}]),
+    ]:
+        normalize(stored_c(**{**empty, key: value}), "crowdsourcing")
+
+
+def test_duplicate_names_are_named_in_the_problem():
+    other = {**CATEGORY, "name": "Other"}
+    assert problems_of(stored_c(annotation_span_categories=[CATEGORY, other, CATEGORY, CATEGORY]), "crowdsourcing") == [
+        "annotation_span_categories: two categories are named 'Wrong'"
+    ]
+    assert problems_of(stored_e(annotation_span_categories=[CATEGORY, CATEGORY]), "llm_eval") == [
+        "annotation_span_categories: two categories are named 'Wrong'"
+    ]
+    presets = [{"label": "Typo", "code": "a"}, {"label": "Typo", "code": "b"}]
+    category = {**CATEGORY, "reason_presets": presets}
+    assert problems_of(stored_c(annotation_span_categories=[category]), "crowdsourcing") == [
+        "annotation_span_categories[0].reason_presets: two presets are named 'Typo'"
+    ]
+    assert problems_of(stored_e(annotation_span_categories=[category]), "llm_eval") == [
+        "annotation_span_categories[0].reason_presets: two presets are named 'Typo'"
+    ]
+    for key, twice in [
+        ("flags", ["Empty?", "Empty?"]),
+        ("text_fields", ["Note", "Note"]),
+        ("options", [{"label": "Fluency", "values": ["ok"]}] * 2),
+        ("sliders", [SLIDER, SLIDER]),
+    ]:
+        label = twice[0] if isinstance(twice[0], str) else twice[0]["label"]
+        name = key.replace("_", " ")
+        assert problems_of(stored_c(**{key: twice}), "crowdsourcing") == [f"{key}: two {name} are named {label!r}"]
+    # the same label in different kinds of field is fine: each kind has its own list in a result
+    ok = stored_c(flags=["Quality"], text_fields=["Quality"], sliders=[SLIDER])
+    assert normalize(ok, "crowdsourcing")["flags"] == ["Quality"]
+
+
 def test_llm_eval_needs_a_category():
     assert problems_of(stored_e(annotation_span_categories=[]), "llm_eval") == [
         "annotation_span_categories: needs at least one category"
@@ -352,7 +399,7 @@ def test_type_is_renamed_with_warning():
 
 
 def test_defaults_filled_and_null_means_default():
-    config = {"service": "local", "sort_order": "keep-all", "flags": None}
+    config = {"service": "local", "sort_order": "keep-all", "flags": None, "sliders": [SLIDER]}
     out = normalize(config, "crowdsourcing")
     assert out["examples_per_batch"] == 10
     assert out["annotation_granularity"] == "words"
@@ -578,7 +625,7 @@ def test_campaign_codes_collects_presets_and_list_answers():
 
 
 def test_llm_subset_drops_skip_and_keeps_presets():
-    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    category = {**CATEGORY, "name": "With presets", "reason_presets": [{"label": "Typo"}]}
     config = normalize(stored_c(annotation_span_categories=[category], skip={}), "crowdsourcing")
     subset, left_out = llm_subset(config)
     assert subset["annotation_span_categories"] == [category]
@@ -628,7 +675,7 @@ def test_preset_problems_without_a_category_or_presets():
 
 
 def test_presets_without_annotate_reason_give_a_warning():
-    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    category = {**CATEGORY, "name": "With presets", "reason_presets": [{"label": "Typo"}]}
     config = stored_c(annotation_span_categories=[CATEGORY, category], annotate_reason=False)
     warnings = []
     normalize(config, "crowdsourcing", warnings)
@@ -691,13 +738,13 @@ def test_clean_llm_codes_three_of_one_group_and_no_presets():
     ],
 )
 def test_llm_asks_presets(extra_args, with_presets, asked):
-    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]} if with_presets else CATEGORY
+    category = {**CATEGORY, "name": "With presets", "reason_presets": [{"label": "Typo"}]} if with_presets else CATEGORY
     config = {"extra_args": extra_args, "annotation_span_categories": [CATEGORY, category]}
     assert cc.llm_asks_presets(config) is asked
 
 
 def test_llm_presets_without_reason_give_a_warning():
-    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    category = {**CATEGORY, "name": "With presets", "reason_presets": [{"label": "Typo"}]}
     config = {**copy.deepcopy(UPSTREAM_E), "annotation_span_categories": [CATEGORY, category]}
     warnings = []
     normalize({**config, "extra_args": {"with_reason": False}}, "llm_eval", warnings)
@@ -827,7 +874,7 @@ def test_analyze_tab_problems_of_a_hand_broken_config_never_raise():
 
 def test_analyze_tabs_survive_the_form_and_an_unknown_code_blocks_it():
     tabs = [tab(buckets=[{"label": "A", "all_of": ["Typo"]}])]
-    category = {**CATEGORY, "reason_presets": [{"label": "Typo"}]}
+    category = {**CATEGORY, "name": "With presets", "reason_presets": [{"label": "Typo"}]}
     form = {**FORM_C, "annotationSpanCategories": [category]}
     assert from_form(copy.deepcopy(form), "crowdsourcing", {"analyze_tabs": tabs})["analyze_tabs"] == tabs
     with pytest.raises(ConfigError, match="unknown code 'Typo'"):

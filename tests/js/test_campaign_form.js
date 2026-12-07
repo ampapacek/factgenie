@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'addModelField', 'removeModelField', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'addModelField', 'removeModelField', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig', 'createLLMCampaign', 'createHumanCampaign'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
@@ -209,6 +209,28 @@ test('the Save config button registers the saved config, so Load offers it witho
     }
     assertEqual(window.configs['from-button.yaml'].saved, true, 'config registered');
     assertEqual($('#llmConfig option').filter((i, o) => o.value === 'llm:from-button.yaml').length, 1, 'preset option added');
+});
+
+test('a blank campaign id is refused before anything is sent', () => {
+    $('body').append('<input id="campaignId">');
+    const alerts = [];
+    let posts = 0;
+    const origAlert = window.alert, origPost = window.$.post;
+    window.alert = (message) => alerts.push(message);
+    window.$.post = () => { posts += 1; };
+    try {
+        for (const blank of ['', '   ']) {
+            $('#campaignId').val(blank);
+            window.createLLMCampaign();
+            window.createHumanCampaign();
+        }
+    } finally {
+        window.alert = origAlert;
+        window.$.post = origPost;
+        $('#campaignId').remove();
+    }
+    assertEqual(alerts, Array(4).fill('Enter a campaign ID.'), 'alerts');
+    assertEqual(posts, 0, 'requests');
 });
 
 finish();

@@ -291,8 +291,20 @@ function clearOutput(campaignId, mode, idx) {
     });
 }
 
+// Whether the campaign id field has something to make an id of; alerts and returns false when it is blank.
+function campaignIdGiven(campaignId) {
+    if (!campaignId || !campaignId.trim()) {
+        alert("Enter a campaign ID.");
+        return false;
+    }
+    return true;
+}
+
 function createLLMCampaign() {
     const campaignId = $('#campaignId').val();
+    if (!campaignIdGiven(campaignId)) {
+        return;
+    }
     // const llmConfig = $('#llmConfig').val();
 
     const config = gatherConfig();
@@ -328,6 +340,9 @@ function createLLMCampaign() {
 
 function createHumanCampaign() {
     const campaignId = $('#campaignId').val();
+    if (!campaignIdGiven(campaignId)) {
+        return;
+    }
     const config = gatherConfig();
     var campaignData = gatherSelectedCombinations();
 
