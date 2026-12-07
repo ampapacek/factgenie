@@ -92,3 +92,43 @@ def test_files_of_hidden_or_unknown_dataset_need_login(files_setup, dataset):
     assert files_setup.get(f"/files/{dataset}/a.txt").status_code == 404
     login(files_setup)
     assert files_setup.get(f"/files/{dataset}/a.txt").get_data(as_text=True) == dataset
+
+
+class FakeCampaign:
+    campaign_id = "c"
+    metadata = {"id": "c", "mode": "crowdsourcing", "config": {"service": "local"}}
+
+
+@pytest.fixture
+def annotate_setup(client, monkeypatch):
+    import factgenie.app as app_module
+    import factgenie.workflows as workflows
+
+    calls = []
+    campaigns = {"c": FakeCampaign()}
+    monkeypatch.setattr(workflows, "refresh_indexes", lambda app: None)
+    monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
+    monkeypatch.setattr(app_module, "render_access_page", lambda campaign_id, annotator_id: "access page")
+    monkeypatch.setattr(app_module, "annotator_registry", lambda campaign: type("R", (), {"get": lambda s, i: None})())
+
+    def fake_batch(app, campaign, service_ids, batch_idx=None, show_saved_items=False):
+        calls.append(batch_idx)
+        return []
+
+    monkeypatch.setattr(crowdsourcing, "get_annotator_batch", fake_batch)
+    client.calls = calls
+    return client
+
+
+def test_annotate_preview_batch_is_for_a_logged_in_viewer_only(annotate_setup):
+    response = annotate_setup.get("/annotate/c?batch_idx=3")
+    assert response.get_data(as_text=True) == "access page" and annotate_setup.calls == []
+    login(annotate_setup)
+    annotate_setup.get("/annotate/c?batch_idx=3")
+    assert annotate_setup.calls == ["3"]
+
+
+def test_annotate_batch_idx_must_be_a_number(annotate_setup):
+    login(annotate_setup)
+    assert annotate_setup.get("/annotate/c?batch_idx=abc").status_code == 400
+    assert annotate_setup.get("/annotate/c?batch_idx=-1").status_code == 400

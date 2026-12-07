@@ -491,6 +491,12 @@ def annotate(campaign_id):
 
     # only for preview purposes, batch index is otherwise randomly generated
     batch_idx = request.args.get("batch_idx", None)
+    if batch_idx is not None:
+        if not access.viewer(app, request).logged_in:
+            # a visitor gets the normal flow: the operator's preview is for a logged-in viewer only
+            batch_idx = None
+        elif not batch_idx.strip().isdigit():
+            return "The batch index must be a whole number.", 400
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
 
     service = campaign.metadata["config"]["service"]
