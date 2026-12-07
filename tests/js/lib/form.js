@@ -7,6 +7,14 @@ const { loadPage, tick } = require('./page');
 
 const FOLLOW_UP_PROMPT = 'Default follow-up prompt {text}';
 
+// every page opened, for pageErrors()
+const opened = [];
+
+// The script errors of the pages opened so far (also of inline handlers), as [page, errors].
+function pageErrors() {
+    return opened.filter(([, w]) => w.__errors.length > 0).map(([name, w]) => [name, w.__errors]);
+}
+
 // The page `name` ("llm_eval", "llm_gen", "crowdsourcing") of the directory
 // rendered by tests/test_form_pages_js.py, with the routes stubbed. Requests
 // are logged in window.__requests.
@@ -32,6 +40,7 @@ async function openPage(dir, name) {
         $.post = answer;
         $.get = () => {};
     });
+    opened.push([name, w]);
     // after the page's own $(document).ready handlers, which run in order
     await new Promise(resolve => w.$(resolve));
     await tick();
@@ -69,4 +78,4 @@ function createCampaign(w) {
     return w.__created;
 }
 
-module.exports = { openPage, selectPreset, createCampaign, FOLLOW_UP_PROMPT };
+module.exports = { openPage, selectPreset, createCampaign, pageErrors, FOLLOW_UP_PROMPT };

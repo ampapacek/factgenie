@@ -1,5 +1,8 @@
-// Initialize an array to store annotations
+// The annotations of the example, in the order they were added
 let annotations = [];
+// The example text as it was last annotated (null before the first "Annotate!")
+let annotatedText = null;
+let annotatorListenersBound = false;
 
 // Extra fields (flags, options, sliders, text fields, text lists) of the example
 function renderExampleFields() {
@@ -27,7 +30,7 @@ function renderExampleFields() {
             row.append($('<label>', { class: 'form-check-label', for: id }).text(flag));
             flagsWrapper.append(row);
         });
-        $("#example-flags").append(flagsWrapper);
+        $("#example-flags").append(inColumns(flagsWrapper));
     }
 
     if (options.length > 0) {
@@ -43,7 +46,7 @@ function renderExampleFields() {
             row.append(select);
             optionsWrapper.append(row);
         });
-        $("#example-options").append(optionsWrapper);
+        $("#example-options").append(inColumns(optionsWrapper));
     }
 
     if (sliders.length > 0) {
@@ -73,7 +76,7 @@ function renderExampleFields() {
             );
             slidersWrapper.append(row);
         });
-        $("#example-sliders").append(slidersWrapper);
+        $("#example-sliders").append(inColumns(slidersWrapper));
         $(".example-slider-input").off("input.exampleSliderValue change.exampleSliderValue").on("input.exampleSliderValue change.exampleSliderValue", function () {
             const valueId = `${$(this).attr("id")}-value`;
             $(`#${valueId}`).text($(this).val());
@@ -93,6 +96,16 @@ function renderExampleFields() {
     }
 
     textLists.forEach(list => $("#example-text-lists").append(createExampleTextList(list)));
+}
+
+// Two or more fields of a kind go into a two-column grid.
+function inColumns(wrapper) {
+    const items = wrapper.children();
+    if (items.length >= 2) {
+        wrapper.addClass("row row-cols-2 g-2");
+        items.wrap($('<div>', { class: 'col' }));
+    }
+    return wrapper;
 }
 
 // A text list of the example: item rows with a text and the list's choices.
@@ -146,11 +159,18 @@ function createExampleTextListItem(list) {
     return row;
 }
 
+// "Add item" is blocked at max_items and while the last item has no text.
 function syncExampleTextListAdd(card) {
     const max = card.data("list").max_items;
-    const full = max != null && card.find(".example-text-list-item").length >= max;
-    card.find(".example-text-list-add").prop("disabled", full);
+    const items = card.find(".example-text-list-item");
+    const full = max != null && items.length >= max;
+    const lastEmpty = items.length > 0 && items.last().find(".example-item-text").val().trim() === "";
+    card.find(".example-text-list-add").prop("disabled", full || lastEmpty);
 }
+
+$(document).on("input", "#example-text-lists .example-item-text", function () {
+    syncExampleTextListAdd($(this).closest(".example-text-list"));
+});
 
 // The lists in the answer shape the follow-up prompt asks for:
 // {"List label": [{"text": "...", "choices": {"Choice": "value" or ["value", ...]}}]}.
@@ -237,10 +257,49 @@ function collectExampleTextFields() {
     return textFields;
 }
 
+// How many times the span's text occurs in `text` before the span: the index the
+// parser takes to find it (span_matching._exact: case-insensitive, overlapping
+// occurrences, whole words at word characters with word granularity).
+function occurrenceIndex(text, annotation) {
+    const quote = annotation.text.trim();
+    if (quote === "") return 0;
+    const start = annotation.start + (Array.from(annotation.text).length - Array.from(annotation.text.trimStart()).length);
+    let pattern = quote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if ($("#annotationGranularity").val() !== "chars") {
+        // Python's \b next to a letter or digit
+        const alnum = /[\p{L}\p{N}]/u;
+        if (alnum.test(Array.from(quote)[0])) pattern = "(?<![\\p{L}\\p{N}_])" + pattern;
+        if (alnum.test(Array.from(quote).pop())) pattern += "(?![\\p{L}\\p{N}_])";
+    }
+    const regex = new RegExp(`(?=(${pattern}))`, "giu");
+    let count = 0;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+        if (Array.from(text.slice(0, match.index)).length >= start) break;
+        count += 1;
+        regex.lastIndex = match.index + (text.codePointAt(match.index) > 0xffff ? 2 : 1);
+    }
+    return count;
+}
+
 // Function to update the outputarea with the annotations JSON
 function updateOutputArea() {
-    // include only the fields reason, text and type in the stringified JSON and omit the rest
-    const output = { "annotations": annotations.map(a => ({ "reason": a.reason, "text": a.text, "type": a.type })) };
+    // the fields the judges are asked for, as the campaign asks them
+    const withReason = reasonsAsked();  // from utils.js
+    const withPresets = llmAsksPresets(getAnnotationSpanCategories());  // from campaigns.js
+    const withOccurrence = $("#annotation-field-occurrence").is(":checked");
+    const text = $('#annotationarea .annotatable-paragraph').length ? spanAnnotator.getDocumentText("p-example") : "";
+    const output = {
+        "annotations": annotations.map(a => {
+            const out = {};
+            if (withReason) out.reason = a.reason || "";
+            out.text = a.text;
+            out.type = a.type;
+            if (withPresets) out.reason_presets = a.reason_presets || [];
+            if (withOccurrence) out.occurence_index = occurrenceIndex(text || "", a);
+            return out;
+        })
+    };
     const extra = {
         flags: collectExampleFlags(),
         options: collectExampleOptions(),
@@ -259,51 +318,61 @@ function updateOutputArea() {
     $('#outputarea').text(JSON.stringify(output, null, 4));
 }
 
-// Function to handle adding a new annotation
+// A row of the table for a new annotation; its reason input (when reasons are
+// asked) and preset buttons (when the judges are asked for presets) edit the annotation.
 function onAnnotationAdded(annotation) {
-    // Add the annotation to the annotations array
     annotations.push(annotation);
-    const categoryName = getAnnotationSpanCategories()[annotation.type].name;
+    const categories = getAnnotationSpanCategories();
+    const category = categories[annotation.type];
 
-    // Add a new row to the errorarea
-    const row = $(`
-         <tr id="error-row-${annotation.id}">
-             <td>${categoryName}</td>
-             <td>${annotation.text}</td>
-             <td>
-                 <input type="text" class="form-control reason-input" data-id="${annotation.id}" placeholder="Enter reason">
-             </td>
-         </tr>
-     `);
-    $('#errorarea').append(row);
-
-    // Attach event listener to the reason input
-    row.find('.reason-input').on('input', function () {
-        const id = $(this).data('id');
-        const reason = $(this).val();
-        // Update the reason in the annotations array
-        const annotation = annotations.find(a => a.id === id);
-        if (annotation) {
-            annotation.reason = reason;
+    const row = $('<tr>', { id: `error-row-${annotation.id}` });
+    row.append($('<td>').text(category ? category.name : ""));
+    row.append($('<td>').text(annotation.text));
+    if (reasonsAsked()) {  // from utils.js
+        const cell = $('<td>');
+        const input = $('<input>', { type: 'text', class: 'form-control reason-input', placeholder: 'Enter reason' })
+            .val(annotation.reason || "");
+        input.on('input', function () {
+            annotation.reason = $(this).val();
             updateOutputArea();
+        });
+        cell.append(input);
+        if (llmAsksPresets(categories)) {  // from campaigns.js
+            cell.append(createExamplePresetButtons(annotation, spanReasons.presetsOf(category)));
         }
-    });
-
-    // Update the output area
+        row.append(cell);
+    }
+    $('#errorarea').append(row);
     updateOutputArea();
 }
 
-// Function to handle deleting an annotation
+// The presets of the span's category as toggle buttons; presets of one group exclude each other.
+function createExamplePresetButtons(annotation, presets) {
+    const box = $('<div>', { class: 'mt-1 example-presets' });
+    const render = () => {
+        box.empty();
+        presets.forEach(preset => {
+            const code = spanReasons.codeOf(preset);
+            const active = (annotation.reason_presets || []).includes(code);
+            $('<button>', {
+                type: 'button',
+                class: `btn btn-sm me-1 mb-1 example-preset ${active ? 'btn-secondary active' : 'btn-outline-secondary'}`,
+                'aria-pressed': String(active),
+            }).attr('data-code', code).text(preset.label).on('click', () => {
+                annotation.reason_presets = spanReasons.toggle(annotation.reason_presets, code, presets);
+                render();
+                updateOutputArea();
+            }).appendTo(box);
+        });
+    };
+    render();
+    return box;
+}
+
 function onAnnotationDeleted(annotation) {
     const annotationId = annotation.id;
-
-    // Remove the annotation from the annotations array
     annotations = annotations.filter(a => a.id !== annotationId);
-
-    // Remove the corresponding row from errorarea
     $(`#error-row-${annotationId}`).remove();
-
-    // Update the output area
     updateOutputArea();
 }
 
@@ -404,47 +473,84 @@ function createButtons() {
     });
 }
 
+// The annotations that still fit `text`: their text sits at the same offset.
+function annotationsFitting(text, list) {
+    const chars = Array.from(text);
+    return list.filter(a => chars.slice(a.start, a.start + Array.from(a.text).length).join('') === a.text);
+}
+
+// "Annotate!": shows the example text for annotating. Pressed again after the
+// text was edited, it keeps the annotations that still fit and drops the rest.
 function initAnnotation() {
+    const exampleText = $('#example-text').val();
+    const previous = annotatedText === null ? [] : annotations;
+    const kept = annotationsFitting(exampleText, previous);
+    const dropped = previous.length - kept.length;
+
     $("#nextsteparea").show();
     $('#errorarea').empty();
     $('#outputarea').empty();
     $('#annotationarea').empty();
     annotations = [];
+    $('#errortable .example-reason-col').toggle(reasonsAsked());
     renderExampleFields();
-    updateOutputArea();
 
-    const annotationSpanCategories = getAnnotationSpanCategories();
+    spanAnnotator.init("words", true, getAnnotationSpanCategories());
 
-    spanAnnotator.init(
-        "words",
-        true,
-        annotationSpanCategories
-    );
-
-    const exampleText = $('#example-text').val();
-    const p = $('<p>', { class: 'annotatable-paragraph' }).html(exampleText);
-
-    // add paragraph to #annotationarea
+    // the text is shown as text: markup in it is part of the example
+    const p = $('<p>', { class: 'annotatable-paragraph' }).text(exampleText);
     $('#annotationarea').append(p);
 
     spanAnnotator.addDocument("p-example", p, true);
+    spanAnnotator.clearAnnotations("p-example");  // and the undo steps of an earlier text
+    spanAnnotator.addAnnotations("p-example", kept);
+    kept.forEach(annotation => onAnnotationAdded(annotation));
     spanAnnotator.setCurrentAnnotationType(0);
+    $('#buttons-area .btn-err-cat').first().prop('checked', true).trigger('change');
 
-    spanAnnotator.addEventListener('annotationAdded', function (data) {
-        onAnnotationAdded(data.annotation);
-    });
-
-    spanAnnotator.addEventListener('annotationRemoved', function (data) {
-        data.removedAnnotations.forEach(annotation => {
-            onAnnotationDeleted(annotation);
+    // the dialog's listeners stay with the annotator: bound once
+    if (!annotatorListenersBound) {
+        annotatorListenersBound = true;
+        spanAnnotator.addEventListener('annotationAdded', function (data) {
+            if (data.objectId === "p-example") onAnnotationAdded(data.annotation);
         });
-    });
+        spanAnnotator.addEventListener('annotationRemoved', function (data) {
+            if (data.objectId === "p-example") data.removedAnnotations.forEach(onAnnotationDeleted);
+        });
+    }
 
     // delegated, so item rows added later update the output too
     $("#example-fields-area")
         .off("input.exampleOutput change.exampleOutput")
         .on("input.exampleOutput change.exampleOutput", "input, select", updateOutputArea);
+    updateOutputArea();
+
+    annotatedText = exampleText;
+    $('#example-annotate-note')
+        .text(dropped === 1 ? "1 annotation was removed because the text changed." : `${dropped} annotations were removed because the text changed.`)
+        .toggle(dropped > 0);
+    $('#example-paste').removeClass('d-none');
+    syncExamplePaste();
+    $('#buttons-area')[0].scrollIntoView({ block: 'start' });
 }
+
+// "Annotate!" needs the input data and the example text.
+function syncExampleAnnotate() {
+    const filled = (selector) => ($(selector).val() || "").trim() !== "";
+    $('#example-annotate').prop('disabled', !(filled('#example-data') && filled('#example-text')));
+}
+
+// "Paste" waits for "Annotate!" after the example text was edited.
+function syncExamplePaste() {
+    const changed = annotatedText !== null && $('#example-text').val() !== annotatedText;
+    $('#example-paste').prop('disabled', changed);
+    $('#example-paste-hint').toggle(changed && !$('#example-paste').hasClass('d-none'));
+}
+
+$(document).on("input", "#example-data, #example-text", function () {
+    syncExampleAnnotate();
+    syncExamplePaste();
+});
 
 function checkAndOpenModal() {
     const annotationSpanCategories = getAnnotationSpanCategories();
@@ -453,6 +559,12 @@ function checkAndOpenModal() {
         return;
     }
     createButtons();
+    $('#example-intro-reasons').toggle(reasonsAsked());
+    // "Paste" shows again after "Annotate!" in this opening
+    $('#example-paste').addClass('d-none');
+    $('#example-annotate-note').hide();
+    syncExamplePaste();
+    syncExampleAnnotate();
     var modal = new bootstrap.Modal('#exampleAnnotation');
     modal.show();
 }
