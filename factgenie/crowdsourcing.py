@@ -594,18 +594,32 @@ def submission_rows(tx, annotation_set, batch_mode):
     return rows
 
 
+class NotAssigned(StoreError):
+    """The batch belongs to another annotator now; the page shows the message and offers no retry."""
+
+
+NOT_ASSIGNED_MESSAGE = (
+    "This batch was given to another annotator after a long pause; your annotations were not saved. "
+    "Download them below and send them to the organizer."
+)
+
+
 def check_row_owner(row, annotator_id, is_backup_import):
-    """Raises StoreError if this annotator may not save the record of this row."""
+    """Raises StoreError if this annotator may not save the record of this row.
+
+    A normal submit also takes a free row: the idle check freed it while the annotator was still working and nobody
+    has been given it since.
+    """
     owner = row["annotator_id"]
     if is_backup_import:
         # a backup goes to free rows and to rows of the same annotator
         if row["status"] != ExampleStatus.FREE and not annotators.same_id(owner, annotator_id):
             raise StoreError(f"Batch {row['batch_idx']} is held by another annotator; nothing was imported.")
         return
-    if row["status"] not in (ExampleStatus.ASSIGNED, ExampleStatus.FINISHED) or not annotators.same_id(
-        owner, annotator_id
-    ):
-        raise StoreError(f"Batch {row['batch_idx']} is not assigned to annotator {annotator_id}.")
+    if row["status"] == ExampleStatus.FREE:
+        return
+    if not annotators.same_id(owner, annotator_id):
+        raise NotAssigned(NOT_ASSIGNED_MESSAGE)
 
 
 def submission_content(app, campaign, row, item):
@@ -654,6 +668,10 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
 
             now = int(time.time())
             for item, idx in zip(annotation_set, rows):
+                if tx.db.loc[idx, "status"] == ExampleStatus.FREE:
+                    # freed by the idle check during a long pause: this annotator takes it back
+                    tx.db.loc[idx, "annotator_id"] = annotator_id
+                    tx.db.loc[idx, "start"] = now
                 if is_backup_import:
                     tx.db.loc[idx, "annotator_id"] = annotator_id
                     if pd.isna(tx.db.loc[idx, "start"]):
@@ -666,7 +684,7 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
                 tx.save(unit_of(row), record)
     except (StoreError, annotators.IdentityError) as e:
         logger.info(f"Annotations for {campaign_id} by {annotator_id} refused: {e}")
-        return utils.error(str(e))
+        return utils.error(str(e), **({"reason": "not_assigned"} if isinstance(e, NotAssigned) else {}))
     except Exception as e:
         logger.exception(f"Annotations for {campaign_id} by {annotator_id} could not be saved")
         return utils.error(f"Annotations could not be saved: {e}")

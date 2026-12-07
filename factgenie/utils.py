@@ -31,8 +31,8 @@ def success(message=None):
     return resp
 
 
-def error(err):
-    resp = jsonify(success=False, error=err)
+def error(err, **extra):
+    resp = jsonify(success=False, error=err, **extra)
     return resp
 
 
