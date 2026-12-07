@@ -72,6 +72,22 @@ LLM_EVAL_PLAIN = {
     "extra_args": {"with_reason": False},
 }
 
+# reason presets with reasons off: no saved config has this, the form must still show the presets
+LLM_EVAL_PRESETS_NO_REASON = {
+    "api_provider": "openai",
+    "models": ["model-a"],
+    "prompt_template": "Annotate {text}.",
+    "annotation_span_categories": [
+        {
+            "name": "Wrong",
+            "color": "rgb(214, 39, 40)",
+            "description": "A wrong fact",
+            "reason_presets": [{"label": "Minor"}],
+        }
+    ],
+    "extra_args": {"with_reason": False},
+}
+
 LLM_GEN_CONFIG = {
     "api_provider": "ollama",
     "model": "llama3.3:70b",
@@ -113,7 +129,11 @@ CROWDSOURCING_CONFIG = {
 }
 
 CONFIGS = {
-    "llm_eval": {"full.yaml": LLM_EVAL_CONFIG, "plain.yaml": LLM_EVAL_PLAIN},
+    "llm_eval": {
+        "full.yaml": LLM_EVAL_CONFIG,
+        "plain.yaml": LLM_EVAL_PLAIN,
+        "presets-no-reason.yaml": LLM_EVAL_PRESETS_NO_REASON,
+    },
     "llm_gen": {"full.yaml": LLM_GEN_CONFIG},
     # "full.yaml" is also an LLM eval config: the preset list holds both
     "crowdsourcing": {"human.yaml": CROWDSOURCING_CONFIG, "full.yaml": CROWDSOURCING_CONFIG},

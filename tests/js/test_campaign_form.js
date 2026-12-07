@@ -14,7 +14,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpan
       <select id="api-provider"></select><textarea id="model-name"></textarea><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
       <textarea id="prompt-template"></textarea><textarea id="system-message"></textarea>
       <div id="model-arguments"></div><div id="extra-arguments"></div>
-      <input type="checkbox" id="annotation-field-reason"><input type="checkbox" id="annotation-field-occurrence">
+      <input type="checkbox" id="annotateReason"><input type="checkbox" id="annotation-field-occurrence">
       <div id="annotation-span-categories"></div><select id="annotationGranularity"></select>
       <select id="spanMatching"><option value="exact">exact</option><option value="normalized">normalized</option><option value="fuzzy">fuzzy</option></select>
       <div id="flags"></div><div id="options"></div><div id="sliders"></div><div id="textFields"></div><div id="textLists"></div>
@@ -62,7 +62,7 @@ test('a config import keeps the typed extra arguments and the edited follow-up p
     };
     window.importCrowdsourcingConfig();
     assertEqual(extraArguments(), [['max_tokens', '512'], ['seed', '9']], 'extra arguments');
-    assertEqual($("#annotation-field-reason").prop('checked'), false, 'with reason');
+    assertEqual($("#annotateReason").prop('checked'), false, 'with reason');
     assertEqual($("#extra-fields-prompt-template").val(), 'My own prompt', 'follow-up prompt');
     assertEqual($("#flags input").length, 1, 'imported flags');
 });

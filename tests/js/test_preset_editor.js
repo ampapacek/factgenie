@@ -13,7 +13,6 @@ function formWindow(mode, extraScripts = [], withSwitch = false) {
         w.default_prompts = { llm_eval: 'Categories:\n{error_list}\nEnd' };
         w.document.body.innerHTML = `
           <input type="checkbox" id="annotateReason" checked>
-          <input type="checkbox" id="annotation-field-reason" checked>
           ${withSwitch ? '<input type="checkbox" id="reasonPresetsSwitch">' : ''}
           <div id="annotation-span-categories"></div>`;
         w.Huebee = class {
@@ -120,16 +119,15 @@ test('copy to all categories asks before replacing other presets, and cancel kee
     assertEqual(cs.getAnnotationSpanCategories()[1].reason_presets, PRESETS, 'replaced');
 });
 
-test('crowdsourcing: the note shows when reasons are off and a category has presets', () => {
+test('crowdsourcing: the note shows for a loaded config with presets and reasons off', () => {
+    cs.$('#annotateReason').prop('checked', false);
     load(cs, CATEGORIES);
     const hint = (i) => category(cs, i).find('.preset-hint');
-    assertEqual(hint(0).hasClass('d-none'), true, 'hidden with reasons on');
-    cs.$('#annotateReason').prop('checked', false).trigger('change');
     assertEqual(hint(0).hasClass('d-none'), false, 'shown with reasons off');
-    assertEqual(hint(0).text(), 'Not used: Collect annotation reasons is off.', 'text');
+    assertEqual(hint(0).text(), 'Not used: reasons are off.', 'text');
     assertEqual(hint(1).hasClass('d-none'), true, 'hidden without presets');
     cs.$('#annotateReason').prop('checked', true).trigger('change');
-    assertEqual(hint(0).hasClass('d-none'), true, 'hidden again');
+    assertEqual(hint(0).hasClass('d-none'), true, 'hidden once reasons are on');
 });
 
 test('crowdsourcing: the help speaks of the annotator, not of judges', () => {
@@ -181,15 +179,12 @@ test('switch: off without presets does not ask', () => {
 
 const llm = formWindow('llm_eval', ['campaigns.js']);
 
-test('llm_eval: the note follows the reason field, and the prompt lists presets added in the form', () => {
+test('llm_eval: the prompt lists presets added in the form', () => {
     load(llm, [CATEGORIES[1]]);
     llm.addPresetRow(category(llm, 0).find('.category-presets button').first()[0]);
     field(llm, 0, 0, 'presetLabel').val('Fresh').trigger('input');
     field(llm, 0, 0, 'presetGroup').val('g');
     assertEqual(llm.buildDefaultPrompt().includes('   - Fresh [group g]'), true, 'prompt');
-    llm.$('#annotation-field-reason').prop('checked', false).trigger('change');
-    const hint = category(llm, 0).find('.preset-hint');
-    assertEqual([hint.hasClass('d-none'), hint.text()], [false, 'Not used: the reason field is off.'], 'note');
     const help = category(llm, 0).find('.preset-help').text();
     assertEqual([help.includes('judge'), help.includes('annotator')], [true, false], 'help');
 });

@@ -309,8 +309,8 @@ function copyPresetsToAllCategories(button) {
     });
 }
 
-// The switch above the categories: off hides the presets of every category.
-// A form without the switch shows them.
+// The "Reason presets" switch next to "Ask for a reason": off hides the presets
+// of every category. A form without the switch shows them.
 function presetsEnabled() {
     const box = $("#reasonPresetsSwitch");
     return box.length === 0 || box.is(":checked");
@@ -326,53 +326,79 @@ function showPresets(on) {
 function setPresetsSwitch(on) {
     $("#reasonPresetsSwitch").prop("checked", on);
     showPresets(presetsEnabled());
+    updateReasonControls();
 }
 
-// Switching off removes the presets (after asking when some category has any),
-// so that no hidden presets reach the config.
+function categoriesWithPresets() {
+    return $("#annotation-span-categories").children(".span-category").filter(function () {
+        return getCategoryPresets($(this)).length > 0;
+    });
+}
+
+// Switches the presets off: removes them (after asking when some category has
+// any), so that no hidden presets reach the config. False when cancelled.
+function removeAllPresets() {
+    const withPresets = categoriesWithPresets();
+    if (withPresets.length > 0 && !confirm(`Remove the reason presets of ${withPresets.length} ${withPresets.length === 1 ? "category" : "categories"}?`)) {
+        return false;
+    }
+    $("#annotation-span-categories").children(".span-category").each(function () {
+        fillCategoryPresets($(this), []);
+    });
+    $("#reasonPresetsSwitch").prop("checked", false);
+    showPresets(false);
+    updateReasonControls();
+    return true;
+}
+
 function onPresetsSwitch() {
     if (presetsEnabled()) {
         showPresets(true);
         return;
     }
-    const withPresets = $("#annotation-span-categories").children(".span-category").filter(function () {
-        return getCategoryPresets($(this)).length > 0;
-    });
-    if (withPresets.length > 0 && !confirm(`Remove the reason presets of ${withPresets.length} ${withPresets.length === 1 ? "category" : "categories"}?`)) {
+    if (!removeAllPresets()) {
         $("#reasonPresetsSwitch").prop("checked", true);
-        return;
     }
-    $("#annotation-span-categories").children(".span-category").each(function () {
-        fillCategoryPresets($(this), []);
-    });
-    showPresets(false);
+}
+
+// Unticking "Ask for a reason" switches the presets off too; cancelling keeps it ticked.
+function onAnnotateReason() {
+    if (!reasonsAsked() && presetsEnabled() && !removeAllPresets()) {
+        $("#annotateReason").prop("checked", true);
+    }
+    updateReasonControls();
 }
 
 $(document).on("change", "#reasonPresetsSwitch", onPresetsSwitch);
+$(document).on("change", "#annotateReason", onAnnotateReason);
 
-// Whether the campaign asks for reasons, which presets belong to.
+// Whether the campaign asks for reasons, which presets belong to. A form
+// without the checkbox (LLM generation) has no reasons to turn off.
 function reasonsAsked() {
-    if (mode == "crowdsourcing") return $("#annotateReason").is(":checked");
-    if (mode == "llm_eval") return $("#annotation-field-reason").is(":checked");
-    return true;
+    const box = $("#annotateReason");
+    return box.length === 0 || box.is(":checked");
 }
 
-// A grey note next to the presets of each category that has some while reasons are off.
+// The presets switch shows while reasons are asked, and also when a loaded
+// config has presets with reasons off, so that its presets stay visible.
+function updateReasonControls() {
+    const switchOn = $("#reasonPresetsSwitch").is(":checked");
+    $("#reasonPresetsSwitchBox").toggleClass("d-none", !(reasonsAsked() || switchOn));
+    updatePresetHints();
+}
+
+// A grey note next to the presets of each category that has some while reasons
+// are off (only after loading such a config: unticking removes the presets).
 function updatePresetHints() {
     const asked = reasonsAsked();
-    const text = mode == "llm_eval" ? "Not used: the reason field is off." : "Not used: Collect annotation reasons is off.";
     $("#annotation-span-categories").children(".span-category").each(function () {
         const show = !asked && getCategoryPresets($(this)).length > 0;
-        $(this).find(".preset-hint").text(text).toggleClass("d-none", !show);
+        $(this).find(".preset-hint").text("Not used: reasons are off.").toggleClass("d-none", !show);
     });
 }
 
 $(document).on("input", ".category-presets input[name=presetLabel]", function () {
     updatePresetCount($(this).closest(".span-category"));
-});
-
-$(document).on("change", "#annotateReason, #annotation-field-reason", function () {
-    updatePresetHints();
 });
 
 

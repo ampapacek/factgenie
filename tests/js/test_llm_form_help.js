@@ -9,7 +9,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['buildDefaultPrompt',
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: 'Categories:\n{error_list}\nEnd' };
     w.document.body.innerHTML = `
-      <input type="checkbox" id="annotation-field-reason" checked>
+      <input type="checkbox" id="annotateReason" checked>
       <div id="annotation-span-categories"></div>
       <textarea id="prompt-template"></textarea>
       <textarea id="system-message"></textarea>
@@ -118,12 +118,20 @@ function press(key) {
         assertEqual(lines[8], 'End', 'end of the template');
     });
 
-    test('without reasons the prompt has no codes, and the placeholder follows the checkbox', () => {
-        $("#annotation-field-reason").prop('checked', false).trigger('change');
+    test('without reasons the prompt has no codes (a loaded config with presets and reasons off)', () => {
+        $("#annotateReason").prop('checked', false);
         assertEqual(window.buildDefaultPrompt(), 'Categories:\n0: Plain (no presets)\n1: Coded (with presets)\nEnd', 'prompt');
-        assertEqual(placeholder(), window.buildDefaultPrompt(), 'placeholder');
-        $("#annotation-field-reason").prop('checked', true).trigger('change');
-        assertEqual(placeholder().includes('   - A [group g]'), true, 'placeholder with codes');
+        $("#annotateReason").prop('checked', true);
+        assertEqual(window.buildDefaultPrompt().includes('   - A [group g]'), true, 'prompt with codes');
+    });
+
+    test('the placeholder follows the reason checkbox', () => {
+        $("#annotation-span-categories").empty();
+        addCategory('Coded', 'with presets', { reason_presets: [{ label: 'A' }] });
+        $("#annotateReason").prop('checked', true).trigger('change');
+        assertEqual(placeholder().includes('   - A'), true, 'codes while reasons are asked');
+        $("#annotateReason").prop('checked', false).trigger('change');
+        assertEqual(placeholder(), 'Categories:\n0: Coded (with presets)\nEnd', 'no codes after unticking');
     });
 
     test('loading a config updates the placeholder and sets the textareas by value', () => {

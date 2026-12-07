@@ -458,8 +458,8 @@ function gatherConfig() {
 
         // Add annotation field checkboxes to extra arguments for llm_eval mode
         if (window.mode == "llm_eval") {
-            // Add with_reason and with_occurence_index from checkboxes
-            config.extraArguments.with_reason = $("#annotation-field-reason").is(":checked");
+            // with_reason and with_occurence_index come from their checkboxes
+            config.extraArguments.with_reason = $("#annotateReason").is(":checked");
             config.extraArguments.with_occurence_index = $("#annotation-field-occurrence").is(":checked");
 
             config.annotationSpanCategories = getAnnotationSpanCategories();
@@ -529,7 +529,7 @@ const PRESET_CODES_PROMPT = 'Each annotation may also contain a field "reason_pr
 // The judges are asked for preset codes when reasons are asked and some category
 // has reason presets (the same rule as campaign_config.llm_asks_presets).
 function llmAsksPresets(categories) {
-    return $("#annotation-field-reason").is(":checked") &&
+    return reasonsAsked() &&
         categories.some((category) => Array.isArray(category.reason_presets) && category.reason_presets.length > 0);
 }
 
@@ -594,7 +594,7 @@ function initPromptHelp() {
         new MutationObserver(updatePromptPlaceholder).observe(container, { childList: true, subtree: true });
         $(container).on("input", updatePromptPlaceholder);
     }
-    $("#annotation-field-reason").on("change", updatePromptPlaceholder);
+    $("#annotateReason").on("change", updatePromptPlaceholder);
     $("#prompt-template").on("keydown", function (event) {
         if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
         const prompt = buildDefaultPrompt();
@@ -983,8 +983,9 @@ function updateLLMMetricConfig() {
 
         // Reset annotation field checkboxes to default values for llm_eval mode
         if (mode == "llm_eval") {
-            $("#annotation-field-reason").prop("checked", true);  // Default: checked
+            $("#annotateReason").prop("checked", true);  // Default: checked
             $("#annotation-field-occurrence").prop("checked", false);  // Default: unchecked
+            updateReasonControls();
         }
         return;
     }
@@ -1034,7 +1035,7 @@ function fillLLMForm(cfg, partial) {
         // Handle special annotation field checkboxes for llm_eval mode
         if (mode == "llm_eval" && (key === "with_reason" || key === "with_occurence_index")) {
             if (key === "with_reason") {
-                $("#annotation-field-reason").prop("checked", value);
+                $("#annotateReason").prop("checked", value);
                 withReasonSet = true;
             } else if (key === "with_occurence_index") {
                 $("#annotation-field-occurrence").prop("checked", value);
@@ -1058,7 +1059,7 @@ function fillLLMForm(cfg, partial) {
     // Set default values for annotation field checkboxes if they weren't explicitly set
     if (mode == "llm_eval" && !partial) {
         if (!withReasonSet) {
-            $("#annotation-field-reason").prop("checked", true);  // Default: checked
+            $("#annotateReason").prop("checked", true);  // Default: checked
         }
         if (!withOccurrenceSet) {
             $("#annotation-field-occurrence").prop("checked", false);  // Default: unchecked
@@ -1085,7 +1086,7 @@ function fillLLMForm(cfg, partial) {
         $("#start-with").val(start_with);
     }
 
-    updatePresetHints();  // the reason checkbox may have changed without its change event
+    updateReasonControls();  // the reason checkbox may have changed without its change event
     updatePromptPlaceholder();
     scheduleOpenRouterValidation();
 }

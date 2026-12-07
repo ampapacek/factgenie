@@ -133,66 +133,16 @@
               </div>
 
               {% if mode == 'llm_eval' %}
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-code"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Annotation JSON</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Configure which fields should be included in the JSON schema for
-                      annotations.
-                      <strong>Important:</strong> Your prompt template must clearly describe the purpose and format of
-                      each enabled field.
-                    </small>
-                  </div>
+              <div class="form-group mt-1 mb-3">
+                <div class="form-check">
+                  <input type="checkbox" class="form-check-input" id="annotation-field-occurrence"
+                    name="annotation-field-occurrence">
+                  <label class="form-check-label" for="annotation-field-occurrence">Ask for the occurrence index</label>
                 </div>
-                <div class="form-group mt-1 w-100">
-                  <div class="row">
-                    <div class="col-6">
-                      <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="annotation-field-text"
-                          name="annotation-field-text" disabled checked>
-                        <label class="form-check-label" for="annotation-field-text">
-                          <code>text</code>
-                          <i class="fa fa-question-circle opacity-25 ms-1" data-bs-toggle="tooltip"
-                            title="The content of the annotated text span (case-insensitive, mandatory)"></i>
-                        </label>
-                      </div>
-                      <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="annotation-field-type"
-                          name="annotation-field-type" disabled checked>
-                        <label class="form-check-label" for="annotation-field-type">
-                          <code>annotation_type</code>
-                          <i class="fa fa-question-circle opacity-25 ms-1" data-bs-toggle="tooltip"
-                            title="Annotation category index (0-indexed, mandatory)"></i>
-                        </label>
-                      </div>
-                    </div>
-                    <div class="col-6">
-                      <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="annotation-field-reason"
-                          name="annotation-field-reason" checked>
-                        <label class="form-check-label" for="annotation-field-reason">
-                          <code>reason</code>
-                          <i class="fa fa-question-circle opacity-25 ms-1" data-bs-toggle="tooltip"
-                            title="Explanation for the annotation. If included, your prompt needs to instruct the model to provide the explanation in this field."></i>
-                        </label>
-                      </div>
-                      <div class="form-text text-muted small ms-4 mb-1">
-                        <code>reason_presets</code> is asked with the reason when a category has reason presets
-                        (set under each span category).
-                      </div>
-                      <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="annotation-field-occurrence"
-                          name="annotation-field-occurrence">
-                        <label class="form-check-label" for="annotation-field-occurrence">
-                          <code>occurence_index</code>
-                          <i class="fa fa-question-circle opacity-25 ms-1" data-bs-toggle="tooltip"
-                            title="0-based index for disambiguating between multiple occurrences of the same text. Useful when the same text appears multiple times. If included, your prompt needs to explain field and the indexing system."></i>
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <small class="form-text text-muted d-block ms-4">The model gives an <code>occurence_index</code> with
+                  each annotation: 0-based index for disambiguating between multiple occurrences of the same text.
+                  Useful when the same text appears multiple times. If included, your prompt needs to explain the
+                  field and the indexing system.</small>
               </div>
               {% endif %}
 

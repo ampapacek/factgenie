@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+// Tests of the new-campaign forms on the rendered pages, through the markup
+// and the handlers the pages bind: the reason checkbox and the presets switch,
+// the preset editor, the preset list, the models, the Advanced settings and
+// the prompt warnings.
+// Usage: through pytest (tests/test_form_pages_js.py), which renders the pages;
+// by hand: node tests/js/test_form_page.js <page dir>
+const { runner, assertEqual } = require('./lib/env');
+const { tick } = require('./lib/page');
+const form = require('./lib/form');
+const { selectPreset } = form;
+
+const PAGES = process.argv[2];
+const { test, finish } = runner();
+
+// every page opened, to check for script errors at the end
+const opened = [];
+async function openPage(dir, name) {
+    const w = await form.openPage(dir, name);
+    opened.push([name, w]);
+    return w;
+}
+
+const hidden = (elem) => elem.hasClass('d-none') || elem.css('display') === 'none';
+// whether `a` comes before `b` in the page
+const before = (a, b) => Boolean(a[0].compareDocumentPosition(b[0]) & 4);  // Node.DOCUMENT_POSITION_FOLLOWING
+
+function addCategory(w, name) {
+    const $ = w.$;
+    $('#annotation-span-categories').nextAll().find('button').filter((i, b) => $(b).text() === '+').first()[0].click();
+    $('#annotation-span-categories .span-category').last().find("input[name='annotationSpanCategoryName']").val(name).trigger('input');
+}
+
+(async () => {
+    // --- Reason checkbox and presets switch (both forms) ---
+    for (const page of ['llm_eval', 'crowdsourcing']) {
+        const w = await openPage(PAGES, page);
+        const $ = w.$;
+        const box = () => $('#annotateReason');
+        const switchBox = () => $('#reasonPresetsSwitchBox');
+
+        test(`${page}: "Ask for a reason" sits below the categories, the switch next to it`, () => {
+            assertEqual($('#annotateReason').length, 1, 'one checkbox');
+            assertEqual($('label[for=annotateReason]').text().trim(), 'Ask for a reason', 'label');
+            assertEqual(before($('#annotation-span-categories'), box()), true, 'below the categories');
+            assertEqual(before(box(), $('#reasonPresetsSwitch')), true, 'switch after it');
+            assertEqual($('#annotation-field-reason').length, 0, 'no old reason field');
+            assertEqual(page === 'llm_eval' ? $('#annotation-field-text, #annotation-field-type').length : 0, 0, 'no mandatory fields shown');
+        });
+
+        test(`${page}: the default, and the switch shows only while reasons are asked`, () => {
+            assertEqual(box().is(':checked'), page === 'llm_eval', 'default');
+            if (page === 'crowdsourcing') {
+                assertEqual(hidden(switchBox()), true, 'hidden while off');
+                box()[0].click();
+            }
+            assertEqual(hidden(switchBox()), false, 'shown while ticked');
+            box()[0].click();
+            assertEqual(hidden(switchBox()), true, 'hidden once unticked');
+            box()[0].click();
+            assertEqual(hidden(switchBox()), false, 'shown again');
+        });
+
+        test(`${page}: unticking with presets asks; cancel keeps everything, OK removes the presets`, () => {
+            addCategory(w, 'First');
+            addCategory(w, 'Second');
+            $('#reasonPresetsSwitch')[0].click();
+            $('.span-category').each(function () {
+                $(this).find('.preset-toggle')[0].click();
+                $(this).find('.category-presets button').filter((i, b) => $(b).text() === '+')[0].click();
+                $(this).find('[name=presetLabel]').last().val('Minor').trigger('input');
+            });
+            let question = null;
+            w.confirm = (text) => { question = text; return false; };
+            box()[0].click();
+            assertEqual(question, 'Remove the reason presets of 2 categories?', 'question');
+            assertEqual([box().is(':checked'), $('#reasonPresetsSwitch').is(':checked')], [true, true], 'still ticked');
+            assertEqual(w.getAnnotationSpanCategories().map(c => (c.reason_presets || []).length), [1, 1], 'presets kept');
+            w.confirm = () => true;
+            box()[0].click();
+            assertEqual([box().is(':checked'), $('#reasonPresetsSwitch').is(':checked'), hidden(switchBox())], [false, false, true], 'unticked, switch off and hidden');
+            assertEqual(w.getAnnotationSpanCategories().map(c => 'reason_presets' in c), [false, false], 'presets removed');
+            w.confirm = () => true;
+        });
+    }
+
+    {
+        const w = await openPage(PAGES, 'llm_eval');
+        const $ = w.$;
+        test('llm_eval: a config fills the checkbox and the switch; [None] resets them', () => {
+            selectPreset(w, 'llm', 'plain.yaml');
+            assertEqual([$('#annotateReason').is(':checked'), hidden($('#reasonPresetsSwitchBox'))], [false, true], 'reasons off');
+            selectPreset(w, 'llm', 'full.yaml');
+            assertEqual([$('#annotateReason').is(':checked'), $('#reasonPresetsSwitch').is(':checked'), hidden($('#reasonPresetsSwitchBox'))], [true, true, false], 'reasons and presets on');
+            selectPreset(w, 'llm', '[None]');
+            assertEqual([$('#annotateReason').is(':checked'), $('#reasonPresetsSwitch').is(':checked'), hidden($('#reasonPresetsSwitchBox'))], [true, false, false], 'reset');
+        });
+
+        test('llm_eval: a loaded config with presets and reasons off shows the switch and the presets', () => {
+            selectPreset(w, 'llm', 'presets-no-reason.yaml');
+            assertEqual([$('#annotateReason').is(':checked'), $('#reasonPresetsSwitch').is(':checked'), hidden($('#reasonPresetsSwitchBox'))], [false, true, false], 'switch shown');
+            const category = $('.span-category').first();
+            assertEqual(hidden(category.find('.preset-line')), false, 'presets line shown');
+            assertEqual([hidden(category.find('.preset-hint')), category.find('.preset-hint').text()], [false, 'Not used: reasons are off.'], 'note');
+            assertEqual(w.gatherConfig().annotationSpanCategories[0].reason_presets, [{ label: 'Minor' }], 'presets sent');
+        });
+
+        test('llm_eval: the reason checkbox is sent as with_reason', () => {
+            selectPreset(w, 'llm', 'plain.yaml');
+            assertEqual(w.gatherConfig().extraArguments.with_reason, false, 'off');
+            $('#annotateReason')[0].click();
+            assertEqual(w.gatherConfig().extraArguments.with_reason, true, 'on');
+        });
+    }
+
+    {
+        const w = await openPage(PAGES, 'crowdsourcing');
+        const $ = w.$;
+        test('crowdsourcing: a config fills the checkbox, sent as annotateReason', () => {
+            selectPreset(w, 'human', 'human.yaml');
+            assertEqual([$('#annotateReason').is(':checked'), hidden($('#reasonPresetsSwitchBox'))], [true, false], 'filled');
+            assertEqual(w.gatherConfig().annotateReason, true, 'sent');
+        });
+    }
+
+    await openPage(PAGES, 'llm_gen');
+    await tick();
+    test('no script errors on the pages, also in the inline handlers', () => {
+        assertEqual(opened.map(([name, w]) => [name, w.__errors]).filter(([, errors]) => errors.length > 0), [], 'errors');
+    });
+
+    finish();
+})();
