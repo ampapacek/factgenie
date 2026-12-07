@@ -17,12 +17,12 @@
             </div>
             <div class="modal-body">
                 <div class="alert alert-info" role="alert">
-                    <p>Here you can interactively create an example that will be appended to the prompt template:</p>
+                    <p>Here you can interactively create an example that will be added to the prompts (the annotations to the prompt template, the extra fields to the follow-up prompt):</p>
                     <ul>
                         <li>Insert the example <b>input data</b> and example <b>output</b> generated from the data.</li>
                         <li>Annotate <b>manually</b> the example output.</li>
                         <li id="example-intro-reasons">Add <b>reasons</b> for each annotation in the table below.</li>
-                        <li>Click on the <b>Paste example into prompt template</b> button.</li>
+                        <li>Click on the <b>Paste example into prompts</b> button.</li>
                     </ul>
                 </div>
                 <div id='output-content'>
@@ -127,7 +127,7 @@
                 <small class="text-muted me-2" id="example-paste-hint" style="display: none;">The text changed: press
                     Annotate! again.</small>
                 <button type="button" class="btn btn-primary d-none" id="example-paste" onclick="pasteExampleIntoPrompt();">Paste
-                    example into prompt template</button>
+                    example into prompts</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
             </div>
         </div>

@@ -193,6 +193,34 @@
               </div>
               {% endif %}
 
+              <div class="mt-4 mb-3 border-bottom pb-2" id="prompts-section">
+                <h6 class="mb-1">Prompts</h6>
+                {% if mode == 'llm_eval' %}
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="prefillPrompt();"
+                  title="Fill the prompt template from the categories and reset an edited follow-up prompt">Use
+                  default</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm ms-1" onclick="checkAndOpenModal()"
+                  title="Annotate an example and add it to the prompt template (and its extra fields to the follow-up prompt)">Add
+                  example to prompts</button>
+                {% endif %}
+              </div>
+
+              <div class="row g-3 mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-user"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">System message</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Role and rules for the model (optional).{% if mode == 'llm_eval' %} Picking a human
+                      annotation config as the preset puts its annotator instructions here.{% endif %}
+                    </small>
+                  </div>
+                </div>
+
+                <div class="form-group mt-1">
+                  <textarea class="form-control" id="system-message" name="system-message" rows="3"></textarea>
+                </div>
+              </div>
+
               <div class="row g-3 mb-3 align-items-center">
                 <div class="col-auto">
                   <i class="fa fa-align-left"></i>
@@ -209,13 +237,7 @@
                 <div class="form-group mt-1">
                   <textarea class="form-control" id="prompt-template" name="prompt-template" rows="8"></textarea>
                   {% if mode == 'llm_eval' %}
-                  <div class="mt-1">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="prefillPrompt();">Use
-                      default</button>
-                    <button type="button" class="btn btn-outline-secondary btn-sm ms-1" onclick="checkAndOpenModal()">Add
-                      example to template</button>
-                    <small class="form-text text-muted ms-2">Press Tab in the empty field to accept the grey text.</small>
-                  </div>
+                  <small class="form-text text-muted">Press Tab in the empty field to accept the grey text.</small>
                   <div id="prompt-warning" class="alert alert-warning small mt-2 mb-0 py-1" style="display: none;">
                     <span class="prompt-warning-text"></span>
                     <a href="#" class="prompt-up-to-date ms-1">The prompt is up to date</a>
@@ -233,7 +255,7 @@
                     <small class="form-text text-muted">
                       Prefilled by the server; you can edit it. You may use the placeholders
                       <code>{text}</code>, <code>{data}</code> and <code>{annotations}</code>.
-                      Leave it unchanged to use the default.
+                      Leave it unchanged to use the default; Use default above resets an edited one.
                     </small>
                   </div>
                 </div>
@@ -247,22 +269,6 @@
                 </div>
               </div>
               {% endif %}
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-user"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">System message</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Role and rules for the model (optional).{% if mode == 'llm_eval' %} Picking a human
-                      annotation config as the preset puts its annotator instructions here.{% endif %}
-                    </small>
-                  </div>
-                </div>
-
-                <div class="form-group mt-1">
-                  <textarea class="form-control" id="system-message" name="system-message" rows="3"></textarea>
-                </div>
-              </div>
 
               <div class="row g-3 mb-3 align-items-center">
                 <div class="col-auto">
@@ -320,7 +326,7 @@
               <div class="mt-4 mb-2">
                 <a class="text-decoration-none" id="advanced-settings-toggle" data-bs-toggle="collapse"
                   href="#advanced-settings" role="button" aria-expanded="false" aria-controls="advanced-settings">
-                  <i class="fa fa-cog"></i> Advanced settings
+                  <i class="fa fa-chevron-right advanced-chevron" aria-hidden="true"></i> <i class="fa fa-cog"></i> Advanced settings
                 </a>
               </div>
               <div class="collapse" id="advanced-settings">
