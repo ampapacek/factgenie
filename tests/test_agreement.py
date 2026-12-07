@@ -179,3 +179,12 @@ def test_by_pair_slider_colour_follows_r(tables_of, monkeypatch):
     assert q["shade"][a][b] == 1.0 and q["shade"][a][c] < 0  # opposite ranking: red
     assert q["counts"][b][d] == 3 and q["shade"][b][d] == pytest.approx(agreement.FEW_SHARED_WEIGHT)
     assert matrix["few_shared"] == agreement.FEW_SHARED
+
+
+def test_gamma_available_does_not_import_the_gamma_package():
+    import subprocess
+    import sys
+
+    code = "import sys; from factgenie import agreement; agreement.gamma_available(); print('pygamma_agreement' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip().splitlines()[-1] == "False"

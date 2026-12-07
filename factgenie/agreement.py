@@ -12,6 +12,7 @@ Spans: F1 from `iaa/f1.py` (same category and any category, and per category). G
 page makes when the tab is opened. Sliders: mean absolute difference and Pearson correlation per slider.
 """
 
+import importlib.util
 import itertools
 import logging
 import math
@@ -46,12 +47,9 @@ NO_SHARED_SELECTED = "no_shared_selected"  # the selected raters share no output
 
 
 def gamma_available():
-    try:
-        import pyannote.core  # noqa: F401
-        import pygamma_agreement  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    """Whether the gamma packages are installed. Only looks them up: importing `pygamma_agreement` takes seconds, so
+    `iaa/gamma.py` does it when gamma is computed."""
+    return all(importlib.util.find_spec(name) is not None for name in ("pyannote.core", "pygamma_agreement"))
 
 
 # By pair: a slider correlation over fewer shared values than this is shown in a lighter colour
