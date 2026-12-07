@@ -406,6 +406,14 @@ class TextListPromptTests(unittest.TestCase):
         self.assertNotIn("CODE-IMP", prompt)
         self.assertNotIn("Describe the missing fact", prompt)
 
+    def test_json_example_has_choices_only_when_a_list_has_them(self):
+        with_choices = extra_fields.followup_prompt(list_config())
+        self.assertIn('"choices": {"Important": "value", "Where": "value"}', with_choices)
+        self.assertNotIn("Choice label", with_choices)
+        plain = extra_fields.followup_prompt(list_config(PLAIN_LIST))
+        self.assertIn('"text_lists": {"List label": [{"text": "item text"}]}', plain)
+        self.assertNotIn("choices", plain.split("Rules:")[0])
+
     def test_prompt_without_lists_is_unchanged(self):
         config = make_extra_config()
         self.assertEqual(
