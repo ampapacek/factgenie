@@ -206,3 +206,17 @@ def test_gamma_is_computed_once_for_the_same_annotations(tables_of, monkeypatch)
     agreement.gamma_scores(changed, CATEGORIES)
     assert len(calls) == 2
     agreement._gamma_cache.clear()
+
+
+def test_a_failed_gamma_is_not_a_zero(tables_of, monkeypatch):
+    pa = pytest.importorskip("pygamma_agreement")
+    agreement._gamma_cache.clear()
+
+    def raises(self, *args, **kwargs):
+        raise RuntimeError("alignment failed")
+
+    monkeypatch.setattr(pa.Continuum, "compute_gamma", raises)
+    tables = tables_of([record(0, "a", [0, 1]), record(0, "b", [0, 1])])
+    (pair,) = agreement.gamma_scores(tables, CATEGORIES)["pairs"]
+    assert pair["gamma"] is None and pair["failed"] is True
+    agreement._gamma_cache.clear()

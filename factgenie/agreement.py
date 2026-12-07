@@ -139,9 +139,10 @@ def _f1(spans, a, b, example_list, match_mode, categories):
 
 
 def _gamma(spans, a, b, example_list):
-    """The mean gamma over the shared outputs where both raters marked spans, or None."""
+    """`(gamma, failed)`: the mean gamma over the shared outputs where both raters marked spans, or None; `failed` is
+    True when it is None because the computation raised, not because there was no such output."""
     if spans.empty:
-        return None
+        return None, False
     result = gamma.compute_gamma_scores(
         span_index=spans,
         annotator_groups=[(a, 0), (b, 0)],
@@ -154,7 +155,9 @@ def _gamma(spans, a, b, example_list):
         progress=False,
     )
     scores = [s for s in result.get("gamma_scores", []) if s is not None and not math.isnan(s)]
-    return round(float(np.mean(scores)), 3) if scores else None
+    if not scores:
+        return None, bool(result.get("failed_count"))
+    return round(float(np.mean(scores)), 3), False
 
 
 def _span_agreement(tables, categories, pairs):
@@ -411,7 +414,8 @@ def _gamma_key(spans, pairs):
 def gamma_scores(tables, categories, selected_keys=None):
     """Gamma of the span agreement: `{"average": {"value", "pairs"}, "pairs": [{"a", "b", "gamma"}]}`, or None when
     the packages are missing or there is nothing to compare. A pair's gamma is the mean over the shared outputs where
-    both marked spans (as `iaa/gamma.py` computes it); None when there is no such output. It takes seconds, so the
+    both marked spans (as `iaa/gamma.py` computes it); None when there is no such output, or when the computation
+    raised (`failed` is True then, the page says so instead of showing a number). It takes seconds, so the
     last `GAMMA_CACHE_SIZE` results are kept in the process; the caller may change the returned dict."""
     if not gamma_available():
         return None
@@ -426,8 +430,8 @@ def gamma_scores(tables, categories, selected_keys=None):
             return copy.deepcopy(_gamma_cache[key])
     rows = []
     for a, b, shared in pairs:
-        value = _gamma(_pair_spans(spans, a, b, shared), a, b, pd.DataFrame(shared, columns=UNIT))
-        rows.append({"a": a, "b": b, "gamma": value})
+        value, failed = _gamma(_pair_spans(spans, a, b, shared), a, b, pd.DataFrame(shared, columns=UNIT))
+        rows.append({"a": a, "b": b, "gamma": value, "failed": failed})
     result = {"average": _summary(r["gamma"] for r in rows), "pairs": rows}
     with _gamma_cache_lock:
         _gamma_cache[key] = copy.deepcopy(result)
