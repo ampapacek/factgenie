@@ -1424,11 +1424,21 @@ def export_outputs():
 
 @app.route("/files/<path:filename>", methods=["GET", "POST"])
 def download_file(filename):
-    # serving external files for datasets: the first path segment is the dataset, with the same visibility rule
+    # serving external files for datasets (`/files/<dataset>/<split>/...`, the assets of HTML examples): a
+    # logged-out viewer gets the files of a visible dataset and of a dataset an annotation campaign uses, because
+    # annotators are logged out and their pages show these files
     dataset_id = filename.split("/", 1)[0]
     viewer = access.viewer(app, request)
     if not access.can_see_dataset(viewer, utils.load_dataset_config().get(dataset_id, {})):
-        return "This file is not available.", 404
+        index = workflows.generate_campaign_index(app, force_reload=False)
+        used = {
+            d
+            for campaign in index.values()
+            if campaign.metadata.get("mode") == CampaignMode.CROWDSOURCING
+            for d in workflows.campaign_dataset_ids(campaign)
+        }
+        if dataset_id not in used:
+            return "This file is not available.", 404
     return send_from_directory(INPUT_DIR, filename)
 
 

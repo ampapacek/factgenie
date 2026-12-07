@@ -87,6 +87,20 @@ def test_files_of_a_visible_dataset_are_open(files_setup):
     assert files_setup.get("/files/open/a.txt").get_data(as_text=True) == "open"
 
 
+def test_files_of_a_hidden_dataset_used_by_a_human_campaign_are_open(files_setup, monkeypatch):
+    import factgenie.workflows as workflows
+
+    human = FakeCampaign()
+    llm = FakeCampaign()
+    llm.metadata = {**FakeCampaign.metadata, "mode": "llm_eval"}
+    monkeypatch.setattr(workflows, "generate_campaign_index", lambda app, force_reload=True: {"h": human, "l": llm})
+    monkeypatch.setattr(
+        workflows, "campaign_dataset_ids", lambda campaign: ["secret"] if campaign is human else ["unlisted"]
+    )
+    assert files_setup.get("/files/secret/a.txt").get_data(as_text=True) == "secret"
+    assert files_setup.get("/files/unlisted/a.txt").status_code == 404
+
+
 @pytest.mark.parametrize("dataset", ["secret", "unlisted"])
 def test_files_of_hidden_or_unknown_dataset_need_login(files_setup, dataset):
     assert files_setup.get(f"/files/{dataset}/a.txt").status_code == 404
