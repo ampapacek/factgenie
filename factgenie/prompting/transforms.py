@@ -669,6 +669,8 @@ class ParseAnnotations(Transform):
                         overlapping = other_annotation
                         break
                 if overlapping is not None:
+                    other_start = overlapping["start"]
+                    other_end = other_start + len(overlapping["text"])
                     logger.warning(
                         f"❌ Span OVERLAP: {matched_text} ({match.start}:{match.end}) overlaps with {overlapping['text']} ({other_start}:{other_end})"
                     )
