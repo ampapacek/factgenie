@@ -60,6 +60,12 @@ def test_overlapping_span_is_listed_when_overlap_is_off():
     assert parse(answer(("two three", 0), ("three four", 0)), overlap_allowed=True)[1] == []
 
 
+def test_exact_duplicate_is_dropped_even_when_overlap_is_allowed():
+    spans, problems = parse(answer(("two", 0), ("two", 0), ("two", 1)), overlap_allowed=True)
+    assert [(s["text"], s["type"]) for s in spans] == [("two", 0), ("two", 1)]
+    assert problems == ["duplicate span 'two' dropped"]
+
+
 def test_unknown_category_is_listed():
     spans, problems = parse(answer(("two", 5)))
     assert spans == []

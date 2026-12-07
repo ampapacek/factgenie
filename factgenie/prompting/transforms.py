@@ -714,6 +714,14 @@ class ParseAnnotations(Transform):
                 logger.warning(f"❌ Span EMPTY.")
                 continue
 
+            if any(
+                (other["start"], other["text"], other["type"]) == (start_pos, matched_text, annotation_d["type"])
+                for other in annotation_list
+            ):
+                logger.warning(f"❌ Span DUPLICATE: {matched_text} ({match.start}:{match.end})")
+                span_problems.append(f"duplicate span '{matched_text}' dropped")
+                continue
+
             if "reason_presets" in annotation_d:
                 category = self.annotation_span_categories[annotation_d["type"]]
                 kept, problems = campaign_config.clean_llm_codes(category, annotation_d["reason_presets"])
