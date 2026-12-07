@@ -22,6 +22,12 @@ const total_examples = annotation_set.length;
 
 var examples_cached = {};
 
+// batch mode: work found in the browser backup of this batch (see annotation-backup.js)
+var restoredBackup = null;
+// the backup is written only once the examples are on the page, so an empty page never replaces it
+var backupReady = false;
+const backupEnabled = !perExampleSaveMode && !is_preview;
+
 // a width remembered for this campaign wins over the campaign's start width
 var splitInstance = PanelDivider.create('#centerpanel', '#rightpanel', {
     sizes: sizes,
@@ -306,7 +312,12 @@ function loadAnnotations() {
                 addPageLink(annotation_idx);
                 if (annotation_set[annotation_idx].saved === true) {
                     markPageLinkSaved(annotation_idx);
+                } else if (restoredBackup?.completed.includes(parseInt(annotation_idx))) {
+                    $(`#page-link-${annotation_idx}`).removeClass("bg-incomplete").addClass("bg-complete");
                 }
+            }
+            if (restoredBackup && $(".bg-incomplete").length == 0) {
+                $("#submit-annotations-btn").show();
             }
 
             let first = perExampleSaveMode ? perExample.next(unsavedExamples(), -1) : 0;
@@ -319,8 +330,15 @@ function loadAnnotations() {
                 }
                 first = 0;
             }
+            if (restoredBackup) {
+                first = restoredBackup.current_idx;
+            }
             current_example_idx = first;
             goToAnnotation(first);
+            backupReady = true;
+            if (restoredBackup) {
+                showRestoredNote();
+            }
 
             $("#hideOverlayBtn").attr("disabled", false);
             $("#hideOverlayBtn").html("View the annotation page");
@@ -367,6 +385,7 @@ function markAnnotationAsComplete() {
 
     $('#page-link-' + current_example_idx).removeClass("bg-incomplete");
     $('#page-link-' + current_example_idx).addClass("bg-complete");
+    saveAnnotationsToLocalStorage();
 
     // if all the examples are annotated, post the annotations
     if ($(".bg-incomplete").length == 0) {
@@ -700,28 +719,59 @@ function initPerExampleControls() {
     }
 }
 
-function saveAnnotationsToLocalStorage() {
-    try {
-        const backupData = {
-            timestamp: new Date().toISOString(),
-            campaign_id: metadata.id,
-            annotator_id: annotator_id,
-            annotation_set: annotation_set,
-            metadata: {
-                total_examples: total_examples
-            }
-        };
+const backupKey = annotationBackup.key(metadata.id, annotator_id);
 
-        localStorage.setItem('factgenie_annotation_backup', JSON.stringify(backupData));
-        console.log('Annotations saved to local storage');
+// Batch mode only: per-example saving keeps the work on the server, and the preview saves nothing.
+function saveAnnotationsToLocalStorage() {
+    if (!backupEnabled || !backupReady) {
+        return;
+    }
+    try {
+        if (examples_cached[current_example_idx]) {
+            saveCurrentAnnotations(current_example_idx);
+        }
+        const completed = [];
+        $(".bg-complete").each(function () {
+            completed.push(parseInt(this.id.replace("page-link-", "")));
+        });
+        const backupData = annotationBackup.build(metadata.id, annotator_id, annotation_set, completed, current_example_idx);
+        localStorage.setItem(backupKey, JSON.stringify(backupData));
     } catch (error) {
         console.error('Failed to save annotations to local storage:', error);
     }
 }
 
+var backupTimer = null;
+// after a change on the page (spans, answers); waits for a pause so typing is not slowed down
+function saveAnnotationsToLocalStorageSoon() {
+    clearTimeout(backupTimer);
+    backupTimer = setTimeout(saveAnnotationsToLocalStorage, 1000);
+}
+
+// Put the browser backup of this batch back into the examples (before they are shown).
+function restoreAnnotationsFromLocalStorage() {
+    if (!backupEnabled) {
+        return;
+    }
+    restoredBackup = annotationBackup.restore(
+        annotationBackup.read(localStorage, backupKey), metadata.id, annotator_id, annotation_set
+    );
+}
+
+function showRestoredNote() {
+    const note = $('<div>', { class: "alert alert-info alert-dismissible small py-2 px-3 shadow", role: "alert",
+        style: "position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 1050; margin: 0;" })
+        .text("Your unsaved work was restored.")
+        .append($('<button>', { type: "button", class: "btn-close py-2", "aria-label": "Close" }).click(() => note.remove()));
+    $("body").append(note);
+    setTimeout(() => note.fadeOut(400, () => note.remove()), 8000);
+}
+
 function clearAnnotationsFromLocalStorage() {
     try {
-        localStorage.removeItem('factgenie_annotation_backup');
+        clearTimeout(backupTimer);
+        backupReady = false;
+        localStorage.removeItem(backupKey);
         console.log('Local storage backup cleared');
     } catch (error) {
         console.error('Failed to clear local storage:', error);
@@ -847,11 +897,17 @@ $('.btn-check').on('change', function () {
 $(document).ready(function () {
     applyInstructionPreference();
     initPerExampleControls();
+    restoreAnnotationsFromLocalStorage();
     loadAnnotations();
     $("#total-examples").html(total_examples - 1);
     enableTooltips();
 
-    // Auto-save to local storage every 30 seconds while annotating
+    // Changes of the page are saved to local storage after a short pause, and every 30 seconds as a fallback
+    for (const event of ["annotationAdded", "annotationRemoved", "annotationUndone"]) {
+        spanAnnotator.addEventListener(event, saveAnnotationsToLocalStorageSoon);
+    }
+    $("#checkbox-annotation-box").on("input change click", saveAnnotationsToLocalStorageSoon);
+
     setInterval(function () {
         if (annotation_set && annotation_set.length > 0) {
             saveAnnotationsToLocalStorage();
@@ -860,6 +916,7 @@ $(document).ready(function () {
 });
 
 window.onbeforeunload = function () {
+    saveAnnotationsToLocalStorage();
     if (perExampleSaveMode) {
         // ask only when something would be lost: an unsaved example with content, or a saved one changed since
         if (annotation_set[current_example_idx] && examples_cached[current_example_idx]) {
