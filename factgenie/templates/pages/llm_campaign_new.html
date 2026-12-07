@@ -100,243 +100,7 @@
             <div class="rounded-box mt-4">
               {% if mode == 'llm_eval' %}
               {% include 'include/annotation_span_categories.html' %}
-              <div class="col-auto mt-3 mb-3">
-                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="prefillPrompt();">✨
-                  Pre-fill prompt template</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="checkAndOpenModal()">📝
-                  Add example to template</button>
-              </div>
-              {% endif %}
 
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-comments"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Prompting strategy</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted"> The prompting strategy
-                      controls how the prompt will be used to obtain the output. Use <code>parse_raw</code> when
-                      structured output cannot be enforced for the model. Use <code>sentence_split</code> to prompt the
-                      model separately for each sentence. Usually, you can keep the <code>default</code> strategy.
-                    </small>
-                  </div>
-                </div>
-                <div class="form-group mt-1">
-                  <select class="form-select" id="prompt-strat" name="prompt-strat">
-                    {% for prompt_strat in prompt_strats %}
-                    <option value="{{ prompt_strat }}">{{ prompt_strat }}</option>
-                    {% endfor %}
-                  </select>
-                </div>
-              </div>
-
-              {% if mode == 'llm_eval' %}
-              <div class="form-group mt-1 mb-3">
-                <div class="form-check">
-                  <input type="checkbox" class="form-check-input" id="annotation-field-occurrence"
-                    name="annotation-field-occurrence">
-                  <label class="form-check-label" for="annotation-field-occurrence">Ask for the occurrence index</label>
-                </div>
-                <small class="form-text text-muted d-block ms-4">The model gives an <code>occurence_index</code> with
-                  each annotation: 0-based index for disambiguating between multiple occurrences of the same text.
-                  Useful when the same text appears multiple times. If included, your prompt needs to explain the
-                  field and the indexing system.</small>
-              </div>
-              {% endif %}
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-align-left"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Prompt template</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Prompt for the model. See the instructions for configuring the
-                      prompt at <a
-                        href="https://github.com/ufal/factgenie/wiki/LLM-Annotations#-configuring-the-prompt">factgenie
-                        wiki</a>.
-                    </small>
-                  </div>
-                </div>
-
-                <div class="form-group mt-1">
-                  <textarea class="form-control" id="prompt-template" name="prompt-template" rows="8"></textarea>
-                  {% if mode == 'llm_eval' %}
-                  <div class="mt-1">
-                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="prefillPrompt();">Use
-                      default</button>
-                    <small class="form-text text-muted ms-2">Press Tab in the empty field to accept the grey text.</small>
-                  </div>
-                  {% endif %}
-                </div>
-              </div>
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-user"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">System message</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Role and rules for the model (optional). Picking a human annotation config as the preset
-                      puts its annotator instructions here.
-                    </small>
-                  </div>
-                </div>
-
-                <div class="form-group mt-1">
-                  <textarea class="form-control" id="system-message" name="system-message" rows="3"></textarea>
-                </div>
-              </div>
-
-              {% if mode == 'llm_gen' %}
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-play"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Start with</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">The model will need to start the generated text with this
-                      string (optional).
-                    </small>
-                  </div>
-                </div>
-
-                <div class="form-group mt-1">
-                  <textarea class="form-control" id="start-with" name="start-with" rows="1"></textarea>
-                </div>
-              </div>
-              {% endif %}
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-code"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">API provider</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Select one of the available providers (or add your own class to
-                      <code>factgenie/prompting/api.py</code>). Do not forget to add the relevant API keys in the <a
-                        href="/app_config">app settings</a> or in the <code>factgenie/config/config.yml</code> file.
-                      OpenRouter uses <code>OPENROUTER_API_KEY</code> from the environment or config file.
-                    </small>
-                  </div>
-                </div>
-                <div class="form-group mt-1">
-                  <select class="form-select" id="api-provider" name="api-provider">
-                    {% for model_api in model_apis %}
-                    <option value="{{ model_api }}">{{ model_api }}</option>
-                    {% endfor %}
-                  </select>
-                </div>
-              </div>
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-link"></i>
-                  <span style=" margin-left: 10px; margin-right: 10px;">Local API URL (base)</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">For local services, this is the API URL, e.g.
-                      <code>http://my-server.com:11434</code>. The parameter is ignored for external APIs.
-                    </small>
-                  </div>
-
-                </div>
-                <div class="form-group mt-1">
-                  <textarea class="form-control" id="api-url" name="api-url" rows="1"></textarea>
-                </div>
-              </div>
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-cube"></i>
-                  {% if mode == 'llm_eval' %}
-                  <span style="margin-left: 5px; margin-right: 10px;">Models</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">The identifiers of the models you are querying, one per field.
-                      Each model is a separate annotator: it annotates every output with the same prompt and
-                      settings.
-                    </small>
-                  </div>
-                  {% else %}
-                  <span style="margin-left: 5px; margin-right: 10px;">Model</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">The identifier of the model you are querying.
-                    </small>
-                  </div>
-                  {% endif %}
-                </div>
-                <div class="form-group mt-1">
-                  {% if mode == 'llm_eval' %}
-                  <div id="model-names"></div>
-                  <button type="button" class="btn btn-outline-secondary btn-sm mt-1 d-none" id="add-model"
-                    onclick="addModelField();">Add another</button>
-                  {% else %}
-                  <textarea class="form-control" id="model-name" name="model-name" rows="1"></textarea>
-                  {% endif %}
-                  <small id="model-names-status" class="form-text text-danger d-none mt-1"></small>
-                  <small id="openrouter-model-status" class="form-text text-muted d-none mt-1"></small>
-                </div>
-              </div>
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-cogs"></i>
-                  <span style="margin-left: 10px; margin-right: 10px;">Model arguments</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">API arguments to be passed to the model. Internally, we use
-                      <code>ast.literal_eval()</code> for determining the argument type. Use floating point
-                      format (e.g. 0.0) for the numbers that should be interpreted as floats.
-                    </small>
-                  </div>
-                </div>
-                <div id="model-arguments">
-                </div>
-                <div class="col-auto mt-1">
-                  <button type="button" class="btn btn-outline-secondary btn-sm"
-                    onclick="addModelArgument();">+</button>
-                </div>
-              </div>
-
-              <div class="row g-3 mb-3 align-items-center">
-                <div class="col-auto">
-                  <i class="fa fa-list-ul"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Extra arguments</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Any other parameters used by the metric.
-                    </small>
-                  </div>
-                </div>
-
-                <div id="extra-arguments">
-                </div>
-                <div class="col-auto mt-1">
-                  <button type="button" class="btn btn-outline-secondary btn-sm"
-                    onclick="addExtraArgument();">+</button>
-                </div>
-              </div>
-
-              {% if mode == 'llm_eval' %}
-              <div class="form-group mt-4 mb-3">
-                <i class="fa fa-text-width"></i>
-                <label style="margin-left: 5px; margin-right: 10px;" for="annotationGranularity">Annotation
-                  granularity</label>
-                <div class="mb-2">
-                  <small class="form-text text-muted">Whether the model should annotate at word or character level.
-                    Word-level
-                    enforces word boundaries during annotation matching.</small>
-                </div>
-                <select class="form-select" id="annotationGranularity" name="annotationGranularity">
-                  <option value="words">Words</option>
-                  <option value="chars">Characters</option>
-                </select>
-              </div>
-              <div class="form-group mt-4 mb-3">
-                <i class="fa fa-crosshairs"></i>
-                <label style="margin-left: 5px; margin-right: 10px;" for="spanMatching">Span matching</label>
-                <div class="mb-2">
-                  <small class="form-text text-muted">How the model's quoted span is found in the text. Exact: the
-                    same text, ignoring case. Normalized: also ignores diacritics, punctuation and extra spaces. Fuzzy:
-                    also allows a few typos in long quotes. Each mode tries the stricter ones first.</small>
-                </div>
-                <select class="form-select" id="spanMatching" name="spanMatching">
-                  <option value="exact">Exact</option>
-                  <option value="normalized">Normalized</option>
-                  <option value="fuzzy">Fuzzy</option>
-                </select>
-              </div>
               <div class="form-group mt-4 mb-3">
                 <i class="fa fa-flag-checkered"></i>
                 <label style="margin-left: 5px; margin-right: 10px;" for="annotationOverlapAllowed">Allow overlapping
@@ -427,7 +191,36 @@
                   <button type="button" class="btn btn-outline-secondary btn-sm" onclick="addTextList();">+</button>
                 </div>
               </div>
+              {% endif %}
 
+              <div class="row g-3 mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-align-left"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Prompt template</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Prompt for the model. See the instructions for configuring the
+                      prompt at <a
+                        href="https://github.com/ufal/factgenie/wiki/LLM-Annotations#-configuring-the-prompt">factgenie
+                        wiki</a>.
+                    </small>
+                  </div>
+                </div>
+
+                <div class="form-group mt-1">
+                  <textarea class="form-control" id="prompt-template" name="prompt-template" rows="8"></textarea>
+                  {% if mode == 'llm_eval' %}
+                  <div class="mt-1">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="prefillPrompt();">Use
+                      default</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm ms-1" onclick="checkAndOpenModal()">Add
+                      example to template</button>
+                    <small class="form-text text-muted ms-2">Press Tab in the empty field to accept the grey text.</small>
+                  </div>
+                  {% endif %}
+                </div>
+              </div>
+
+              {% if mode == 'llm_eval' %}
               <div class="row mt-4 mb-3 align-items-center" id="extra-fields-prompt-editor" style="display: none;">
                 <div class="col-auto">
                   <i class="fa fa-commenting-o"></i>
@@ -449,6 +242,216 @@
                 </div>
               </div>
               {% endif %}
+
+              <div class="row g-3 mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-user"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">System message</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Role and rules for the model (optional).{% if mode == 'llm_eval' %} Picking a human
+                      annotation config as the preset puts its annotator instructions here.{% endif %}
+                    </small>
+                  </div>
+                </div>
+
+                <div class="form-group mt-1">
+                  <textarea class="form-control" id="system-message" name="system-message" rows="3"></textarea>
+                </div>
+              </div>
+
+              <div class="row g-3 mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-code"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">API provider</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Select one of the available providers (or add your own class to
+                      <code>factgenie/prompting/api.py</code>). Do not forget to add the relevant API keys in the <a
+                        href="/app_config">app settings</a> or in the <code>factgenie/config/config.yml</code> file.
+                      OpenRouter uses <code>OPENROUTER_API_KEY</code> from the environment or config file.
+                    </small>
+                  </div>
+                </div>
+                <div class="form-group mt-1">
+                  <select class="form-select" id="api-provider" name="api-provider">
+                    {% for model_api in model_apis %}
+                    <option value="{{ model_api }}">{{ model_api }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <div class="row g-3 mb-3 align-items-center">
+                <div class="col-auto">
+                  <i class="fa fa-cube"></i>
+                  {% if mode == 'llm_eval' %}
+                  <span style="margin-left: 5px; margin-right: 10px;">Models</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">The identifiers of the models you are querying, one per field.
+                      Each model is a separate annotator: it annotates every output with the same prompt and
+                      settings.
+                    </small>
+                  </div>
+                  {% else %}
+                  <span style="margin-left: 5px; margin-right: 10px;">Model</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">The identifier of the model you are querying.
+                    </small>
+                  </div>
+                  {% endif %}
+                </div>
+                <div class="form-group mt-1">
+                  {% if mode == 'llm_eval' %}
+                  <div id="model-names"></div>
+                  <button type="button" class="btn btn-outline-secondary btn-sm mt-1 d-none" id="add-model"
+                    onclick="addModelField();">Add another</button>
+                  {% else %}
+                  <textarea class="form-control" id="model-name" name="model-name" rows="1"></textarea>
+                  {% endif %}
+                  <small id="model-names-status" class="form-text text-danger d-none mt-1"></small>
+                  <small id="openrouter-model-status" class="form-text text-muted d-none mt-1"></small>
+                </div>
+              </div>
+
+              <div class="mt-4 mb-2">
+                <a class="text-decoration-none" id="advanced-settings-toggle" data-bs-toggle="collapse"
+                  href="#advanced-settings" role="button" aria-expanded="false" aria-controls="advanced-settings">
+                  <i class="fa fa-cog"></i> Advanced settings
+                </a>
+              </div>
+              <div class="collapse" id="advanced-settings">
+                <div class="row g-3 mb-3 align-items-center">
+                  <div class="col-auto">
+                    <i class="fa fa-comments"></i>
+                    <span style="margin-left: 5px; margin-right: 10px;">Prompting strategy</span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted"> The prompting strategy
+                        controls how the prompt will be used to obtain the output. Use <code>parse_raw</code> when
+                        structured output cannot be enforced for the model. Use <code>sentence_split</code> to prompt the
+                        model separately for each sentence. Usually, you can keep the <code>default</code> strategy.
+                      </small>
+                    </div>
+                  </div>
+                  <div class="form-group mt-1">
+                    <select class="form-select" id="prompt-strat" name="prompt-strat">
+                      {% for prompt_strat in prompt_strats %}
+                      <option value="{{ prompt_strat }}">{{ prompt_strat }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+
+                {% if mode == 'llm_eval' %}
+                <div class="form-group mt-4 mb-3">
+                  <i class="fa fa-text-width"></i>
+                  <label style="margin-left: 5px; margin-right: 10px;" for="annotationGranularity">Annotation
+                    granularity</label>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Whether the model should annotate at word or character level.
+                      Word-level
+                      enforces word boundaries during annotation matching.</small>
+                  </div>
+                  <select class="form-select" id="annotationGranularity" name="annotationGranularity">
+                    <option value="words">Words</option>
+                    <option value="chars">Characters</option>
+                  </select>
+                </div>
+                <div class="form-group mt-4 mb-3">
+                  <i class="fa fa-crosshairs"></i>
+                  <label style="margin-left: 5px; margin-right: 10px;" for="spanMatching">Span matching</label>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">How the model's quoted span is found in the text. Exact: the
+                      same text, ignoring case. Normalized: also ignores diacritics, punctuation and extra spaces. Fuzzy:
+                      also allows a few typos in long quotes. Each mode tries the stricter ones first.</small>
+                  </div>
+                  <select class="form-select" id="spanMatching" name="spanMatching">
+                    <option value="exact">Exact</option>
+                    <option value="normalized">Normalized</option>
+                    <option value="fuzzy">Fuzzy</option>
+                  </select>
+                </div>
+                <div class="form-group mt-4 mb-3">
+                  <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="annotation-field-occurrence"
+                      name="annotation-field-occurrence">
+                    <label class="form-check-label" for="annotation-field-occurrence">Ask for the occurrence index</label>
+                  </div>
+                  <small class="form-text text-muted d-block ms-4">The model gives an <code>occurence_index</code> with
+                    each annotation: 0-based index for disambiguating between multiple occurrences of the same text.
+                    Useful when the same text appears multiple times. If included, your prompt needs to explain the
+                    field and the indexing system.</small>
+                </div>
+                {% endif %}
+
+                <div class="row g-3 mb-3 mt-1 align-items-center">
+                  <div class="col-auto">
+                    <i class="fa fa-link"></i>
+                    <span style=" margin-left: 10px; margin-right: 10px;">Local API URL (base)</span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted">For local services, this is the API URL, e.g.
+                        <code>http://my-server.com:11434</code>. The parameter is ignored for external APIs.
+                      </small>
+                    </div>
+                  </div>
+                  <div class="form-group mt-1">
+                    <textarea class="form-control" id="api-url" name="api-url" rows="1"></textarea>
+                  </div>
+                </div>
+
+                <div class="row g-3 mb-3 align-items-center">
+                  <div class="col-auto">
+                    <i class="fa fa-cogs"></i>
+                    <span style="margin-left: 10px; margin-right: 10px;">Model arguments</span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted">API arguments to be passed to the model. Internally, we use
+                        <code>ast.literal_eval()</code> for determining the argument type. Use floating point
+                        format (e.g. 0.0) for the numbers that should be interpreted as floats.
+                      </small>
+                    </div>
+                  </div>
+                  <div id="model-arguments">
+                  </div>
+                  <div class="col-auto mt-1">
+                    <button type="button" class="btn btn-outline-secondary btn-sm"
+                      onclick="addModelArgument();">+</button>
+                  </div>
+                </div>
+
+                <div class="row g-3 mb-3 align-items-center">
+                  <div class="col-auto">
+                    <i class="fa fa-list-ul"></i>
+                    <span style="margin-left: 5px; margin-right: 10px;">Extra arguments</span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted">Any other parameters used by the metric.
+                      </small>
+                    </div>
+                  </div>
+
+                  <div id="extra-arguments">
+                  </div>
+                  <div class="col-auto mt-1">
+                    <button type="button" class="btn btn-outline-secondary btn-sm"
+                      onclick="addExtraArgument();">+</button>
+                  </div>
+                </div>
+
+                {% if mode == 'llm_gen' %}
+                <div class="row g-3 mb-3 align-items-center">
+                  <div class="col-auto">
+                    <i class="fa fa-play"></i>
+                    <span style="margin-left: 5px; margin-right: 10px;">Start with</span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted">The model will need to start the generated text with this
+                        string (optional).
+                      </small>
+                    </div>
+                  </div>
+
+                  <div class="form-group mt-1">
+                    <textarea class="form-control" id="start-with" name="start-with" rows="1"></textarea>
+                  </div>
+                </div>
+                {% endif %}
+              </div>
 
             </div>
             <div style="text-align: center;">

@@ -243,6 +243,77 @@ function addCategory(w, name) {
         });
     }
 
+    // --- Advanced settings and the order of the Config tab ---
+    {
+        const w = await openPage(PAGES, 'llm_eval');
+        const $ = w.$;
+        const advanced = () => $('#advanced-settings');
+        const inAdvanced = (selector) => advanced().find(selector).length === 1;
+
+        test('llm_eval: the Config tab reads top to bottom in the order of filling it in', () => {
+            const order = ['#llmConfig', '#annotation-span-categories', '#annotateReason', '#reasonPresetsSwitch', '#annotationOverlapAllowed',
+                '#flags', '#options', '#sliders', '#textFields', '#textLists', '#prompt-template', '#extra-fields-prompt-template',
+                '#system-message', '#api-provider', '#model-names', '#advanced-settings'];
+            const wrong = order.slice(1).filter((selector, i) => !before($(order[i]), $(selector)));
+            assertEqual(wrong, [], 'out of order');
+            assertEqual(before($('.alert').filter((i, a) => $(a).text().includes('follow-up message')), $('#flags')), true, 'extra fields alert above the flags');
+            const buttons = $('#prompt-template').parent().find('button').map((i, b) => $(b).text().replace(/\s+/g, ' ').trim()).get();
+            assertEqual(buttons, ['Use default', 'Add example to template'], 'buttons under the prompt');
+            assertEqual($('button').filter((i, b) => $(b).text().includes('Pre-fill prompt template')).length, 0, 'no Pre-fill button');
+        });
+
+        test('llm_eval: Advanced settings is closed and holds the rarely used settings', () => {
+            assertEqual(advanced().hasClass('collapse') && !advanced().hasClass('show'), true, 'closed');
+            assertEqual($('#advanced-settings-toggle').text().trim(), 'Advanced settings', 'toggle');
+            assertEqual(['#prompt-strat', '#annotationGranularity', '#spanMatching', '#annotation-field-occurrence', '#api-url', '#model-arguments', '#extra-arguments'].filter(sel => !inAdvanced(sel)), [], 'inside');
+            assertEqual(['#system-message', '#api-provider', '#model-names', '#annotationOverlapAllowed'].filter(sel => inAdvanced(sel)), [], 'outside');
+            assertEqual($('label[for=annotation-field-occurrence]').text().trim(), 'Ask for the occurrence index', 'occurrence label');
+        });
+
+        test('llm_eval: a config with default advanced settings leaves the block closed', () => {
+            selectPreset(w, 'llm', 'plain.yaml');
+            selectPreset(w, 'human', 'human.yaml');
+            assertEqual(advanced().hasClass('show'), false, 'closed');
+        });
+
+        test('llm_eval: a config with a non-default advanced setting opens it, and it stays open', () => {
+            selectPreset(w, 'llm', 'full.yaml');
+            assertEqual([advanced().hasClass('show'), $('#advanced-settings-toggle').attr('aria-expanded')], [true, 'true'], 'opened');
+            selectPreset(w, 'llm', 'plain.yaml');
+            assertEqual(advanced().hasClass('show'), true, 'still open');
+            selectPreset(w, 'llm', '[None]');
+            assertEqual(advanced().hasClass('show'), true, 'still open after a reset');
+        });
+
+        test('llm_eval: each non-default advanced setting counts, the defaults do not', () => {
+            const used = (cfg) => w.advancedSettingsUsed(cfg);
+            const defaults = { prompt_strat: 'default', annotation_granularity: 'words', span_matching: 'exact', api_url: '', model_args: {}, extra_args: { with_reason: true, with_occurence_index: false }, start_with: '' };
+            assertEqual(used(defaults), false, 'defaults');
+            assertEqual(used({}), false, 'nothing set');
+            const cases = [{ prompt_strat: 'sentence_split' }, { annotation_granularity: 'chars' }, { span_matching: 'fuzzy' },
+                { extra_args: { with_occurence_index: true } }, { api_url: 'http://x' }, { model_args: { seed: 1 } },
+                { extra_args: { with_reason: true, remove_suffix: '"' } }, { start_with: 'Sure' }];
+            assertEqual(cases.filter(c => !used({ ...defaults, ...c })), [], 'each counts');
+        });
+    }
+
+    {
+        const w = await openPage(PAGES, 'llm_gen');
+        const $ = w.$;
+        test('llm_gen: the fields keep their order, the rare ones in Advanced settings', () => {
+            const order = ['#llmConfig', '#prompt-template', '#system-message', '#api-provider', '#model-name', '#advanced-settings'];
+            assertEqual(order.slice(1).filter((selector, i) => !before($(order[i]), $(selector))), [], 'out of order');
+            assertEqual(['#prompt-strat', '#api-url', '#model-arguments', '#extra-arguments', '#start-with'].filter(sel => $('#advanced-settings').find(sel).length !== 1), [], 'inside');
+            assertEqual(['#annotateReason', '#annotation-span-categories', '#flags'].filter(sel => $(sel).length > 0), [], 'no LLM eval fields');
+        });
+
+        test('llm_gen: a config with Start with opens Advanced settings', () => {
+            assertEqual($('#advanced-settings').hasClass('show'), false, 'closed');
+            selectPreset(w, 'llm', 'full.yaml');
+            assertEqual($('#advanced-settings').hasClass('show'), true, 'opened');
+        });
+    }
+
     await openPage(PAGES, 'llm_gen');
     await tick();
     test('no script errors on the pages, also in the inline handlers', () => {

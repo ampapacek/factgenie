@@ -15,6 +15,7 @@ window.bootstrap = {
     Modal: class { constructor(el) { this.el = el; } show() { $(this.el).addClass('show'); } hide() { $(this.el).removeClass('show'); } },
     Tooltip: class { constructor(el) { this.el = el; } },
     Tab: { getOrCreateInstance: () => ({ show() {} }) },
+    Collapse: { getOrCreateInstance: (el) => ({ show() { $(el).addClass('show'); $(\`[href="#\${el.id}"]\`).attr('aria-expanded', 'true'); } }) },
 };
 window.Huebee = class {
     constructor(element) { this.element = element; }

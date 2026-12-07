@@ -1171,6 +1171,28 @@ function fillLLMForm(cfg, partial) {
     updateReasonControls();  // the reason checkbox may have changed without its change event
     updatePromptPlaceholder();
     scheduleOpenRouterValidation();
+    if (advancedSettingsUsed(cfg)) openAdvancedSettings();
+}
+
+// Whether a config sets something of the Advanced settings block to other than its default.
+function advancedSettingsUsed(cfg) {
+    const filled = (value) => value !== undefined && value !== null && String(value).trim() !== "";
+    const extra = Object.keys(cfg.extra_args || {}).filter((key) => key !== "with_reason" && key !== "with_occurence_index");
+    return (filled(cfg.prompt_strat) && cfg.prompt_strat !== "default")
+        || (filled(cfg.annotation_granularity) && cfg.annotation_granularity !== "words")
+        || (filled(cfg.span_matching) && cfg.span_matching !== "exact")
+        || (cfg.extra_args || {}).with_occurence_index === true
+        || filled(cfg.api_url)
+        || Object.keys(cfg.model_args || {}).length > 0
+        || extra.length > 0
+        || filled(cfg.start_with);
+}
+
+// Opens the Advanced settings block; it never closes by itself.
+function openAdvancedSettings() {
+    const block = document.getElementById("advanced-settings");
+    if (!block || block.classList.contains("show")) return;
+    bootstrap.Collapse.getOrCreateInstance(block, { toggle: false }).show();
 }
 
 // A human annotation (crowdsourcing) config picked in the LLM evaluation form: the
