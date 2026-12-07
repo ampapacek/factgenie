@@ -491,7 +491,15 @@ def annotate(campaign_id):
 
     # only for preview purposes, batch index is otherwise randomly generated
     batch_idx = request.args.get("batch_idx", None)
+    if batch_idx is not None:
+        if not access.viewer(app, request).logged_in:
+            # a visitor gets the normal flow: the operator's preview is for a logged-in viewer only
+            batch_idx = None
+        elif not batch_idx.strip().isdigit():
+            return "The batch index must be a whole number.", 400
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None or campaign.metadata.get("mode") != CampaignMode.CROWDSOURCING:
+        return "This annotation campaign does not exist or is not open.", 404
 
     service = campaign.metadata["config"]["service"]
     service_ids = crowdsourcing.get_service_ids(service, request.args)
@@ -725,10 +733,14 @@ def browse_instructions():
 @app.route("/clear_campaign", methods=["POST"])
 @login_required
 def clear_campaign():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     campaign_id = data.get("campaignId")
+    if not campaign_id:
+        return utils.error("Missing campaignId."), 400
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error("Unknown campaign."), 404
 
     if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
         try:
@@ -746,11 +758,18 @@ def clear_campaign():
 @app.route("/clear_output", methods=["GET", "POST"])
 @login_required
 def clear_output():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     campaign_id = data.get("campaignId")
-    idx = int(data.get("idx"))
+    try:
+        idx = int(data.get("idx"))
+    except (TypeError, ValueError):
+        return utils.error("Missing or invalid idx."), 400
+    if not campaign_id:
+        return utils.error("Missing campaignId."), 400
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error("Unknown campaign."), 404
 
     if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
         try:
@@ -850,11 +869,15 @@ def crowdsourcing_new():
 @app.route("/delete_campaign", methods=["POST"])
 @login_required
 def delete_campaign():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     campaign_id = data.get("campaignId")
+    if not campaign_id:
+        return utils.error("Missing campaignId."), 400
 
-    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    if campaign is not None and campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id) if utils.is_plain_filename(campaign_id) else None
+    if campaign is None:
+        return utils.error("Unknown campaign."), 404
+    if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
         try:
             llm_runs.refuse_if_alive(campaign)
         except llm_runs.RunActive as e:
@@ -872,8 +895,10 @@ def delete_campaign():
 @app.route("/delete_dataset", methods=["POST"])
 @login_required
 def delete_dataset():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     dataset_id = data.get("datasetId")
+    if not utils.is_plain_filename(dataset_id):
+        return utils.error("Missing or invalid datasetId."), 400
     workflows.delete_dataset(app, dataset_id)
 
     return utils.success()
@@ -911,9 +936,12 @@ def download_dataset():
 
 
 @app.route("/duplicate_config", methods=["POST"])
+@login_required
 def duplicate_config():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filename = data.get("filename")
+    if not utils.is_plain_filename(filename):
+        return utils.error("Invalid file name."), 400
     mode_from = data.get("modeFrom")
     mode_to = data.get("modeTo")
     campaign_id = data.get("campaignId")
@@ -935,11 +963,16 @@ def duplicate_config():
 
 
 @app.route("/duplicate_eval", methods=["POST"])
+@login_required
 def duplicate_eval():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     mode = data.get("mode")
     campaign_id = data.get("campaignId")
-    new_campaign_id = slugify(data.get("newCampaignId"))
+    new_campaign_id = slugify(data.get("newCampaignId") or "")
+    if not utils.is_plain_filename(campaign_id) or not new_campaign_id:
+        return utils.error("Invalid campaign ID."), 400
+    if workflows.load_campaign(app, campaign_id=campaign_id) is None:
+        return utils.error("Unknown campaign."), 404
 
     ret = llm_campaign.duplicate_llm_campaign(app, mode, campaign_id, new_campaign_id)
 
@@ -976,7 +1009,10 @@ def example_for_viewer(viewer, example_data):
 def render_example():
     dataset_id = request.args.get("dataset")
     split = request.args.get("split")
-    example_idx = max(int(request.args.get("example_idx")), 0)
+    try:
+        example_idx = max(int(request.args.get("example_idx")), 0)
+    except (TypeError, ValueError):
+        return jsonify(success=False, error="Missing or invalid example_idx."), 400
     setup_id = request.args.get("setup_id", None)
 
     viewer = access.viewer(app, request)
@@ -1388,7 +1424,21 @@ def export_outputs():
 
 @app.route("/files/<path:filename>", methods=["GET", "POST"])
 def download_file(filename):
-    # serving external files for datasets
+    # serving external files for datasets (`/files/<dataset>/<split>/...`, the assets of HTML examples): a
+    # logged-out viewer gets the files of a visible dataset and of a dataset an annotation campaign uses, because
+    # annotators are logged out and their pages show these files
+    dataset_id = filename.split("/", 1)[0]
+    viewer = access.viewer(app, request)
+    if not access.can_see_dataset(viewer, utils.load_dataset_config().get(dataset_id, {})):
+        index = workflows.generate_campaign_index(app, force_reload=False)
+        used = {
+            d
+            for campaign in index.values()
+            if campaign.metadata.get("mode") == CampaignMode.CROWDSOURCING
+            for d in workflows.campaign_dataset_ids(campaign)
+        }
+        if dataset_id not in used:
+            return "This file is not available.", 404
     return send_from_directory(INPUT_DIR, filename)
 
 
@@ -1712,9 +1762,12 @@ def manage():
 
 
 @app.route("/save_config", methods=["POST"])
+@login_required
 def save_config():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filename = data.get("filename")
+    if not utils.is_plain_filename(filename):
+        return utils.error("Invalid file name."), 400
     config = data.get("config")
     mode = data.get("mode")
 
