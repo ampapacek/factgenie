@@ -5,6 +5,8 @@ class SpanAnnotator {
         this.annotationTypes = [];
         this.isSelecting = false;
         this.startSpan = null;
+        this.lastHoveredSpan = null;
+        this.selectionObjectId = null;
         this.throttledFindClosestSpan = this._throttle(
             (objectId, x, y) => this._findClosestSpan(objectId, x, y),
             100
@@ -453,6 +455,14 @@ class SpanAnnotator {
             }
             this.isSelecting = true;
             this.startSpan = this._findClosestSpan(objectId, e.clientX, e.clientY);
+            this.lastHoveredSpan = this.startSpan;
+            this.selectionObjectId = objectId;
+            // releasing the button outside the box (the drag went past its edge) still finishes the selection
+            $(document).off('mouseup.spanSelection').one('mouseup.spanSelection', () => {
+                if (this.isSelecting) {
+                    this._finishSelection(objectId, this.lastHoveredSpan);
+                }
+            });
         });
 
         $element.on('click', (e) => {
@@ -480,9 +490,10 @@ class SpanAnnotator {
                 }
                 return;
             }
-            if (this.isSelecting) {
+            if (this.isSelecting && this.selectionObjectId === objectId) {
                 const closestSpan = this.throttledFindClosestSpan(objectId, e.clientX, e.clientY);
                 if (closestSpan) {
+                    this.lastHoveredSpan = closestSpan;
                     this._updateHighlight(objectId, this.startSpan, closestSpan);
                 }
             } else if (this.currentType === -1 && !this.documents.get(objectId).readOnly) {
@@ -495,33 +506,13 @@ class SpanAnnotator {
 
 
         $element.on('mouseup', (e) => {
-            if (!this.isSelecting) return;
-            this.isSelecting = false;
-            const endSpan = this._findClosestSpan(objectId, e.clientX, e.clientY);
-
-            if (this.startSpan && endSpan) {
-                if (this.currentType === -1) {
-                    this._removeAnnotation(objectId, endSpan);
-                    return;
-                }
-                // a click (down and up on one atom) on a span edits its reason
-                const sameAtom = this.startSpan.attr('data-index') === endSpan.attr('data-index');
-                const edited = this.annotateReason && sameAtom ? this._spanToEdit(objectId, endSpan) : null;
-                if (edited) {
-                    this._renderAnnotations(objectId);
-                    this._openReasonDialog(objectId, edited, true);
-                } else {
-                    this._createAnnotation(objectId, this.startSpan, endSpan);
-                }
-            }
+            // a selection started in another document ends with the document-level handler
+            if (!this.isSelecting || this.selectionObjectId !== objectId) return;
+            this._finishSelection(objectId, this._findClosestSpan(objectId, e.clientX, e.clientY));
         });
 
-        // Handle mouse leaving the element
+        // Handle mouse leaving the element. A selection in progress goes on: it ends at the next mouseup anywhere.
         $element.on('mouseleave', () => {
-            if (this.isSelecting) {
-                this.isSelecting = false;
-                this._renderAnnotations(objectId);
-            }
             if (this.eraserPreviewActive) {
                 this._clearEraserPreview(objectId);
             }
@@ -530,6 +521,30 @@ class SpanAnnotator {
                 this.rightClickPreviewActive = false;
             }
         });
+    }
+
+    // The button was released: the selection from `startSpan` to `endSpan` becomes an annotation (or erases one).
+    _finishSelection(objectId, endSpan) {
+        this.isSelecting = false;
+        $(document).off('mouseup.spanSelection');
+
+        if (this.startSpan && endSpan) {
+            if (this.currentType === -1) {
+                this._removeAnnotation(objectId, endSpan);
+                return;
+            }
+            // a click (down and up on one atom) on a span edits its reason
+            const sameAtom = this.startSpan.attr('data-index') === endSpan.attr('data-index');
+            const edited = this.annotateReason && sameAtom ? this._spanToEdit(objectId, endSpan) : null;
+            if (edited) {
+                this._renderAnnotations(objectId);
+                this._openReasonDialog(objectId, edited, true);
+            } else {
+                this._createAnnotation(objectId, this.startSpan, endSpan);
+            }
+        } else {
+            this._renderAnnotations(objectId);
+        }
     }
 
     _previewEraserEffect(objectId, $span) {
