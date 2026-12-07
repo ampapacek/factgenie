@@ -110,20 +110,20 @@ class Campaign:
             self.metadata["config"] = campaign_config.complete(self.metadata["config"], self.metadata.get("mode"))
 
     def clear_all_outputs(self):
-        # remove files
-        for jsonl_file in glob.glob(os.path.join(self.dir, "files/*.jsonl")):
-            os.remove(jsonl_file)
-        # clearing is a reset: the redo queue and the revision log go too
-        for name in (redo.QUEUE, redo.LOG):
-            path = os.path.join(self.dir, *name.split("/"))
-            if os.path.exists(path):
-                os.remove(path)
+        # in one store transaction, so that a save of another server process does not interleave with the clear
+        with self.store().transaction() as tx:
+            # remove files
+            for jsonl_file in glob.glob(os.path.join(self.dir, "files/*.jsonl")):
+                os.remove(jsonl_file)
+            # clearing is a reset: the redo queue and the revision log go too
+            for name in (redo.QUEUE, redo.LOG):
+                tx.write_file(name, None)
 
-        self.db["status"] = ExampleStatus.FREE
-        self.db["annotator_id"] = ""
-        self.db["start"] = None
-        self.db["end"] = None
-        self.update_db(self.db)
+            tx.db["status"] = ExampleStatus.FREE
+            tx.db["annotator_id"] = ""
+            tx.db["start"] = None
+            tx.db["end"] = None
+        self.db = tx.db
 
         self.metadata["status"] = CampaignStatus.IDLE
         self.update_metadata()
@@ -172,14 +172,13 @@ class HumanCampaign(Campaign):
         )
 
     def check_idle_time(self):
-        # runs in the scheduler thread: take the app lock and reload the table, so that we do not overwrite
-        # what the request threads have written in the meantime
-        with self.lock:
-            self.load_db()
+        # runs in the scheduler thread: decide and free inside one store transaction (app lock and file lock), so
+        # that a row another thread or server process has finished in the meantime is not freed
+        with self.store().transaction() as tx:
             current_time = datetime.now()
             idle_indexes = []
 
-            for db_index, example in self.db.iterrows():
+            for db_index, example in tx.db.iterrows():
                 if (
                     example.status == ExampleStatus.ASSIGNED
                     and (current_time - datetime.fromtimestamp(example.start)).total_seconds()
@@ -189,10 +188,12 @@ class HumanCampaign(Campaign):
 
             for db_index in idle_indexes:
                 logger.info(
-                    f"Freeing example {self.db.loc[db_index, 'example_idx']} for {self.campaign_id} due to idle time"
+                    f"Freeing example {tx.db.loc[db_index, 'example_idx']} for {self.campaign_id} due to idle time"
                 )
             if idle_indexes:
+                # joins this transaction
                 self.clear_output_by_idx(idle_indexes)
+        self.db = tx.db
 
     def get_stats(self):
         batch_stats = pd.DataFrame(self.get_overview(), columns=["status"])
@@ -210,11 +211,6 @@ class HumanCampaign(Campaign):
             self.load_db()
             examples_for_batch = self.db[self.db["batch_idx"] == idx]
             self.clear_output_by_idx(list(examples_for_batch.index))
-
-    def clear_all_outputs(self):
-        with self.lock:
-            self.load_db()
-            super().clear_all_outputs()
 
     @staticmethod
     def _batch_status(statuses):

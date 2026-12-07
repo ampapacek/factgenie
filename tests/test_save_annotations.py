@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 from test_campaign_config import UPSTREAM_C
 
+import factgenie.annotation_store as annotation_store
 import factgenie.campaign as campaign_module
 import factgenie.crowdsourcing as crowdsourcing
 import factgenie.workflows as workflows
@@ -496,3 +497,97 @@ def test_text_lists_are_saved_in_a_batch(client, campaign):
         True,
         False,
     ]
+
+
+# -- several server processes: the store's file lock keeps them apart
+
+
+def hold_other_process_transaction(campaign, change):
+    """Open a store transaction the way another server process would (its own app lock, the same file lock),
+    apply `change(tx)` and keep the transaction open until the returned event is set."""
+    other_store = annotation_store.Store(campaign.path, lock=threading.Lock())
+    inside, release = threading.Event(), threading.Event()
+
+    def run():
+        with other_store.transaction() as tx:
+            change(tx)
+            inside.set()
+            release.wait(10)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert inside.wait(10)
+    return thread, release
+
+
+def run_while_held(campaign, change, action):
+    """Run `action` in a thread while another process holds a transaction, then let that one commit."""
+    other, release = hold_other_process_transaction(campaign, change)
+    result = {}
+    worker = threading.Thread(target=lambda: result.update(value=action()))
+    worker.start()
+    worker.join(0.5)  # without the file lock, the action is done by now
+    release.set()
+    other.join(10)
+    worker.join(10)
+    assert not worker.is_alive()
+    return result.get("value")
+
+
+def test_assignment_waits_for_a_transaction_of_another_process(campaign):
+    write_db(campaign.path, [(0, 0, "", ExampleStatus.FREE), (1, 1, "", ExampleStatus.FREE)])
+    campaign.metadata["config"]["batch_order"] = "sequential"
+
+    def other_assigns_batch_0(tx):
+        tx.db.loc[0, ["annotator_id", "status", "start"]] = ["other", ExampleStatus.ASSIGNED, 1700000000]
+
+    served = run_while_held(campaign, other_assigns_batch_0, lambda: batch_of(campaign, "me"))
+
+    # each batch has one owner, and the page served matches the table
+    assert [i["batch_idx"] for i in served] == [1]
+    rows = db(campaign)
+    assert list(rows["annotator_id"]) == ["other", "me"]
+    assert list(rows["status"]) == [ExampleStatus.ASSIGNED] * 2
+    assert list(campaign.db["annotator_id"]) == ["other", "me"]
+
+
+def test_assignment_does_not_undo_a_save_of_another_process(campaign):
+    def other_saves_bobs_batch(tx):
+        for i in (3, 4):
+            tx.db.loc[i, "end"] = 1700000100
+            tx.save(unit_of(tx.db.loc[i]), workflows_record(campaign, tx.db.loc[i]))
+
+    run_while_held(campaign, other_saves_bobs_batch, lambda: batch_of(campaign, "carol"))
+
+    rows = db(campaign)
+    assert list(rows["status"][3:5]) == [ExampleStatus.FINISHED] * 2
+    assert list(rows["annotator_id"][5:7]) == ["carol", "carol"]
+
+
+def test_idle_time_does_not_free_a_row_another_process_just_finished(campaign):
+    campaign.metadata["config"]["idle_time"] = 1
+
+    def other_saves_bobs_batch(tx):
+        for i in (3, 4):
+            tx.db.loc[i, "end"] = 1700000100
+            tx.save(unit_of(tx.db.loc[i]), workflows_record(campaign, tx.db.loc[i]))
+
+    run_while_held(campaign, other_saves_bobs_batch, campaign.check_idle_time)
+
+    rows = db(campaign)
+    # anna's idle rows are freed; bob's rows were saved in the meantime and stay finished with their records
+    assert list(rows["status"]) == [ExampleStatus.FREE] * 3 + [ExampleStatus.FINISHED] * 2 + [ExampleStatus.FREE] * 2
+    assert len(stored(campaign)) == 2
+
+
+def test_clearing_does_not_interleave_with_a_save_of_another_process(campaign):
+    def other_saves_bobs_batch(tx):
+        for i in (3, 4):
+            tx.db.loc[i, "end"] = 1700000100
+            tx.save(unit_of(tx.db.loc[i]), workflows_record(campaign, tx.db.loc[i]))
+
+    run_while_held(campaign, other_saves_bobs_batch, campaign.clear_all_outputs)
+
+    # the clear runs after the save: everything is free and no record is left
+    assert list(db(campaign)["status"]) == [ExampleStatus.FREE] * 7
+    assert stored(campaign) == []

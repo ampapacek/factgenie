@@ -485,11 +485,11 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None, show_saved_i
     batch only assigns the rows that are not finished, and only the annotator's own rows are sent, the finished
     ones with their records. `show_saved_items` serves the batch of the annotator's latest finished row, or the
     current batch when nothing is saved yet."""
-    # simple locking over the CSV file to prevent double writes
-    with app.db["lock"]:
-        # reload the table: another thread or process may have changed it
-        campaign.load_db()
-        db = campaign.db
+    # read, select, assign and write in one store transaction: it holds the app lock and the file lock that keeps
+    # out the other server processes, and loads db.csv fresh; the preview changes nothing, so nothing is written
+    store = campaign.store(lock=app.db["lock"])
+    with store.transaction() as tx:
+        db = tx.db
         annotator_id = service_ids["annotator_id"]
         per_example = is_per_example(campaign) and annotator_id != PREVIEW_STUDY_ID
 
@@ -532,16 +532,15 @@ def get_annotator_batch(app, campaign, service_ids, batch_idx=None, show_saved_i
             db.loc[assign_mask, "start"] = start
             db.loc[assign_mask, "annotator_id"] = annotator_id
 
-            campaign.update_db(db)
-
         per_example_of = None
         if per_example:
-            records = {unit: record for unit, record in campaign.store(lock=app.db["lock"]).records()}
+            records = {unit: record for unit, record in store.records()}
             categories = campaign.metadata["config"].get("annotation_span_categories") or []
             per_example_of = (annotator_id, records, categories)
         annotator_batch = get_examples_for_batch(db, batch_idx, per_example_of)
         logging.info(f"Releasing lock for {annotator_id}")
 
+    campaign.db = tx.db
     return annotator_batch
 
 

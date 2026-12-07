@@ -3,6 +3,7 @@ import threading
 import pandas as pd
 import pytest
 
+from factgenie.annotation_store import Store
 from factgenie.campaign import ExampleStatus
 from factgenie.crowdsourcing import PREVIEW_STUDY_ID, get_annotator_batch, select_batch
 
@@ -114,15 +115,14 @@ def test_nothing_free():
 
 
 class FakeCampaign:
-    def __init__(self, db, batch_order):
+    def __init__(self, db, batch_order, campaign_dir):
         self.db = db
+        self.dir = str(campaign_dir)
+        db.to_csv(campaign_dir / "db.csv", index=False)
         self.metadata = {"config": {"batch_order": batch_order}}
 
-    def load_db(self):
-        pass
-
-    def update_db(self, db):
-        self.db = db
+    def store(self, lock=None):
+        return Store(self.dir, lock)
 
 
 class FakeApp:
@@ -130,11 +130,12 @@ class FakeApp:
         self.db = {"lock": threading.Lock()}
 
 
-def test_get_annotator_batch_follows_the_configured_order():
-    campaign = FakeCampaign(make_db(), "sequential")
+def test_get_annotator_batch_follows_the_configured_order(tmp_path):
+    campaign = FakeCampaign(make_db(), "sequential", tmp_path)
     app = FakeApp()
     first = get_annotator_batch(app, campaign, {"annotator_id": "x"})
     assert {e["batch_idx"] for e in first} == {0}
     finish(campaign.db, 0, "x")
+    campaign.db.to_csv(tmp_path / "db.csv", index=False)
     second = get_annotator_batch(app, campaign, {"annotator_id": "x"})
     assert {e["batch_idx"] for e in second} == {1}

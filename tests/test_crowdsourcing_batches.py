@@ -100,16 +100,14 @@ def test_get_service_ids_normalizes(service, args, expected):
 
 
 class FakeCampaign:
-    def __init__(self, db):
+    def __init__(self, db, campaign_dir):
         self.db = db
-        self.updated = 0
+        self.dir = str(campaign_dir)
+        db.to_csv(campaign_dir / "db.csv", index=False)
         self.metadata = {"config": {"batch_order": "random"}}
 
-    def load_db(self):
-        pass
-
-    def update_db(self, db):
-        self.updated += 1
+    def store(self, lock=None):
+        return annotation_store.Store(self.dir, lock)
 
 
 class FakeApp:
@@ -126,7 +124,7 @@ def test_make_seed_is_a_32_bit_number():
     assert seed != crowdsourcing.make_seed(1700000000, {"annotator_id": "b"})
 
 
-def test_batch_selection_gets_a_real_seed(monkeypatch):
+def test_batch_selection_gets_a_real_seed(monkeypatch, tmp_path):
     seeds = []
 
     def fake_select_batch(db, seed, annotator_id, batch_order):
@@ -134,7 +132,7 @@ def test_batch_selection_gets_a_real_seed(monkeypatch):
         return 2
 
     monkeypatch.setattr(crowdsourcing, "select_batch", fake_select_batch)
-    campaign = FakeCampaign(make_two_group_db())
+    campaign = FakeCampaign(make_two_group_db(), tmp_path)
     batch = crowdsourcing.get_annotator_batch(FakeApp(), campaign, {"annotator_id": "c"})
     assert len(batch) == 1
     assert isinstance(seeds[0], int)
@@ -153,30 +151,15 @@ class RecordingLock:
         self.held = False
 
 
-class StopHere(Exception):
-    pass
-
-
-class ReloadRecorder(FakeCampaign):
-    """Records whether load_db ran while the lock was held, then stops the function under test."""
-
-    def __init__(self, db, lock):
-        super().__init__(db)
-        self.lock = lock
-        self.reloaded_inside_lock = None
-
-    def load_db(self):
-        self.reloaded_inside_lock = self.lock.held
-        raise StopHere
-
-
-def test_get_annotator_batch_reloads_inside_the_lock():
+def test_get_annotator_batch_loads_and_writes_inside_the_lock(monkeypatch, tmp_path):
     app = FakeApp()
     app.db["lock"] = RecordingLock()
-    campaign = ReloadRecorder(make_two_group_db(), app.db["lock"])
-    with pytest.raises(StopHere):
-        crowdsourcing.get_annotator_batch(app, campaign, {"annotator_id": "c"})
-    assert campaign.reloaded_inside_lock is True
+    campaign = FakeCampaign(make_two_group_db(), tmp_path)
+    events = record_store_io(monkeypatch, app.db["lock"])
+    batch = crowdsourcing.get_annotator_batch(app, campaign, {"annotator_id": "c"})
+    assert len(batch) == 1
+    assert events == [("load", True), ("write", True)]
+    assert list(campaign.db["annotator_id"]).count("c") == 1
 
 
 def test_save_annotations_loads_and_writes_inside_the_lock(monkeypatch, tmp_path):
@@ -199,20 +182,18 @@ def test_save_annotations_loads_and_writes_inside_the_lock(monkeypatch, tmp_path
     assert events == [("load", True), ("write", True)]
 
 
-def test_check_idle_time_reloads_inside_the_lock():
+def test_check_idle_time_decides_and_frees_inside_the_lock(monkeypatch, tmp_path):
     lock = RecordingLock()
-    campaign = object.__new__(HumanCampaign)
-    campaign.lock = lock
-    campaign.db = make_two_group_db()
+    campaign = make_clearing_campaign(lock, tmp_path)
+    campaign.campaign_id = "campaign"
     campaign.metadata = {"config": {"idle_time": 1}}
-    reloaded = []
-
-    def load_db():
-        reloaded.append(lock.held)
-
-    campaign.load_db = load_db
+    campaign.db.loc[2, ["annotator_id", "status", "start"]] = ["c", ExampleStatus.ASSIGNED, 1700000000]
+    campaign.db.to_csv(tmp_path / "db.csv", index=False)
+    events = record_store_io(monkeypatch, lock)
     campaign.check_idle_time()
-    assert reloaded == [True]
+    assert events == [("load", True), ("write", True)]
+    assert campaign.events == []
+    assert campaign.db.loc[2, "status"] == ExampleStatus.FREE
 
 
 def make_clearing_campaign(lock, tmp_path):
@@ -255,10 +236,13 @@ def record_store_io(monkeypatch, lock):
     return events
 
 
-def test_clear_all_outputs_reloads_and_writes_inside_the_lock(tmp_path):
-    campaign = make_clearing_campaign(RecordingLock(), tmp_path)
+def test_clear_all_outputs_loads_and_writes_inside_the_lock(tmp_path, monkeypatch):
+    lock = RecordingLock()
+    campaign = make_clearing_campaign(lock, tmp_path)
+    events = record_store_io(monkeypatch, lock)
     campaign.clear_all_outputs()
-    assert campaign.events == [("load", True), ("write", True)]
+    assert events == [("load", True), ("write", True)]
+    assert list(campaign.db["status"]) == [ExampleStatus.FREE] * 4
 
 
 def test_clear_output_reloads_and_writes_inside_the_lock(tmp_path, monkeypatch):
