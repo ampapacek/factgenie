@@ -295,7 +295,7 @@ function onAnnotationAdded(annotation) {
 
 // Function to handle deleting an annotation
 function onAnnotationDeleted(annotation) {
-    const annotationId = annotation.cid;
+    const annotationId = annotation.id;
 
     // Remove the annotation from the annotations array
     annotations = annotations.filter(a => a.id !== annotationId);
