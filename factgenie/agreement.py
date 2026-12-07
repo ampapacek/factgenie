@@ -12,10 +12,13 @@ Spans: F1 from `iaa/f1.py` (same category and any category, and per category). G
 page makes when the tab is opened. Sliders: mean absolute difference and Pearson correlation per slider.
 """
 
+import collections
+import copy
 import importlib.util
 import itertools
 import logging
 import math
+import threading
 
 import numpy as np
 import pandas as pd
@@ -392,18 +395,42 @@ def pair_groups(rows, group_of, groups, measures):
     return result
 
 
+GAMMA_CACHE_SIZE = 32
+_gamma_cache = collections.OrderedDict()
+_gamma_cache_lock = threading.Lock()
+
+
+def _gamma_key(spans, pairs):
+    """What the gamma result depends on: the spans and the pairs with their shared outputs. A changed annotation file
+    changes the spans, so the cached result is not used then."""
+    columns = UNIT + ["campaign_id", "annotation_start", "annotation_end", "annotation_type"]
+    digest = int(pd.util.hash_pandas_object(spans[columns].astype(str), index=False).sum()) if len(spans) else 0
+    return (digest, len(spans), tuple((a, b, tuple(map(tuple, shared))) for a, b, shared in pairs))
+
+
 def gamma_scores(tables, categories, selected_keys=None):
     """Gamma of the span agreement: `{"average": {"value", "pairs"}, "pairs": [{"a", "b", "gamma"}]}`, or None when
     the packages are missing or there is nothing to compare. A pair's gamma is the mean over the shared outputs where
-    both marked spans (as `iaa/gamma.py` computes it); None when there is no such output."""
+    both marked spans (as `iaa/gamma.py` computes it); None when there is no such output. It takes seconds, so the
+    last `GAMMA_CACHE_SIZE` results are kept in the process; the caller may change the returned dict."""
     if not gamma_available():
         return None
     reason, tables, pairs = _selected_pairs(tables, selected_keys)
     if reason:
         return None
     spans = _span_frame(tables, categories)
+    key = _gamma_key(spans, pairs)
+    with _gamma_cache_lock:
+        if key in _gamma_cache:
+            _gamma_cache.move_to_end(key)
+            return copy.deepcopy(_gamma_cache[key])
     rows = []
     for a, b, shared in pairs:
         value = _gamma(_pair_spans(spans, a, b, shared), a, b, pd.DataFrame(shared, columns=UNIT))
         rows.append({"a": a, "b": b, "gamma": value})
-    return {"average": _summary(r["gamma"] for r in rows), "pairs": rows}
+    result = {"average": _summary(r["gamma"] for r in rows), "pairs": rows}
+    with _gamma_cache_lock:
+        _gamma_cache[key] = copy.deepcopy(result)
+        while len(_gamma_cache) > GAMMA_CACHE_SIZE:
+            _gamma_cache.popitem(last=False)
+    return result
