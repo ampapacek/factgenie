@@ -685,6 +685,7 @@ function initPromptHelp() {
         }
     });
     $("#prompt-template").on("input", updatePromptWarning);
+    $("#annotationOverlapAllowed").on("change", updatePromptWarning);
     updatePromptPlaceholder();
     updatePromptWarning();
 }
@@ -736,6 +737,13 @@ function setPromptWarning(warning, text, withLink) {
     warning.toggle(text !== null);
 }
 
+// The prompt template asks for annotations that do not overlap while the form allows overlapping ones.
+function overlapWarning() {
+    if (!$("#annotationOverlapAllowed").is(":checked")) return null;
+    if (!/not overlap/i.test($("#prompt-template").val() || "")) return null;
+    return 'Overlapping annotations are allowed, but the prompt says they must not overlap. Edit that sentence in the prompt.';
+}
+
 function updatePromptWarning() {
     const warning = $("#prompt-warning");
     if (warning.length === 0) return;
@@ -745,13 +753,14 @@ function updatePromptWarning() {
         setPromptWarning(warning, now.length > 0 ? "The prompt is empty. Press Tab to accept the grey text or click Use default." : null, false);
         return;
     }
+    const overlap = overlapWarning();
     if (JSON.stringify(now) === JSON.stringify(promptWrittenFor)) {
-        setPromptWarning(warning, null);
+        setPromptWarning(warning, overlap, false);
         return;
     }
     const parts = listChanges(promptWrittenFor, now, true);
     setPromptWarning(warning, `The categories changed after this prompt was written${parts.length ? ": " + parts.join("; ") : ""}. `
-        + "Update the prompt or click Use default.", true);
+        + "Update the prompt or click Use default." + (overlap ? " " + overlap : ""), true);
 }
 
 // The prompt template fits the current categories.

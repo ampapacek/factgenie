@@ -4,7 +4,7 @@
 // Usage: node tests/js/test_campaign_form.js (after `npm ci` in tests/js)
 const { createWindow, runner, assertEqual } = require('./lib/env');
 
-const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'addModelField', 'removeModelField', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig'], (w) => {
+const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpanCategoryElem', 'createArgElem', 'updateLLMMetricConfig', 'selectedBaseConfig', 'fillLLMForm', 'modelNames', 'showRepeatedModels', 'addModelField', 'removeModelField', 'getExtraFieldsConfig', 'gatherConfig', 'registerSavedConfig', 'saveConfig', 'updatePromptWarning'], (w) => {
     // the scripts read these globals when they load
     w.mode = 'llm_eval';
     w.default_prompts = { llm_eval: '' };
@@ -16,7 +16,8 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['createAnnotationSpan
       <select id="api-provider"></select><div id="model-names"></div><button id="add-model" class="d-none"></button><small id="model-names-status" class="d-none"></small><select id="prompt-strat"><option value="default" selected>default</option></select>
       <textarea id="prompt-template"></textarea><textarea id="system-message"></textarea>
       <div id="model-arguments"></div><div id="extra-arguments"></div>
-      <input type="checkbox" id="annotateReason"><input type="checkbox" id="annotation-field-occurrence">
+      <input type="checkbox" id="annotateReason"><input type="checkbox" id="annotation-field-occurrence"><input type="checkbox" id="annotationOverlapAllowed">
+      <div id="prompt-warning"><span class="prompt-warning-text"></span><a class="prompt-up-to-date"></a></div>
       <div id="annotation-span-categories"></div><select id="annotationGranularity"></select>
       <select id="spanMatching"><option value="exact">exact</option><option value="normalized">normalized</option><option value="fuzzy">fuzzy</option></select>
       <div id="flags"></div><div id="options"></div><div id="sliders"></div><div id="textFields"></div><div id="textLists"></div>
@@ -163,6 +164,26 @@ test('an edited follow-up prompt warns about a list imported after it was writte
     pickHumanConfig();  // keeps the edited prompt
     assertEqual(warning().css('display') !== 'none', true, 'shown');
     assertEqual(warning().find('.prompt-warning-text').text(), 'The extra fields changed after this prompt was written: added "What is missing". Update the prompt or click Use default.', 'text');
+});
+
+test('a prompt that forbids overlap warns while overlapping annotations are allowed', () => {
+    const warning = $("#prompt-warning");
+    const text = () => warning.find('.prompt-warning-text').text();
+    const check = (overlap, prompt) => {
+        $("#annotationOverlapAllowed").prop('checked', overlap);
+        $("#prompt-template").val(prompt);
+        window.updatePromptWarning();
+    };
+    check(true, 'Make sure that the annotations are not overlapping.');
+    assertEqual(warning.css('display') !== 'none', true, 'shown');
+    assertEqual(text(), 'Overlapping annotations are allowed, but the prompt says they must not overlap. Edit that sentence in the prompt.', 'text');
+    check(false, 'Make sure that the annotations are not overlapping.');
+    assertEqual(warning.css('display'), 'none', 'hidden when overlap is not allowed');
+    check(true, 'Annotations may overlap.');
+    assertEqual(warning.css('display'), 'none', 'hidden when the prompt does not forbid it');
+    check(true, 'Do NOT overlap spans.');
+    assertEqual(warning.css('display') !== 'none', true, 'case-insensitive');
+    check(false, '');
 });
 
 test('an unedited prompt gives no warning', () => {
