@@ -73,6 +73,8 @@ class SequentialStrategy(PromptingStrategy):
     ANNOTATIONS = "annotations"
     # LLM evaluation: what was dropped of the preset codes a judge returned (record metadata)
     PRESETS_PROBLEMS = "reason_presets_problems"
+    # LLM evaluation: the spans dropped when parsing the answer and a response that could not be parsed (record metadata)
+    SPAN_PROBLEMS = "span_problems"
     OPTIONS = "options"
     THINKING_TRACE = "thinking_trace"
 

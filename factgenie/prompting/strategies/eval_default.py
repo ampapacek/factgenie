@@ -62,6 +62,7 @@ class StructuredAnnotationStrategy(SequentialStrategy):
                 annotation_granularity,
                 span_matching,
                 presets_problems,
+                SequentialStrategy.SPAN_PROBLEMS,
             ),
         ]
         sequence += extra_fields.steps(self.config, conversation, ANNOTATIONS_RAW)
@@ -69,6 +70,7 @@ class StructuredAnnotationStrategy(SequentialStrategy):
             t.Metadata(
                 fields=[PROMPT, THINKING_TRACE]
                 + ([presets_problems] if presets_problems else [])
+                + [SequentialStrategy.SPAN_PROBLEMS]
                 + extra_fields.metadata_fields(self.config)
             )
         )

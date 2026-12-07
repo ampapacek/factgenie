@@ -576,14 +576,19 @@ class ParseAnnotations(Transform):
         annotation_granularity: str = "words",
         span_matching: str = "exact",
         presets_problems_field: str | None = None,
+        span_problems_field: str | None = None,
     ):
         """
         presets_problems_field: when set, each example gets this field too: what was dropped of the preset codes the
         model returned (a list of strings, empty when nothing was).
+        span_problems_field: when set, each example gets this field too: the spans that were dropped (not found in
+        the output, overlapping, duplicate) and a response that could not be parsed (a list of strings, empty when
+        nothing was).
         """
         self.input_field = input_field
         self.output_field = output_field
         self.presets_problems_field = presets_problems_field
+        self.span_problems_field = span_problems_field
         self.span_matching = span_matching
         self.annotation_span_categories = annotation_span_categories
         self.annotation_overlap_allowed = annotation_overlap_allowed
@@ -596,7 +601,7 @@ class ParseAnnotations(Transform):
 
     @property
     def outputs_fields(self) -> list[str]:
-        return [self.output_field] + ([self.presets_problems_field] if self.presets_problems_field else [])
+        return [self.output_field] + [f for f in (self.presets_problems_field, self.span_problems_field) if f]
 
     def parse_annotations(self, c: dict, api: ModelAPI):
         """
@@ -612,8 +617,9 @@ class ParseAnnotations(Transform):
         return self._parse(c)[0]
 
     def _parse(self, c: dict):
-        """The validated annotations and the problems of their preset codes."""
+        """The validated annotations, the problems of their preset codes and the problems with the spans."""
         presets_problems = []
+        span_problems = []
 
         annotations_json = c[self.input_field]
         text = c["text"]
@@ -627,11 +633,13 @@ class ParseAnnotations(Transform):
                 logger.error(f"Model response does not follow the schema.")
                 parsed_json = json.loads(annotations_json)
                 logger.error(f"Model response: {parsed_json}")
+                span_problems.append("the response could not be parsed: it does not follow the schema")
             except json.JSONDecodeError:
                 logger.error(f"Model response is not a valid JSON.")
                 logger.error(f"Model response: {annotations_json}")
+                span_problems.append("the response could not be parsed: it is not valid JSON")
 
-            return [], presets_problems
+            return [], presets_problems, span_problems
 
         annotation_list = []
 
@@ -674,10 +682,15 @@ class ParseAnnotations(Transform):
                     logger.warning(
                         f"❌ Span OVERLAP: {matched_text} ({match.start}:{match.end}) overlaps with {overlapping['text']} ({other_start}:{other_end})"
                     )
+                    span_problems.append(
+                        f"span '{matched_text}' ({match.start}:{match.end}) overlaps '{overlapping['text']}' "
+                        f"({other_start}:{other_end}), dropped"
+                    )
                     continue
 
             if start_pos == -1:
                 logger.warning(f'❌ Span NOT FOUND: "{annotated_span}"')
+                span_problems.append(f"span '{annotated_span}' not found in the output")
                 continue
 
             annotation_d = annotation.model_dump()
@@ -694,6 +707,7 @@ class ParseAnnotations(Transform):
                 annotation_type_str = self.annotation_span_categories[annotation_d["type"]]["name"]
             except:
                 logger.error(f"Annotation type {annotation_d['type']} not found in the annotation_span_categories.")
+                span_problems.append(f"span '{matched_text}' has an unknown category {annotation_d['type']}, dropped")
                 continue
 
             if start_pos == 0 and len(matched_text) == 0:
@@ -718,14 +732,19 @@ class ParseAnnotations(Transform):
 
             annotation_list.append(annotation_d)
 
-        return annotation_list, presets_problems
+        return annotation_list, presets_problems, span_problems
 
     def _parse_fields(self, c: dict, api: ModelAPI) -> dict:
-        annotations, presets_problems = self._parse(c)
-        return {self.output_field: annotations, self.presets_problems_field: presets_problems}
+        annotations, presets_problems, span_problems = self._parse(c)
+        fields = {self.output_field: annotations}
+        if self.presets_problems_field:
+            fields[self.presets_problems_field] = presets_problems
+        if self.span_problems_field:
+            fields[self.span_problems_field] = span_problems
+        return fields
 
     def __call__(self, current: list[dict], api: ModelAPI) -> list[dict]:
-        if self.presets_problems_field:
+        if self.presets_problems_field or self.span_problems_field:
             return derive_and_upsert_fields(current, api, self._parse_fields)
         return derive_field(current, api, self.parse_annotations, self.output_field)
 
