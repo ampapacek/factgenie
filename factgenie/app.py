@@ -853,8 +853,10 @@ def delete_campaign():
     data = request.get_json()
     campaign_id = data.get("campaignId")
 
-    campaign = workflows.load_campaign(app, campaign_id=campaign_id)
-    if campaign is not None and campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
+    campaign = workflows.load_campaign(app, campaign_id=campaign_id) if utils.is_plain_filename(campaign_id) else None
+    if campaign is None:
+        return utils.error("Unknown campaign."), 404
+    if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
         try:
             llm_runs.refuse_if_alive(campaign)
         except llm_runs.RunActive as e:
@@ -874,6 +876,8 @@ def delete_campaign():
 def delete_dataset():
     data = request.get_json()
     dataset_id = data.get("datasetId")
+    if not utils.is_plain_filename(dataset_id):
+        return utils.error("Invalid dataset ID."), 400
     workflows.delete_dataset(app, dataset_id)
 
     return utils.success()
@@ -911,9 +915,12 @@ def download_dataset():
 
 
 @app.route("/duplicate_config", methods=["POST"])
+@login_required
 def duplicate_config():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filename = data.get("filename")
+    if not utils.is_plain_filename(filename):
+        return utils.error("Invalid file name."), 400
     mode_from = data.get("modeFrom")
     mode_to = data.get("modeTo")
     campaign_id = data.get("campaignId")
@@ -935,11 +942,16 @@ def duplicate_config():
 
 
 @app.route("/duplicate_eval", methods=["POST"])
+@login_required
 def duplicate_eval():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     mode = data.get("mode")
     campaign_id = data.get("campaignId")
-    new_campaign_id = slugify(data.get("newCampaignId"))
+    new_campaign_id = slugify(data.get("newCampaignId") or "")
+    if not utils.is_plain_filename(campaign_id) or not new_campaign_id:
+        return utils.error("Invalid campaign ID."), 400
+    if workflows.load_campaign(app, campaign_id=campaign_id) is None:
+        return utils.error("Unknown campaign."), 404
 
     ret = llm_campaign.duplicate_llm_campaign(app, mode, campaign_id, new_campaign_id)
 
@@ -1712,9 +1724,12 @@ def manage():
 
 
 @app.route("/save_config", methods=["POST"])
+@login_required
 def save_config():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filename = data.get("filename")
+    if not utils.is_plain_filename(filename):
+        return utils.error("Invalid file name."), 400
     config = data.get("config")
     mode = data.get("mode")
 
