@@ -733,10 +733,14 @@ def browse_instructions():
 @app.route("/clear_campaign", methods=["POST"])
 @login_required
 def clear_campaign():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     campaign_id = data.get("campaignId")
+    if not campaign_id:
+        return utils.error("Missing campaignId."), 400
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error("Unknown campaign."), 404
 
     if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
         try:
@@ -754,11 +758,18 @@ def clear_campaign():
 @app.route("/clear_output", methods=["GET", "POST"])
 @login_required
 def clear_output():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     campaign_id = data.get("campaignId")
-    idx = int(data.get("idx"))
+    try:
+        idx = int(data.get("idx"))
+    except (TypeError, ValueError):
+        return utils.error("Missing or invalid idx."), 400
+    if not campaign_id:
+        return utils.error("Missing campaignId."), 400
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id)
+    if campaign is None:
+        return utils.error("Unknown campaign."), 404
 
     if campaign.metadata.get("mode") in (CampaignMode.LLM_EVAL, CampaignMode.LLM_GEN):
         try:
@@ -858,8 +869,10 @@ def crowdsourcing_new():
 @app.route("/delete_campaign", methods=["POST"])
 @login_required
 def delete_campaign():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     campaign_id = data.get("campaignId")
+    if not campaign_id:
+        return utils.error("Missing campaignId."), 400
 
     campaign = workflows.load_campaign(app, campaign_id=campaign_id) if utils.is_plain_filename(campaign_id) else None
     if campaign is None:
@@ -882,10 +895,10 @@ def delete_campaign():
 @app.route("/delete_dataset", methods=["POST"])
 @login_required
 def delete_dataset():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     dataset_id = data.get("datasetId")
     if not utils.is_plain_filename(dataset_id):
-        return utils.error("Invalid dataset ID."), 400
+        return utils.error("Missing or invalid datasetId."), 400
     workflows.delete_dataset(app, dataset_id)
 
     return utils.success()
@@ -996,7 +1009,10 @@ def example_for_viewer(viewer, example_data):
 def render_example():
     dataset_id = request.args.get("dataset")
     split = request.args.get("split")
-    example_idx = max(int(request.args.get("example_idx")), 0)
+    try:
+        example_idx = max(int(request.args.get("example_idx")), 0)
+    except (TypeError, ValueError):
+        return jsonify(success=False, error="Missing or invalid example_idx."), 400
     setup_id = request.args.get("setup_id", None)
 
     viewer = access.viewer(app, request)

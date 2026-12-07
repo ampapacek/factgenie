@@ -144,3 +144,21 @@ def test_annotate_unknown_or_llm_campaign_is_a_plain_404(annotate_setup, monkeyp
         response = annotate_setup.get(url)
         assert response.status_code == 404
         assert "does not exist or is not open" in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("url", ["/delete_campaign", "/clear_campaign", "/clear_output", "/delete_dataset"])
+def test_json_routes_answer_400_for_missing_fields(client, url):
+    login(client)
+    assert post(client, url).status_code == 400
+    assert client.post(url).status_code == 400
+
+
+def test_clear_routes_answer_404_for_unknown_campaign(client):
+    login(client)
+    assert post(client, "/clear_campaign", campaignId="nope").status_code == 404
+    assert post(client, "/clear_output", campaignId="nope", idx=0).status_code == 404
+
+
+def test_example_without_index_is_400(client):
+    assert client.get("/example?dataset=d&split=s").status_code == 400
+    assert client.get("/example?dataset=d&split=s&example_idx=x").status_code == 400
