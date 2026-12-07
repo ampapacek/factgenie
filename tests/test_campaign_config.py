@@ -19,6 +19,7 @@ from factgenie.campaign_config import (
 CONFIG_DIR = os.path.join(os.path.dirname(cc.__file__), "config")
 MODE_DIRS = {"crowdsourcing": "crowdsourcing", "llm_eval": "llm-eval", "llm_gen": "llm-gen"}
 
+SLIDER = {"label": "Quality", "min": 0, "max": 10, "step": 1}
 CATEGORY = {"name": "Wrong", "color": "rgb(214, 39, 40)", "description": "Contradicts the data."}
 
 # Payloads shaped as `gatherConfig` in campaigns.js sends them.
@@ -323,6 +324,22 @@ def test_judge_config_and_label():
     assert cc.judge_label(None, 0, "camp") == "camp"
 
 
+def test_crowdsourcing_needs_a_category_or_another_answer():
+    empty = {"annotation_span_categories": [], "flags": [], "text_fields": [], "options": [], "sliders": []}
+    message = "annotation_span_categories: needs at least one category (or, instead, a flag, option, slider, text field or text list)"
+    assert problems_of(stored_c(**empty), "crowdsourcing") == [message]
+    assert problems_of({"service": "local", "sort_order": "keep-all"}, "crowdsourcing") == [message]
+    for key, value in [
+        ("annotation_span_categories", [CATEGORY]),
+        ("flags", ["Is it empty?"]),
+        ("text_fields", ["Comment"]),
+        ("options", [{"label": "Fluency", "values": ["ok"]}]),
+        ("sliders", [SLIDER]),
+        ("text_lists", [{"label": "Missing"}]),
+    ]:
+        normalize(stored_c(**{**empty, key: value}), "crowdsourcing")
+
+
 def test_llm_eval_needs_a_category():
     assert problems_of(stored_e(annotation_span_categories=[]), "llm_eval") == [
         "annotation_span_categories: needs at least one category"
@@ -352,7 +369,7 @@ def test_type_is_renamed_with_warning():
 
 
 def test_defaults_filled_and_null_means_default():
-    config = {"service": "local", "sort_order": "keep-all", "flags": None}
+    config = {"service": "local", "sort_order": "keep-all", "flags": None, "sliders": [SLIDER]}
     out = normalize(config, "crowdsourcing")
     assert out["examples_per_batch"] == 10
     assert out["annotation_granularity"] == "words"

@@ -550,6 +550,21 @@ def _categories(value, path, report):
     return value
 
 
+# The extra answers of a form, by the key that holds them and the name of one.
+EXTRA_FIELD_KINDS = (("flags", "flags"), ("text_fields", "text fields"), ("options", "options"), ("sliders", "sliders"))
+
+
+def _crowdsourcing_needs_an_answer(config, report):
+    """A crowdsourcing form needs something to fill in."""
+    if report.mode == CROWDSOURCING:
+        keys = ("annotation_span_categories", "text_lists") + tuple(key for key, _ in EXTRA_FIELD_KINDS)
+        if not any(config.get(key) for key in keys) and all(isinstance(config.get(key), list) for key in keys):
+            report.problem(
+                "annotation_span_categories",
+                "needs at least one category (or, instead, a flag, option, slider, text field or text list)",
+            )
+
+
 # The types of an extra Analyze tab (`analyze_tabs.TYPES` computes each).
 ANALYZE_TAB_TYPES = ("buckets",)
 
@@ -883,6 +898,7 @@ def _normalize(config, report):
             out[row.name] = copy.deepcopy(default)
 
     _presets_without_reason(out, report)
+    _crowdsourcing_needs_an_answer(out, report)
     # the tabs are checked against the rest of the config once their shape is right
     if not any(p.startswith("analyze_tabs") for p in report.problems):
         report.problems.extend(analyze_tab_problems(out))
