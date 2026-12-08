@@ -385,3 +385,71 @@ def test_the_record_is_written_before_the_row_is_finished(setup, monkeypatch):
     llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
 
     assert seen == [[ExampleStatus.FREE, ExampleStatus.FREE], [ExampleStatus.FINISHED, ExampleStatus.FREE]]
+
+
+def records_in_files(setup):
+    return [
+        json.loads(line) for path in (setup.dir / "files").glob("*.jsonl") for line in path.read_text().splitlines()
+    ]
+
+
+def test_clearing_a_paused_campaign_discards_the_example_in_progress(setup):
+    # the first example finishes; while the second is processed the user pauses and clears all outputs
+    def pause_and_clear(n):
+        if n == 2:
+            llm_runs.pause(setup.app, LLMCampaignGen(CAMPAIGN_ID))
+            llm_runs.clear_outputs(LLMCampaignGen(CAMPAIGN_ID))
+
+    setup.model.on_call = pause_and_clear
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert (pd.read_csv(setup.dir / "db.csv")["status"] == ExampleStatus.FREE).all()
+    assert records_in_files(setup) == []
+    assert "run_id" not in read_metadata(setup)
+
+
+def test_clearing_one_example_of_a_paused_campaign_is_not_overwritten_by_the_run(setup):
+    db = pd.read_csv(setup.dir / "db.csv")
+    db["setup_id"] = CAMPAIGN_ID
+    db.to_csv(setup.dir / "db.csv", index=False)
+
+    def pause_and_clear(n):
+        if n == 2:
+            llm_runs.pause(setup.app, LLMCampaignGen(CAMPAIGN_ID))
+            llm_runs.clear_outputs(LLMCampaignGen(CAMPAIGN_ID), idx=0)
+
+    setup.model.on_call = pause_and_clear
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    db = pd.read_csv(setup.dir / "db.csv")
+    assert list(db["status"]) == [ExampleStatus.FREE, ExampleStatus.FREE]
+    assert records_in_files(setup) == []
+
+
+def test_every_finished_row_has_a_record_after_pause_and_clear(setup):
+    def pause_and_clear(n):
+        if n == 2:
+            llm_runs.pause(setup.app, LLMCampaignGen(CAMPAIGN_ID))
+            llm_runs.clear_outputs(LLMCampaignGen(CAMPAIGN_ID))
+
+    setup.model.on_call = pause_and_clear
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    finished = (pd.read_csv(setup.dir / "db.csv")["status"] == ExampleStatus.FINISHED).sum()
+    assert finished == len(records_in_files(setup))
+
+
+def test_the_run_changes_only_its_own_row(setup):
+    # another process finishes row 1 while the run processes row 0: the run must not undo that
+    def other_process(n):
+        if n == 1:
+            db = pd.read_csv(setup.dir / "db.csv")
+            db.loc[1, "status"] = ExampleStatus.ASSIGNED
+            db.to_csv(setup.dir / "db.csv", index=False)
+
+    setup.model.on_call = other_process
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    db = pd.read_csv(setup.dir / "db.csv")
+    assert db.loc[0, "status"] == ExampleStatus.FINISHED
+    assert db.loc[1, "status"] == ExampleStatus.ASSIGNED
