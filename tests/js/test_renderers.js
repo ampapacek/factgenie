@@ -317,6 +317,34 @@ test('a plain view marks an annotation that no atom shows', () => {
     $(window.document.body).empty();
 });
 
+test('a drag that leaves the box still ends at the mouseup and keeps the last atom hovered', () => {
+    const { annotator, box, paragraph } = annotationPageDoc('one two three four', 'words', { format: 'plain' });
+    // jsdom has no layout: the atom under the pointer is chosen by the test
+    let under = atom(paragraph, 0);
+    annotator._findClosestSpan = () => under;
+    const fire = (target, type) => target.dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+    fire(atom(paragraph, 0)[0], 'mousedown');
+    assertEqual(annotator.isSelecting, true, 'selecting after mousedown');
+    under = atom(paragraph, 8);
+    annotator.throttledFindClosestSpan = () => under;
+    fire(atom(paragraph, 8)[0], 'mousemove');
+    box.trigger('mouseleave');
+    assertEqual(annotator.isSelecting, true, 'selecting after leaving the box');
+    assertEqual(saved(annotator), [], 'nothing saved before the button is released');
+    fire(window.document.body, 'mouseup');
+    assertEqual(annotator.isSelecting, false, 'selecting after mouseup');
+    assertEqual(saved(annotator), [[0, 'one two three']], 'span up to the last atom hovered');
+    // a mouseup afterwards starts nothing
+    fire(window.document.body, 'mouseup');
+    assertEqual(saved(annotator).length, 1, 'annotations after a second mouseup');
+    // releasing inside the box still works and is not counted twice
+    fire(atom(paragraph, 14)[0], 'mousedown');
+    under = atom(paragraph, 14);
+    fire(atom(paragraph, 14)[0], 'mouseup');
+    assertEqual(saved(annotator).length, 2, 'annotations after a click');
+    $(window.document.body).empty();
+});
+
 test('a plain click on a link does not navigate; ctrl/cmd+click opens it', () => {
     const { annotator, paragraph } = annotationPageDoc('See [docs](https://example.org) now', 'words', { format: 'markdown' });
     const link = paragraph.find('a.md-link');

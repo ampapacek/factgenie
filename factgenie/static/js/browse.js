@@ -101,7 +101,7 @@ function changeDataset() {
 
     current_example_idx = 0;
     fetchExample(dataset, split, current_example_idx);
-    $("#page-input").val(current_example_idx);
+    showPageNumber(current_example_idx);
 }
 
 function changeSplit() {
@@ -114,7 +114,7 @@ function changeSplit() {
     const open = (example_idx) => {
         current_example_idx = example_idx;
         fetchExample(dataset, split, current_example_idx);
-        $("#page-input").val(current_example_idx);
+        showPageNumber(current_example_idx);
     };
     // keep the same example when the other split has one with the same ID, else start at the first
     if (current_example_id === null) {
@@ -137,7 +137,7 @@ function changeExample(dataset, split, example_idx) {
     $('#split-select').val(split);
     current_example_idx = example_idx;
     fetchExample(dataset, split, example_idx);
-    $("#page-input").val(example_idx);
+    showPageNumber(example_idx);
 }
 
 
@@ -741,11 +741,16 @@ function showBrowseInstructions(item) {
     $("#browse-instructions-body").empty().append(instructionsSection(item));
 }
 
-// "<last index> · <example ID>" next to the example number; the tooltip names the example with the dataset's word
+// The page box counts from 1; `current_example_idx`, the URL and the requests count from 0.
+function showPageNumber(example_idx) {
+    $("#page-input").val(example_idx + 1);
+}
+
+// "<number of examples> · <example ID>" next to the example number; the tooltip names the example with the dataset's word
 function showTotalExamples(dataset, total, example_id) {
     const label = datasets[dataset].example_label;
-    const text = example_id === null ? `${total - 1}` : `${total - 1} \u00b7 ${example_id}`;
-    const title = example_id === null ? `Index of the last ${label}` : `Index of the last ${label} \u00b7 ${label} ID`;
+    const text = example_id === null ? `${total}` : `${total} \u00b7 ${example_id}`;
+    const title = example_id === null ? `Position of the last ${label}` : `Position of the last ${label} \u00b7 ${label} ID`;
     $("#total-examples").text(text).attr("title", title);
 }
 
@@ -939,7 +944,7 @@ function goToPage(page) {
 
     fetchExample(dataset, split, current_example_idx);
 
-    $("#page-input").val(current_example_idx);
+    showPageNumber(current_example_idx);
 }
 
 function showRawData(data) {
@@ -1166,7 +1171,7 @@ $(document).ready(function () {
         $("#dataset-select").val(
             $("#dataset-select option:first").val()
         ).trigger("change");
-        $("#page-input").val(current_example_idx);
+        showPageNumber(current_example_idx);
     }
 
     enableTooltips();

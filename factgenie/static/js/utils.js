@@ -568,9 +568,14 @@ function randomBtn() {
 }
 
 
+// the page box counts from 1, the examples from 0
 function goToBtn() {
-    var n = $("#page-input").val();
-    goToPage(n);
+    var n = parseInt($("#page-input").val(), 10);
+    if (isNaN(n)) {
+        $("#page-input").val(current_example_idx + 1);
+        return;
+    }
+    goToPage(n - 1);
 }
 
 // Text lists (crowdsourcing form): one card per list, one row per per-item choice.

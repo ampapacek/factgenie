@@ -24,6 +24,12 @@ def test_sliders_js():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_annotation_backup_js():
+    result = subprocess.run(["node", str(JS_TESTS / "test_annotation_backup.js")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_per_example_js():
     result = subprocess.run(["node", str(JS_TESTS / "test_per_example.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
