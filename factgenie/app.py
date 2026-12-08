@@ -1907,9 +1907,15 @@ def set_campaign_pseudonymize_annotators():
 @login_required
 def update_config():
     try:
-        data = request.get_json()
-        app.config.update(data)
-        utils.save_app_config(data)
+        try:
+            merged = utils.merged_app_config(utils.load_app_config(), request.get_json(silent=True))
+        except utils.AppConfigError as e:
+            return utils.error(str(e))
+        utils.save_app_config(merged)
+        app.config.update(merged)
+        for service, key in merged.get("api_keys", {}).items():
+            if key != "":
+                os.environ[service] = key
         return utils.success()
     except Exception as e:
         traceback.print_exc()

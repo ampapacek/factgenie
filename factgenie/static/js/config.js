@@ -30,7 +30,12 @@ function updateConfig() {
         contentType: 'application/json', // Specify JSON content type
         data: JSON.stringify(config),
         success: function (response) {
-            alert('Configuration updated successfully');
+            if (response.success !== true) {
+                alert('The settings were not saved: ' + response.error);
+                return;
+            }
+            // only the worker that answered this request uses the new settings at once
+            alert('Settings saved. Restart the server so that all its processes use them.');
         },
         error: function (error) {
             alert('Error updating configuration: ' + error.responseText);

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import copy
 import json
 import logging
 import os
@@ -21,6 +22,7 @@ from factgenie import (
     MAIN_CONFIG_PATH,
     RESOURCES_CONFIG_PATH,
 )
+import factgenie.access as access
 from factgenie.campaign import CampaignMode
 
 logger = logging.getLogger("factgenie")
@@ -90,9 +92,85 @@ def save_dataset_config(config):
         yaml.dump(config, f, indent=2, allow_unicode=True)
 
 
+def load_app_config():
+    with open(MAIN_CONFIG_PATH) as f:
+        return yaml.safe_load(f) or {}
+
+
 def save_app_config(config):
     with open(MAIN_CONFIG_PATH, "w") as f:
         yaml.dump(config, f, indent=2, allow_unicode=True)
+
+
+class AppConfigError(ValueError):
+    pass
+
+
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
+def merged_app_config(current, update):
+    """`current` (the content of config.yml) with the keys of the settings page from `update` put in.
+
+    Keys the settings page does not own stay as they are. An unknown key or a value of the wrong type is an
+    AppConfigError and nothing is changed. An empty password keeps the stored one.
+    """
+    if not isinstance(update, dict):
+        raise AppConfigError("The settings must be a JSON object.")
+
+    sections = {
+        "logging": {"level": str, "flask_debug": bool},
+        "login": {"active": bool, "public_pages": list, "username": str, "password": str},
+        "api_keys": None,  # any names, string values
+    }
+    top = {"host_prefix": str, "annotator_aliases": list}
+
+    unknown = sorted(set(update) - set(sections) - set(top))
+    if unknown:
+        raise AppConfigError(f"Unknown setting: {', '.join(unknown)}.")
+
+    merged = copy.deepcopy(current or {})
+
+    for key, kind in top.items():
+        if key in update:
+            if not isinstance(update[key], kind):
+                raise AppConfigError(f"Setting {key} has the wrong type.")
+            merged[key] = update[key]
+
+    for section, fields in sections.items():
+        if section not in update:
+            continue
+        values = update[section]
+        if not isinstance(values, dict):
+            raise AppConfigError(f"Setting {section} must be an object.")
+        target = dict(merged.get(section) or {})
+        for name, value in values.items():
+            if fields is None:
+                if not isinstance(value, str):
+                    raise AppConfigError(f"Setting {section}.{name} must be a string.")
+            elif name not in fields:
+                raise AppConfigError(f"Unknown setting: {section}.{name}.")
+            elif not isinstance(value, fields[name]):
+                raise AppConfigError(f"Setting {section}.{name} has the wrong type.")
+            if section == "login" and name == "password" and value == "":
+                continue
+            target[name] = value
+        merged[section] = target
+
+    if any(not isinstance(word, str) for word in merged.get("annotator_aliases") or []):
+        raise AppConfigError("Annotator aliases must be words.")
+    level = (merged.get("logging") or {}).get("level", "INFO")
+    if level not in LOG_LEVELS:
+        raise AppConfigError(f"Unknown logging level {level}.")
+    login = merged.get("login") or {}
+    try:
+        login["public_pages"] = sorted(access.public_pages(login))
+    except ValueError as e:
+        raise AppConfigError(str(e))
+    if login.get("active") and not (login.get("username") and login.get("password")):
+        raise AppConfigError("Password protection needs a username and a password.")
+
+    return merged
 
 
 # source: https://github.com/lhotse-speech/lhotse/blob/bc2c0a294b1437b90d1581d4f214348d2f8bfc12/lhotse/utils.py#L465
