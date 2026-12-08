@@ -385,6 +385,10 @@ def _process_example(app, mode, campaign_id, row, datasets, model, config=None):
     return res
 
 
+# after this many failed examples in a row, the rest of the judge's examples are skipped in the run
+MAX_FAILURES_IN_A_ROW = 3
+
+
 def format_error(row, error):
     error_text = f"{error.__class__.__name__}: {str(error)}"
     message = f"Error processing example {row['dataset']}-{row['split']}-{row['example_idx']}: {error_text}"
@@ -448,24 +452,43 @@ def run_loop(app, campaign, mode, models, run_id):
     logger.info(f"=" * 50)
 
     row = None
+    failures = {}  # judge group -> {"failed": n, "in_a_row": n, "last": message}
+    skipped = set()  # judge groups whose examples are skipped for the rest of this run
     try:
         # regenerate output index
         workflows.get_output_index(app, force_reload=True)
 
         for i, row in db[db.status == ExampleStatus.FREE].iterrows():
+            group = int(row["annotator_group"])
+            if group in skipped:
+                continue
+
             # stops when the campaign was paused, possibly by another process
             if not _beat(campaign, run_id):
                 break
 
-            group = int(row["annotator_group"])
             model = models[group]
-            db.loc[i, "start"] = float(time.time())
-            db.loc[i, "annotator_id"] = judges[group]
+            start = float(time.time())
 
-            with _keep_beating(campaign, run_id):
-                res = _process_example(app, mode, campaign_id, row, datasets, model, config)
+            # a failed example stays free (a new start retries it) and the run goes on with the next one
+            try:
+                with _keep_beating(campaign, run_id):
+                    res = _process_example(app, mode, campaign_id, row, datasets, model, config)
+            except Exception as e:
+                logger.exception(f"{campaign_id}: example failed")
+                record = failures.setdefault(group, {"failed": 0, "in_a_row": 0, "last": ""})
+                record["failed"] += 1
+                record["in_a_row"] += 1
+                record["last"] = format_error(row, e)
+                if record["in_a_row"] >= MAX_FAILURES_IN_A_ROW:
+                    logger.warning(f"{campaign_id}: {judges[group]} failed {MAX_FAILURES_IN_A_ROW}x in a row, skipped")
+                    skipped.add(group)
+                continue
 
-            if not _save_result(mode, campaign, run_id, i, res, judges[group], db.loc[i, "start"]):
+            if group in failures:
+                failures[group]["in_a_row"] = 0
+
+            if not _save_result(mode, campaign, run_id, i, res, judges[group], start):
                 break
 
             stats = campaign.get_stats()
@@ -476,6 +499,23 @@ def run_loop(app, campaign, mode, models, run_id):
     except Exception as e:
         traceback.print_exc()
         message = format_error(row, e) if row is not None else f"{e.__class__.__name__}: {str(e)}"
-        return _end_run(campaign, run_id, error=message)
+        summary = failure_summary(failures, skipped, judges, mode)
+        return _end_run(campaign, run_id, error=f"{summary}\n{message}" if summary else message)
 
-    return _end_run(campaign, run_id)
+    summary = failure_summary(failures, skipped, judges, mode)
+    return _end_run(campaign, run_id, error=summary or None)
+
+
+def failure_summary(failures, skipped, judges, mode):
+    """One line per judge with failed examples, "" when nothing failed."""
+    lines = []
+    for group in sorted(failures):
+        record = failures[group]
+        name = f"Judge {group + 1} ({judges[group]})" if mode == CampaignMode.LLM_EVAL else judges[group]
+        line = f"{name}: {record['failed']} example(s) failed"
+        if group in skipped:
+            line += f", its other examples were skipped after {MAX_FAILURES_IN_A_ROW} failures in a row"
+        lines.append(f"{line}. Last error: {record['last']}")
+    if lines:
+        lines.append("Failed and skipped examples stay unfinished; Start runs them again.")
+    return "\n".join(lines)
