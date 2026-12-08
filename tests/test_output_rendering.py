@@ -127,7 +127,7 @@ def test_rendering_keys_survive_a_form_without_them():
 
 
 def _stored():
-    return {"service": "local", "sort_order": "keep-all"}
+    return {"service": "local", "sort_order": "keep-all", "flags": ["Anything wrong?"]}
 
 
 def test_annotation_record_carries_the_campaign_rendering_keys():

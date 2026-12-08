@@ -6,6 +6,8 @@ import shutil
 import pytest
 from test_campaign_config import FORM_C, FORM_E, UPSTREAM_E
 
+import factgenie.crowdsourcing as crowdsourcing
+import factgenie.llm_campaign as llm_campaign
 import factgenie.utils as utils
 import factgenie.workflows as workflows
 from factgenie import CAMPAIGN_DIR
@@ -146,3 +148,28 @@ def test_save_config_keeps_reason_presets_from_the_form(client, monkeypatch, mod
     answer = client.post("/save_config", json={"filename": "tmp.yaml", "mode": mode, "config": form}).get_json()
     assert answer["success"] is True
     assert saved["config"]["annotation_span_categories"][0]["reason_presets"] == presets
+
+
+@pytest.mark.parametrize("url, form", [("/crowdsourcing/create", FORM_C), ("/llm_eval/create", FORM_E)])
+@pytest.mark.parametrize("raw_id", ["", "   ", None, "!!!"])
+def test_create_without_a_usable_campaign_id_asks_for_one(client, url, form, raw_id):
+    data = {"campaignId": raw_id, "campaignData": [], "config": form, "baseConfig": {}}
+    answer = client.post(url, json=data).get_json()
+    assert answer == {"success": False, "error": "Enter a campaign ID."}
+
+
+@pytest.mark.parametrize("url, form", [("/crowdsourcing/create", FORM_C), ("/llm_eval/create", FORM_E)])
+def test_create_tells_the_final_id_when_it_differs_from_the_typed_one(client, url, form, monkeypatch):
+    for module in (crowdsourcing, llm_campaign):
+        monkeypatch.setattr(module, "create_crowdsourcing_campaign", lambda *a: None, raising=False)
+        monkeypatch.setattr(module, "create_llm_campaign", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(workflows, "load_campaign", lambda *a, **k: None)
+    typed = "My <b>Camp</b> & more"
+    data = {"campaignId": typed, "campaignData": [], "config": form, "baseConfig": {}}
+    answer = client.post(url, json=data).get_json()
+    assert answer["success"] is True
+    assert "The campaign ID was changed to 'my-b-camp-b-more'." in answer["warnings"]
+
+    data["campaignId"] = "plain-id"
+    answer = client.post(url, json=data).get_json()
+    assert not any("campaign ID" in w for w in answer["warnings"])
