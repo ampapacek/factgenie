@@ -179,3 +179,44 @@ def test_by_pair_slider_colour_follows_r(tables_of, monkeypatch):
     assert q["shade"][a][b] == 1.0 and q["shade"][a][c] < 0  # opposite ranking: red
     assert q["counts"][b][d] == 3 and q["shade"][b][d] == pytest.approx(agreement.FEW_SHARED_WEIGHT)
     assert matrix["few_shared"] == agreement.FEW_SHARED
+
+
+def test_gamma_available_does_not_import_the_gamma_package():
+    import subprocess
+    import sys
+
+    code = "import sys; from factgenie import agreement; agreement.gamma_available(); print('pygamma_agreement' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip().splitlines()[-1] == "False"
+
+
+def test_gamma_is_computed_once_for_the_same_annotations(tables_of, monkeypatch):
+    pytest.importorskip("pygamma_agreement")
+    agreement._gamma_cache.clear()
+    calls = []
+    real = agreement._gamma
+    monkeypatch.setattr(agreement, "_gamma", lambda *args: calls.append(1) or real(*args))
+    tables = tables_of([record(0, "a", [0, 1]), record(0, "b", [0, 1])])
+    first = agreement.gamma_scores(tables, CATEGORIES)
+    first["pairs"].clear()  # a caller changing its copy does not change the cache
+    second = agreement.gamma_scores(tables, CATEGORIES)
+    assert len(calls) == 1 and len(second["pairs"]) == 1
+
+    changed = tables_of([record(0, "a", [0, 1]), record(0, "b", [0])])
+    agreement.gamma_scores(changed, CATEGORIES)
+    assert len(calls) == 2
+    agreement._gamma_cache.clear()
+
+
+def test_a_failed_gamma_is_not_a_zero(tables_of, monkeypatch):
+    pa = pytest.importorskip("pygamma_agreement")
+    agreement._gamma_cache.clear()
+
+    def raises(self, *args, **kwargs):
+        raise RuntimeError("alignment failed")
+
+    monkeypatch.setattr(pa.Continuum, "compute_gamma", raises)
+    tables = tables_of([record(0, "a", [0, 1]), record(0, "b", [0, 1])])
+    (pair,) = agreement.gamma_scores(tables, CATEGORIES)["pairs"]
+    assert pair["gamma"] is None and pair["failed"] is True
+    agreement._gamma_cache.clear()

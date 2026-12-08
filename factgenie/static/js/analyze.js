@@ -464,6 +464,7 @@ const Analyze = {
         const dash = why => `<span class="text-muted" title="${this.escape(why)}">—</span>`;
         const value = (v, why) => (v === null || v === undefined) ? dash(why) : this.escape(v);
         const noGamma = 'No shared output where both marked spans.';
+        const gammaFailed = 'Gamma could not be computed for this pair.';
         $.getJSON(url).done(result => {
             if (!result) {
                 $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean, .agreement-gamma-group').html(dash('Gamma could not be computed.'));
@@ -483,7 +484,7 @@ const Analyze = {
                 const a = el.getAttribute('data-a'), b = el.getAttribute('data-b');
                 const pair = result.pairs.find(p => (p.a === a && p.b === b) || (p.a === b && p.b === a));
                 const gamma = pair ? pair.gamma : null;
-                $(el).html(value(gamma, noGamma));
+                $(el).html(value(gamma, pair && pair.failed ? gammaFailed : noGamma));
                 if (gamma === null || gamma === undefined) return;
                 el.style.backgroundColor = `rgba(25, 135, 84, ${(Math.max(0, gamma) * 0.6).toFixed(2)})`;
                 (sums[a] = sums[a] || []).push(gamma);

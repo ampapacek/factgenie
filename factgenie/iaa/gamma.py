@@ -70,7 +70,7 @@ def compute_gamma_score(
     except Exception as e:
         logger.error(f"Error computing gamma for example {example_id}: {e}")
         logger.error(traceback.format_exc())
-        gamma_value = 0.0  # Default to 0.0 on error, as in original code
+        gamma_value = np.nan  # not 0.0: that would read as chance-level agreement
 
     return gamma_value
 
@@ -190,6 +190,7 @@ def compute_gamma_scores(
 
     gamma_scores = []
     s_empty_scores = []
+    failed = 0
 
     save_plots_config = None
     if save_plots_dir:
@@ -226,6 +227,8 @@ def compute_gamma_scores(
 
         if not np.isnan(gamma_val):
             gamma_scores.append(gamma_val)
+        elif np.isnan(s_empty_val):
+            failed += 1  # two raters marked spans here, but the computation raised
         if not np.isnan(s_empty_val):
             s_empty_scores.append(s_empty_val)
 
@@ -245,6 +248,7 @@ def compute_gamma_scores(
         "gamma_mean": round(final_gamma_mean, 3),
         "s_empty_mean": round(final_s_empty_mean, 3),
         "example_count": len(example_list),
+        "failed_count": failed,  # examples where gamma could not be computed (left out of the mean)
     }
 
 

@@ -180,7 +180,7 @@ class TestUnitComputeGammaScore:  # Tests the inner compute_gamma_score
             gamma_val = compute_gamma_score(
                 example_spans_df, dissim_mock, soft_gamma=False, pa=mock_pa, Segment=mock_Segment, example_id="ex_error"
             )
-        assert gamma_val == 0.0
+        assert np.isnan(gamma_val)  # not 0.0: that would read as chance-level agreement
         assert mock_log_error.call_count >= 1  # Error and traceback
         assert "pygamma internal error" in mock_log_error.call_args_list[0][0][0]
         assert "ex_error" in mock_log_error.call_args_list[0][0][0]
