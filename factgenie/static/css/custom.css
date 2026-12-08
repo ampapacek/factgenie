@@ -1678,3 +1678,10 @@ th.cov-shade-1 {
 #advanced-settings-toggle[aria-expanded="true"] .advanced-chevron {
   transform: rotate(90deg);
 }
+
+/* a slider the annotator has to set before marking the example complete */
+.crowdsourcing-slider.slider-unset {
+  outline: 2px solid #dc3545;
+  outline-offset: 4px;
+  border-radius: 4px;
+}

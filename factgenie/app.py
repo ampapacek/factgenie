@@ -604,7 +604,8 @@ def annotator_action():
         elif action == "login":
             entry = registry.get(annotator_id)
             if entry is None:
-                raise annotators.IdentityError("Annotator not found. Register first.")
+                # the page switches to Register with the name kept (a first-time visitor often starts on Login)
+                return utils.error("Annotator not found. Register first.", reason="not_registered")
         else:
             entry = registry.set_hide_instructions(annotator_id, data.get("hide_instructions_next_time") is True)
     except annotators.IdentityError as e:

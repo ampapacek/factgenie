@@ -130,6 +130,13 @@
         contentType: "application/json",
         data: JSON.stringify({ campaign_id: campaignId, annotator_id: rawName }),
         success: function (response) {
+          if (response.success !== true && response.reason === "not_registered") {
+            // a first-time visitor on the Login tab: offer to register the same name
+            setAuthMode("register");
+            showError(`"${rawName.trim()}" is not registered for this campaign yet. Check the spelling, or press Continue to register this name.`);
+            $("#annotator-auth-submit-btn").prop("disabled", false);
+            return;
+          }
           if (response.success !== true) {
             showError(response.error || "Authentication failed.");
             $("#annotator-auth-submit-btn").prop("disabled", false);
