@@ -191,8 +191,87 @@ def test_error_is_recorded_as_last_error(setup):
     result = llm_runs.status(setup.app, setup.campaign)
     assert result["status"] == CampaignStatus.IDLE
     assert result["finished"] == 1
+    assert "fake-model: 1 example(s) failed" in result["error"]
     assert "Error processing example ds-test-1" in result["error"]
     assert "model failed" in result["error"]
+
+
+def add_free_rows(setup, groups):
+    """Replace db.csv by one free row per entry of `groups` (the annotator group of the row)."""
+    pd.DataFrame(
+        {
+            "dataset": ["ds"] * len(groups),
+            "split": ["test"] * len(groups),
+            "example_idx": list(range(len(groups))),
+            "annotator_group": groups,
+            "annotator_id": [""] * len(groups),
+            "status": [ExampleStatus.FREE] * len(groups),
+            "start": [None] * len(groups),
+            "end": [None] * len(groups),
+        }
+    ).to_csv(setup.dir / "db.csv", index=False)
+    setup.campaign.load_db()
+
+
+def test_a_failed_example_does_not_stop_the_run(setup):
+    add_free_rows(setup, [0, 0, 0, 0])
+    setup.model.fail_on = 1
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.IDLE
+    assert len(setup.model.calls) == 4
+    db = pd.read_csv(setup.dir / "db.csv")
+    assert list(db["status"]) == [ExampleStatus.FREE] + [ExampleStatus.FINISHED] * 3
+    assert "1 example(s) failed" in read_metadata(setup)["last_error"]
+
+
+def test_a_judge_failing_in_a_row_is_skipped_and_the_others_go_on(setup, monkeypatch):
+    class BrokenModel(FakeModel):
+        def generate_output(self, data):
+            self.calls.append(data)
+            raise RuntimeError("provider down")
+
+    broken, working = BrokenModel(), FakeModel()
+    models = iter([broken, working])
+    monkeypatch.setattr(llm_runs.ModelFactory, "from_config", lambda config, mode: next(models))
+    monkeypatch.setattr(llm_runs, "judge_configs", lambda config, mode: [{"model": "bad"}, {"model": "good"}])
+    # no outputs to evaluate in this setup: the judge gets the example itself
+    monkeypatch.setattr(
+        llm_runs,
+        "_process_example",
+        lambda app, mode, cid, row, ds, model, config: model.generate_output(data={"text": row["example_idx"]}),
+    )
+    add_free_rows(setup, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1])
+
+    final = llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert final == CampaignStatus.IDLE
+    assert len(broken.calls) == llm_runs.MAX_FAILURES_IN_A_ROW
+    assert len(working.calls) == 5
+    db = pd.read_csv(setup.dir / "db.csv")
+    assert (db[db.annotator_group == 1]["status"] == ExampleStatus.FINISHED).all()
+    assert (db[db.annotator_group == 0]["status"] == ExampleStatus.FREE).all()
+    error = read_metadata(setup)["last_error"]
+    assert "bad: 3 example(s) failed" in error and "were skipped" in error
+    assert "provider down" in error and "good" not in error
+
+
+def test_the_failure_summary_names_judges_by_number_in_llm_eval():
+    failures = {1: {"failed": 2, "in_a_row": 2, "last": "Error processing example x: boom"}}
+    summary = llm_runs.failure_summary(failures, set(), ["model-a", "model-b"], CampaignMode.LLM_EVAL)
+    assert summary.startswith("Judge 2 (model-b): 2 example(s) failed. Last error: Error processing example x: boom")
+    assert llm_runs.failure_summary({}, set(), ["model-a"], CampaignMode.LLM_EVAL) == ""
+
+
+def test_a_success_resets_the_failures_in_a_row(setup):
+    add_free_rows(setup, [0] * 6)
+    failing = {1, 2, 4, 5}
+    setup.model.on_call = lambda n: (_ for _ in ()).throw(RuntimeError("flaky")) if n in failing else None
+    llm_runs.start(setup.app, setup.campaign, CampaignMode.LLM_GEN, background=False)
+
+    assert len(setup.model.calls) == 6
+    assert "4 example(s) failed" in read_metadata(setup)["last_error"]
+    assert "were skipped" not in read_metadata(setup)["last_error"]
 
 
 def test_restart_clears_last_error(setup):

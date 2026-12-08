@@ -85,7 +85,7 @@
             style="width: {{ (finished_examples|length) / (overview | length) * 100 }}%;">
           </div>
         </div>
-        <div id="log-area" class="font-monospace mt-3">{{ run_status.error or "" }}</div>
+        <div id="log-area" class="font-monospace mt-3" style="white-space: pre-wrap;">{{ run_status.error or "" }}</div>
         <hr>
       </div>
 

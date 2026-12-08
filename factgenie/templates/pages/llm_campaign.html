@@ -60,7 +60,8 @@
               <td class="small font-monospace">{{ metadata.config.api_provider }}</td>
               <td class="small font-monospace">{% if metadata.config.models %}{{ metadata.config.models|join(', ') }}{% else %}{{ metadata.config.model }}{% endif %}</td>
               <td><span id="metadata-status-{{ campaign_id }}" class="badge bg-{{ metadata.status }}">{{ metadata.status
-                  }}</span></td>
+                  }}</span>{% if metadata.last_error and metadata.status != 'running' %}
+                <span class="text-warning" title="{{ metadata.last_error }}">&#9888;</span>{% endif %}</td>
               <!-- <td></td> -->
               <!-- {% if mode == 'llm_eval' %}
               <td style="padding-right: 1rem !important;">{% for category in metadata.config.annotation_span_categories
