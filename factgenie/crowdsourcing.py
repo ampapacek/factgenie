@@ -594,6 +594,16 @@ def submission_rows(tx, annotation_set, batch_mode):
     return rows
 
 
+class NotAssigned(StoreError):
+    """The batch is not this annotator's any more; the page shows the message and offers no retry."""
+
+
+NOT_ASSIGNED_MESSAGE = (
+    "The time limit for this batch ran out, so it is no longer assigned to you; your annotations were not saved. "
+    "Download them below and send them to the organizer."
+)
+
+
 def check_row_owner(row, annotator_id, is_backup_import):
     """Raises StoreError if this annotator may not save the record of this row."""
     owner = row["annotator_id"]
@@ -605,7 +615,8 @@ def check_row_owner(row, annotator_id, is_backup_import):
     if row["status"] not in (ExampleStatus.ASSIGNED, ExampleStatus.FINISHED) or not annotators.same_id(
         owner, annotator_id
     ):
-        raise StoreError(f"Batch {row['batch_idx']} is not assigned to annotator {annotator_id}.")
+        # usually the idle check freed the batch during a long pause (and maybe gave it to someone else)
+        raise NotAssigned(NOT_ASSIGNED_MESSAGE)
 
 
 def submission_content(app, campaign, row, item):
@@ -666,7 +677,7 @@ def save_annotations(app, campaign_id, annotation_set, annotator_id, is_backup_i
                 tx.save(unit_of(row), record)
     except (StoreError, annotators.IdentityError) as e:
         logger.info(f"Annotations for {campaign_id} by {annotator_id} refused: {e}")
-        return utils.error(str(e))
+        return utils.error(str(e), **({"reason": "not_assigned"} if isinstance(e, NotAssigned) else {}))
     except Exception as e:
         logger.exception(f"Annotations for {campaign_id} by {annotator_id} could not be saved")
         return utils.error(f"Annotations could not be saved: {e}")

@@ -469,7 +469,7 @@ function submitAnnotations(options) {
             window.onbeforeunload = null;
 
             if (response.success !== true) {
-                handleSubmissionError(response.error, submissionData);
+                handleSubmissionError(submissionData, response);
             } else {
                 // Clear local storage backup on successful submission
                 clearAnnotationsFromLocalStorage();
@@ -491,8 +491,15 @@ function submitAnnotations(options) {
     });
 }
 
-function handleSubmissionError(submissionData) {
+function handleSubmissionError(submissionData, response) {
     $("#submit-annotations-btn").prop("disabled", false).text(submitButtonText());
+
+    // an answer from the server says why; a retry cannot help when the batch is not the annotator's any more
+    const notAssigned = !!response && response.reason === "not_assigned";
+    const serverMessage = response && response.error ? response.error : "";
+    $("#fail-server-message").text(serverMessage).toggle(serverMessage !== "");
+    $("#fail-generic-reasons").toggle(!notAssigned);
+    $("#retry-btn").toggle(!notAssigned);
 
     $("#retry-section").show();
     $("#backup-section").show();

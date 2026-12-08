@@ -208,13 +208,29 @@ def test_a_set_that_does_not_cover_exactly_one_batch_is_refused(client, campaign
 def test_another_annotators_batch_is_refused(client, campaign):
     before = snapshot(campaign)
     answer = submit(client, "anna", [item(3, 1), item(4, 1)])
-    assert answer["success"] is False and "not assigned" in answer["error"]
+    assert answer["success"] is False and "no longer assigned to you" in answer["error"]
+    assert answer["reason"] == "not_assigned"
     assert snapshot(campaign) == before
 
 
-def test_a_free_batch_is_refused_for_a_normal_submit(client, campaign):
+def test_a_batch_freed_by_the_idle_check_is_refused_with_a_clear_reason(client, campaign):
+    before = snapshot(campaign)
     answer = submit(client, "anna", [item(5, 2), item(6, 2)])
-    assert answer["success"] is False
+    assert answer["success"] is False and answer["reason"] == "not_assigned"
+    assert "time limit" in answer["error"]
+    assert snapshot(campaign) == before
+
+
+def test_a_batch_freed_and_then_given_to_another_annotator_is_refused(client, campaign):
+    # the idle check freed anna's batch and bob was given it before she submits
+    rows = db(campaign)
+    rows.loc[[0, 1, 2], "annotator_id"] = "bob"
+    rows.to_csv(campaign.path / "db.csv", index=False)
+    before = snapshot(campaign)
+    answer = submit(client, "anna", [item(i, 0) for i in range(3)])
+    assert answer["success"] is False and answer["reason"] == "not_assigned"
+    assert "Download them" in answer["error"]
+    assert snapshot(campaign) == before
 
 
 def test_backup_import_into_a_free_batch_gives_the_rows_to_the_backups_annotator(client, campaign):

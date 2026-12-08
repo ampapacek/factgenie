@@ -188,6 +188,9 @@
 
       <p>Sorry, your annotations could not be saved.</p>
 
+      <p id="fail-server-message" style="display: none"></p>
+
+      <div id="fail-generic-reasons">
       <p>Possible reasons:
       <ul>
         <li>Your session has expired.</li>
@@ -200,6 +203,7 @@
         the app administrators directly), you can <b>download the backup file</b> and send it to the administrators. You
         can also
         return to the annotations page and continue working on your annotations:</p>
+      </div>
 
       <div class="d-flex gap-2 justify-content-center mt-4">
         <button id="retry-btn" class="btn btn-primary" onclick="retrySubmission()">
