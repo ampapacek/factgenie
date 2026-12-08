@@ -148,7 +148,11 @@ def test_register_then_login_in_other_case_gives_the_canonical_id(client, campai
     }
     assert post(client, "register", "anna_maria")["success"] is False
     assert post(client, "login", "ANNA MARIA")["annotator_id"] == "Anna_Maria"
-    assert post(client, "login", "Bob") == {"success": False, "error": "Annotator not found. Register first."}
+    assert post(client, "login", "Bob") == {
+        "success": False,
+        "error": "Annotator not found. Register first.",
+        "reason": "not_registered",
+    }
     exists = client.get(f"/annotator/exists?campaign_id={TMP_CAMPAIGN}&annotator_id=anna_maria").get_json()
     assert exists["exists"] is True and exists["annotator_id"] == "Anna_Maria"
 

@@ -48,6 +48,7 @@ function clearExampleLevelFields() {
     $(".slider-crowdsourcing-value").each(function () {
         $(this).text($(this).attr('data-default-value'));
     });
+    $(".crowdsourcing-slider").removeClass("slider-unset");
 
     // clear the values in text inputs
     $(".crowdsourcing-text .textbox-crowdsourcing").val("");
@@ -356,6 +357,11 @@ function loadAnnotations() {
         });
 }
 
+// moving a slider that was reported as unset removes its highlight
+$(document).on("input change", ".crowdsourcing-slider input[type='range']", function () {
+    $(this).closest(".crowdsourcing-slider").removeClass("slider-unset");
+});
+
 function markAnnotationAsComplete() {
     const skipped = annotation_set[current_example_idx].skipped === true;
     // check whether all the selects have been filled (the default value is not selected)
@@ -366,11 +372,17 @@ function markAnnotationAsComplete() {
         return;
     }
 
-    // check whether no .slider-crowdsourcing-value contains its data-default-value
-    const allSlidersFilled = $(".slider-crowdsourcing-value").filter(function () { return $(this).text() == $(this).attr('data-default-value'); }).length == 0;
+    // a slider whose value still shows its data-default-value has not been set
+    const unsetSliders = $(".crowdsourcing-slider").filter(function () {
+        const value = $(this).find(".slider-crowdsourcing-value");
+        return value.text() == value.attr('data-default-value');
+    });
 
-    if (!skipped && !allSlidersFilled) {
-        alert("Please set all the sliders before marking the annotation as complete.");
+    if (!skipped && unsetSliders.length > 0) {
+        unsetSliders.addClass("slider-unset");
+        unsetSliders[0].scrollIntoView({ behavior: "smooth", block: "center" });
+        const names = unsetSliders.map(function () { return `"${$(this).find("label").text().trim()}"`; }).get();
+        alert(`Please set ${names.length == 1 ? "the slider" : "the sliders"} ${names.join(", ")} before marking the annotation as complete.`);
         return;
     }
 
