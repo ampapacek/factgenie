@@ -36,6 +36,13 @@ def error(err):
     return resp
 
 
+def is_plain_filename(name):
+    """Whether `name` is a bare file name: a non-empty string without a path separator, `..` or a NUL."""
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    return not any(c in name for c in ("/", "\\", "\0")) and ".." not in name
+
+
 def get_mode_from_path(path):
     # if path begins with /llm_eval, return llm_eval
     # else if path begins with /llm_gen, return llm_gen
