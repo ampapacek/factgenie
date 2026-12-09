@@ -203,7 +203,7 @@ def test_form_differs_from_upstream_on_purpose():
     # Upstream turned 0 into the default; now it is refused.
     with pytest.raises(ConfigError) as e:
         from_form({**FORM_C, "examplesPerBatch": "0"}, "crowdsourcing")
-    assert e.value.problems == ["examples_per_batch: must be at least 1 (0)"]
+    assert e.value.problems == ["Examples per batch: must be at least 1 (0)"]
 
 
 def test_form_base_keys_survive_and_form_wins():
@@ -234,7 +234,7 @@ def test_base_unknown_key_is_kept_and_reported():
 def test_form_bad_int_is_a_problem():
     with pytest.raises(ConfigError) as e:
         from_form({**FORM_C, "idleTime": "soon"}, "crowdsourcing")
-    assert e.value.problems == ["idle_time: must be an integer"]
+    assert e.value.problems == ["Idle time: must be an integer"]
 
 
 # -----------------
@@ -559,7 +559,7 @@ def test_form_skip_stored_in_snake_case_with_defaults():
 def test_form_skip_bad_value_is_a_problem():
     with pytest.raises(ConfigError) as e:
         from_form({**FORM_C, "skip": {"label": "Skip", "reason": "yes"}}, "crowdsourcing")
-    assert e.value.problems == ["skip.reason: must be true or false"]
+    assert e.value.problems == ["Skip, reason: must be true or false"]
 
 
 def test_reason_presets_accepted():
@@ -888,3 +888,16 @@ def test_analyze_tabs_go_to_an_llm_config():
     # the LLM categories keep their presets, so the tab's codes are known there too
     out = normalize({**copy.deepcopy(UPSTREAM_E), **subset}, "llm_eval")
     assert out["analyze_tabs"] == [tab()]
+
+
+def test_form_problems_name_the_form_fields():
+    wording = cc._form_wording
+    assert wording("annotation_span_categories[1].name: required") == "Category 2, name: required"
+    assert (
+        wording(
+            "annotation_span_categories[0].reason_presets[2]: code 'a' is already used by annotation_span_categories[0].reason_presets[0]"
+        )
+        == "Category 1, preset 3: code 'a' is already used by category 1, preset 1"
+    )
+    assert wording("text_lists[0].choice_groups[1].default_values: x") == "Text list 1, choice 2, default values: x"
+    assert wording("api_provider: required") == "API provider: required"

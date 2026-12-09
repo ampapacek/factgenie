@@ -76,7 +76,7 @@ def test_save_config_with_bad_value_saves_nothing(client, monkeypatch):
     data = {"filename": "tmp.yaml", "mode": "crowdsourcing", "config": {**FORM_C, "sortOrder": "random"}}
     answer = client.post("/save_config", json=data).get_json()
     assert answer["success"] is False
-    assert "sort_order: must be one of" in answer["error"]
+    assert "Sort order: must be one of" in answer["error"]
     assert saved == {}
 
 

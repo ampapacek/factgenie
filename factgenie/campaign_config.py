@@ -24,6 +24,7 @@ are kept (or ignored, for a form key) and reported as "<path>: unknown key" in t
 """
 import copy
 import math
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -975,8 +976,57 @@ def from_form(payload, mode, base=None, warnings=None):
     for name in removed:
         merged.pop(name, None)
     out = _normalize(merged, report)
+    report.problems = [_form_wording(p) for p in report.problems]
     report.finish(warnings)
     return out
+
+
+# The form shows section titles, not config keys: a problem found in a form payload names the field by its title.
+_FORM_TITLES = {
+    "annotation_span_categories": "Annotation span categories",
+    "api_provider": "API provider",
+    "api_url": "API URL",
+    "model_args": "Model arguments",
+    "extra_args": "Extra arguments",
+    "system_msg": "System message",
+    "prompt_strat": "Prompting strategy",
+}
+# The name of one element of a list, by the key of the list.
+_FORM_ITEMS = {
+    "annotation_span_categories": "category",
+    "reason_presets": "preset",
+    "flags": "flag",
+    "options": "option",
+    "sliders": "slider",
+    "text_fields": "text field",
+    "text_lists": "text list",
+    "choice_groups": "choice",
+    "models": "model",
+}
+_FORM_PATH = re.compile(
+    r"\b(" + "|".join(sorted(map(re.escape, KEYS), key=len, reverse=True)) + r")((?:\[\d+\]|\.\w+)*)"
+)
+
+
+def _form_path(match):
+    key, rest = match.group(1), match.group(2)
+    words = [_FORM_TITLES.get(key, key.replace("_", " "))]
+    last = key
+    for part in re.findall(r"\[(\d+)\]|\.(\w+)", rest):
+        index, name = part
+        if index:
+            # "sliders[0]" is "slider 1": the item names its list
+            words[-1] = f"{_FORM_ITEMS.get(last, 'item')} {int(index) + 1}"
+        else:
+            words.append(name.replace("_", " "))
+            last = name
+    return ", ".join(words)
+
+
+def _form_wording(problem):
+    """'annotation_span_categories[1].name: required' -> 'Category 2, name: required'."""
+    text = _FORM_PATH.sub(_form_path, problem)
+    return text[:1].upper() + text[1:]
 
 
 def complete(config, mode):
