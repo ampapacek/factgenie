@@ -62,6 +62,24 @@ const perExample = {
         return out;
     },
 
+    // Indexes of the unsaved items with nothing in them (not skipped by the annotator either).
+    emptyUnsaved(items) {
+        return perExample.unsaved(items).filter((i) => items[i].skipped !== true && !perExample.hasContent(items[i]));
+    },
+
+    // What the finish confirmation says: how many items are saved now, and what happens to the empty ones (no
+    // sentence when there are none). Example numbers count from 1.
+    finishSummary(items, canSkip) {
+        const n = perExample.unsaved(items).length;
+        const saved = `${n} unsaved ${n === 1 ? "example" : "examples"} will be saved now.`;
+        const empty = perExample.emptyUnsaved(items).map((i) => i + 1);
+        if (empty.length === 0) {
+            return { saved, empty: "" };
+        }
+        const which = empty.length === 1 ? `Example ${empty[0]} has` : `Examples ${empty.join(", ")} have`;
+        return { saved, empty: `${which} no annotation and will be saved as ${canSkip ? "skipped" : "empty"}.` };
+    },
+
     // What an item still needs before it can be saved: the labels of the selects without an answer and of the
     // sliders never moved (`collectSliders` lists only the moved ones). The labels are the page's form; a skipped
     // item needs nothing.

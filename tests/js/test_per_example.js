@@ -65,4 +65,10 @@ assert.strictEqual(perExample.firstIncomplete([{ saved: true }, done, empty()], 
 assert.deepStrictEqual(perExample.firstIncomplete([empty(), partial], true, ...form), { index: 1, selects: ["Q"], sliders: ["Forma", "Obsah"] });
 assert.strictEqual(perExample.firstIncomplete([{ ...partial, skipped: true }], false, ...form), null);
 
+// finish summary: the count, and a sentence only when there are empty unsaved items
+assert.deepStrictEqual(perExample.emptyUnsaved([{ saved: true }, empty(), partial, { ...empty(), skipped: true }]), [1]);
+assert.deepStrictEqual(perExample.finishSummary([{ saved: true }, partial], true), { saved: "1 unsaved example will be saved now.", empty: "" });
+assert.deepStrictEqual(perExample.finishSummary([partial, empty()], true), { saved: "2 unsaved examples will be saved now.", empty: "Example 2 has no annotation and will be saved as skipped." });
+assert.strictEqual(perExample.finishSummary([empty(), partial, empty()], false).empty, "Examples 1, 3 have no annotation and will be saved as empty.");
+
 console.log("per-example ok");

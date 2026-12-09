@@ -139,9 +139,10 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">
-          <p>All remaining examples in this batch will be saved now.</p>
-          <p>Examples with no annotation will be marked as skipped when the campaign allows skipping.</p>
-          <p class="mb-0">After this, you cannot go back to continue the batch as unfinished.</p>
+          <p id="per-example-finish-saved"></p>
+          <p id="per-example-finish-empty" style="display: none"></p>
+          <p class="mb-0 text-muted small">You can still edit the saved examples afterwards with "Review saved
+            annotations".</p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Go back</button>

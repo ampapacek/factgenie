@@ -452,23 +452,38 @@ function saveCurrentAnnotations(example_idx) {
     annotation_set[example_idx]["timeLastSaved"] = Math.floor(Date.now() / 1000);
 }
 
+// Per-example "Save all and finish": whether every unsaved example has its selects and sliders, as "Mark example
+// as complete" asks; if not, opens the first one that misses an answer and says what is missing.
+function unsavedExamplesAnswered() {
+    saveCurrentAnnotations(current_example_idx);
+    const labels = requiredAnswerLabels();
+    const incomplete = perExample.firstIncomplete(annotation_set, !!metadata.config.skip, labels.selects, labels.sliders);
+    if (incomplete === null) {
+        return true;
+    }
+    if (incomplete.index !== current_example_idx) {
+        goToPage(incomplete.index);
+    }
+    checkRequiredAnswers(false, `finishing the batch (example ${incomplete.index + 1})`);
+    return false;
+}
+
 function submitAnnotations(options) {
     if (perExampleSaveMode && options?.confirmed !== true) {
+        if (!unsavedExamplesAnswered()) {
+            return;
+        }
+        if (perExample.unsaved(annotation_set).length === 0) {
+            showPerExampleEnd();
+            return;
+        }
         showPerExampleFinishConfirmation();
         return;
     }
 
     let submitted = annotation_set;
     if (perExampleSaveMode) {
-        saveCurrentAnnotations(current_example_idx);
-        // every example to send needs its selects and sliders, as "Mark example as complete" asks
-        const labels = requiredAnswerLabels();
-        const incomplete = perExample.firstIncomplete(annotation_set, !!metadata.config.skip, labels.selects, labels.sliders);
-        if (incomplete !== null) {
-            if (incomplete.index !== current_example_idx) {
-                goToPage(incomplete.index);
-            }
-            checkRequiredAnswers(false, `finishing the batch (example ${incomplete.index + 1})`);
+        if (!unsavedExamplesAnswered()) {
             return;
         }
         // saved examples are not sent again; an empty one is skipped when the campaign has a skip element
@@ -743,6 +758,9 @@ function markRedoDetail(idx, detail) {
 }
 
 function showPerExampleFinishConfirmation() {
+    const summary = perExample.finishSummary(annotation_set, !!metadata.config.skip);
+    $("#per-example-finish-saved").text(summary.saved);
+    $("#per-example-finish-empty").text(summary.empty).toggle(summary.empty !== "");
     $("#per-example-finish-confirm-btn").off("click").on("click", function () {
         bootstrap.Modal.getInstance(document.getElementById("per-example-finish-modal")).hide();
         submitAnnotations({ confirmed: true });
