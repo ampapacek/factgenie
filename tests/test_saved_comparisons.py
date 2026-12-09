@@ -41,3 +41,11 @@ def test_load_skips_broken_entries(tmp_path):
     path = tmp_path / "c.yml"
     path.write_text(yaml.safe_dump([{"name": "ok", "campaigns": ["a", "b"]}, {"name": "no campaigns"}, "junk"]))
     assert [i["name"] for i in saved_comparisons.load(path)] == ["ok"]
+
+
+def test_name_of_finds_the_same_campaigns_in_any_order(tmp_path):
+    path = tmp_path / "c.yml"
+    saved_comparisons.save(path, "A", ["a", "b"])
+    assert saved_comparisons.name_of(path, ["b", "a"]) == "A"
+    assert saved_comparisons.name_of(path, ["a", "b", "c"]) is None
+    assert saved_comparisons.name_of(tmp_path / "none.yml", ["a", "b"]) is None

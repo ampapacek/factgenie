@@ -31,6 +31,12 @@ def load(path):
     ]
 
 
+def name_of(path, campaign_ids):
+    """The name a comparison of these campaigns (in any order) is saved under, or None."""
+    wanted = set(campaign_ids)
+    return next((item["name"] for item in load(path) if set(item["campaigns"]) == wanted), None)
+
+
 def save(path, name, campaign_ids):
     """Add a comparison, or replace the one with the same name. Returns the stored entry."""
     name = (name or "").strip()

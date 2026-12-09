@@ -797,6 +797,7 @@ $(document).on('click', '#save-comparison-btn', () => {
         $('#save-comparison-status').removeClass('text-success text-danger')
             .addClass(answer.success ? 'text-success' : 'text-danger')
             .text(answer.success ? answer.message : answer.error);
+        if (answer.success) $('#save-comparison-btn').remove();
     });
 });
 $(document).on('click', '.delete-comparison', function () {

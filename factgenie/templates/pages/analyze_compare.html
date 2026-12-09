@@ -52,7 +52,9 @@
             {% endfor %}
           </dd>
         </dl>
-        {% if logged_in %}
+        {% if logged_in and page.saved_as %}
+        <small class="text-muted" id="save-comparison-status">Saved as "{{ page.saved_as }}"</small>
+        {% elif logged_in %}
         <button type="button" class="btn btn-outline-secondary btn-sm" id="save-comparison-btn"
           title="List this comparison on the Analyze page under a name"><small>Save comparison…</small></button>
         <small class="ms-2" id="save-comparison-status"></small>
