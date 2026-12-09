@@ -362,14 +362,24 @@ $(document).on("input change", ".crowdsourcing-slider input[type='range']", func
     $(this).closest(".crowdsourcing-slider").removeClass("slider-unset");
 });
 
-function markAnnotationAsComplete() {
-    const skipped = annotation_set[current_example_idx].skipped === true;
+// The labels of the page's selects and sliders (every example has the same form).
+function requiredAnswerLabels() {
+    const label = function () { return $(this).find("label").first().text().trim(); };
+    return {
+        selects: $(".crowdsourcing-option").not(".option-slider").map(label).get(),
+        sliders: $(".crowdsourcing-slider").map(label).get(),
+    };
+}
+
+// Whether every select and slider of the example on the page is filled in; if not, says which and marks the
+// unset sliders. `action` ends the message ("before ...").
+function checkRequiredAnswers(skipped, action) {
     // check whether all the selects have been filled (the default value is not selected)
     const allSelectsFilled = $(".crowdsourcing-option").find("select option:selected").filter(function () { return $(this).val() == ""; }).length == 0;
 
     if (!skipped && !allSelectsFilled) {
-        alert("Please select all the options before marking the annotation as complete.");
-        return;
+        alert(`Please select all the options before ${action}.`);
+        return false;
     }
 
     // a slider whose value still shows its data-default-value has not been set
@@ -382,7 +392,15 @@ function markAnnotationAsComplete() {
         unsetSliders.addClass("slider-unset");
         unsetSliders[0].scrollIntoView({ behavior: "smooth", block: "center" });
         const names = unsetSliders.map(function () { return `"${$(this).find("label").text().trim()}"`; }).get();
-        alert(`Please set ${names.length == 1 ? "the slider" : "the sliders"} ${names.join(", ")} before marking the annotation as complete.`);
+        alert(`Please set ${names.length == 1 ? "the slider" : "the sliders"} ${names.join(", ")} before ${action}.`);
+        return false;
+    }
+    return true;
+}
+
+function markAnnotationAsComplete() {
+    const skipped = annotation_set[current_example_idx].skipped === true;
+    if (!checkRequiredAnswers(skipped, "marking the annotation as complete")) {
         return;
     }
 
@@ -443,6 +461,16 @@ function submitAnnotations(options) {
     let submitted = annotation_set;
     if (perExampleSaveMode) {
         saveCurrentAnnotations(current_example_idx);
+        // every example to send needs its selects and sliders, as "Mark example as complete" asks
+        const labels = requiredAnswerLabels();
+        const incomplete = perExample.firstIncomplete(annotation_set, !!metadata.config.skip, labels.selects, labels.sliders);
+        if (incomplete !== null) {
+            if (incomplete.index !== current_example_idx) {
+                goToPage(incomplete.index);
+            }
+            checkRequiredAnswers(false, `finishing the batch (example ${incomplete.index + 1})`);
+            return;
+        }
         // saved examples are not sent again; an empty one is skipped when the campaign has a skip element
         submitted = perExample.remaining(annotation_set, !!metadata.config.skip);
         if (submitted.length === 0) {
@@ -573,6 +601,8 @@ function showPerExampleEnd() {
         $("#redo-done-box").show();
     }
     $("#review-saved-link").attr("href", reviewSavedUrl());
+    // redo has its own link to new work
+    $("#continue-new-link").attr("href", continueUrl()).toggle(!redoMode);
     $("#review-saved-box").show();
     $("#overlay-end").show();
 }

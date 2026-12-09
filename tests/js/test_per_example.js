@@ -48,4 +48,21 @@ assert.strictEqual(perExample.hasUnsavedWork([{ ...saved, skipped: true }], keys
 assert.strictEqual(perExample.hasUnsavedWork([{ ...saved, annotations: [] }], {}), false);
 assert.strictEqual(perExample.contentKey({ ...saved, timeLastSaved: 5 }), perExample.contentKey(saved));
 
+// missing answers: selects without an answer, sliders never moved; a skipped item needs nothing
+const form = [["Q"], ["Forma", "Obsah"]];
+assert.deepStrictEqual(perExample.missingAnswers({}, ...form), { selects: ["Q"], sliders: ["Forma", "Obsah"] });
+assert.deepStrictEqual(
+    perExample.missingAnswers({ options: [{ label: "Q ", index: "1" }], sliders: [{ label: "Forma", value: "3" }] }, ...form),
+    { selects: [], sliders: ["Obsah"] }
+);
+assert.deepStrictEqual(perExample.missingAnswers({ options: [{ label: "Q", index: "" }], skipped: true }, ...form), { selects: [], sliders: [] });
+
+// first incomplete: saved items are not checked; an empty one is left out only when the campaign can skip
+const done = { options: [{ label: "Q", index: "0" }], sliders: [{ label: "Forma" }, { label: "Obsah" }] };
+const partial = { ...empty(), annotations: [{ text: "x" }] };
+assert.strictEqual(perExample.firstIncomplete([{ saved: true }, done, empty()], true, ...form), null);
+assert.strictEqual(perExample.firstIncomplete([{ saved: true }, done, empty()], false, ...form).index, 2);
+assert.deepStrictEqual(perExample.firstIncomplete([empty(), partial], true, ...form), { index: 1, selects: ["Q"], sliders: ["Forma", "Obsah"] });
+assert.strictEqual(perExample.firstIncomplete([{ ...partial, skipped: true }], false, ...form), null);
+
 console.log("per-example ok");

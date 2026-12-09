@@ -62,6 +62,38 @@ const perExample = {
         return out;
     },
 
+    // What an item still needs before it can be saved: the labels of the selects without an answer and of the
+    // sliders never moved (`collectSliders` lists only the moved ones). The labels are the page's form; a skipped
+    // item needs nothing.
+    missingAnswers(item, selectLabels, sliderLabels) {
+        if (item?.skipped === true) {
+            return { selects: [], sliders: [] };
+        }
+        const label = (x) => `${x?.label ?? ""}`.trim();
+        const answered = new Set((item?.options || []).filter((o) => `${o?.index ?? ""}` !== "").map(label));
+        const moved = new Set((item?.sliders || []).map(label));
+        return {
+            selects: selectLabels.filter((l) => !answered.has(l)),
+            sliders: sliderLabels.filter((l) => !moved.has(l)),
+        };
+    },
+
+    // The first unsaved item that "Save all and finish" cannot send yet, or null. An empty item is not checked when
+    // the campaign can skip: `remaining` sends it as skipped.
+    firstIncomplete(items, canSkip, selectLabels, sliderLabels) {
+        for (const i of perExample.unsaved(items)) {
+            const item = items[i];
+            if (canSkip && item.skipped !== true && !perExample.hasContent(item)) {
+                continue;
+            }
+            const missing = perExample.missingAnswers(item, selectLabels, sliderLabels);
+            if (missing.selects.length > 0 || missing.sliders.length > 0) {
+                return { index: i, ...missing };
+            }
+        }
+        return null;
+    },
+
     // What an item holds, as a string to compare: the parts the annotator can change.
     contentKey(item) {
         const { annotations, flags, options, sliders, textFields, textLists, skipped, skipReason } = item || {};
