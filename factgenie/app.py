@@ -450,6 +450,7 @@ def analyze_compare():
             "none_selected": none_selected,
             "categories": joint.categories,
             "gamma_url": f"{app.config['host_prefix']}/analyze/compare/agreement/gamma",
+            "saved_as": saved_comparisons.name_of(ANALYZE_COMPARISONS_PATH, [c["id"] for c in page_campaigns]),
             "example_label": labels.pop() if len(labels) == 1 else example_parts.DEFAULT_LABEL,
         },
         host_prefix=app.config["host_prefix"],
