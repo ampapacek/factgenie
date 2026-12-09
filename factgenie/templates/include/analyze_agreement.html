@@ -35,7 +35,9 @@
               <dd>Pairs up the spans of the two (by position and category) and measures how far apart the matched
                 spans are, compared with how far apart random spans would be. 1 is perfect, 0 is chance level, and
                 it can go below 0. Unlike F1 it corrects for chance and forgives slightly shifted boundaries. It uses only the
-                outputs where both raters marked spans, so it can be higher than F1 when one rater often marks nothing.</dd>
+                outputs where both raters marked spans, so it can be higher than F1 when one rater often marks nothing. A wrong category weighs heavily: two raters who mark the same
+                span with different categories can score lower than two who mark nothing in common. Compare with
+                <i>F1, any category</i> to see whether they find the same problems.</dd>
               <dt>Sliders: r · difference</dt>
               <dd>The correlation <i>r</i> of the two values (1: they rank the outputs alike, 0: unrelated, below 0:
                 opposite) and their mean absolute difference (Δ, lower is better). A rater who is always one point

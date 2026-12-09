@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from slugify import slugify
 from tqdm import tqdm
 
+import factgenie.access as access
 from factgenie import (
     CROWDSOURCING_CONFIG_DIR,
     DATASET_CONFIG_PATH,
@@ -22,7 +23,6 @@ from factgenie import (
     MAIN_CONFIG_PATH,
     RESOURCES_CONFIG_PATH,
 )
-import factgenie.access as access
 from factgenie.campaign import CampaignMode
 
 logger = logging.getLogger("factgenie")

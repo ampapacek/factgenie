@@ -30,7 +30,12 @@ from types import SimpleNamespace
 import factgenie.campaign_config as campaign_config
 import factgenie.workflows as workflows
 from factgenie import OUTPUT_DIR
-from factgenie.campaign import CampaignMode, CampaignStatus, ExampleStatus, record_problems
+from factgenie.campaign import (
+    CampaignMode,
+    CampaignStatus,
+    ExampleStatus,
+    record_problems,
+)
 from factgenie.llm_campaign import load_additional_context_for_example
 from factgenie.models import ModelFactory
 

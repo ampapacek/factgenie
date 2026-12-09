@@ -130,6 +130,7 @@ const spanReasons = {
                             <textarea class="form-control annotation-reason-input" rows="3" placeholder="Enter your reason..."></textarea>
                         </div>
                         <div class="modal-footer">
+                            <small class="text-muted me-auto">Ctrl+Enter saves</small>
                             <button type="button" class="btn btn-outline-secondary" data-action="cancel">Cancel</button>
                             <button type="button" class="btn btn-secondary" data-action="no-reason">No reason</button>
                             <button type="button" class="btn btn-primary" data-action="save">Save</button>
@@ -148,7 +149,7 @@ const spanReasons = {
             this._renderPresets();
         });
         $modal.on('keydown', '.annotation-reason-input', e => {
-            if (e.key === 'Enter' && e.ctrlKey) {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 this._finish('save');
             }

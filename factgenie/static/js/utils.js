@@ -619,11 +619,11 @@ function createTextListElem(list) {
         </div>
         <div class="row mt-2 align-items-center">
         <div class="col-auto"><div class="form-check"><input type="checkbox" class="form-check-input" name="listEmptyConfirmation">
-        <label class="form-check-label">Annotators can tick that the list is empty, with the text</label></div></div>
+        <label class="form-check-label">${mode === "llm_eval" ? "The model" : "Annotators"} can mark the list as empty, with the text</label></div></div>
         <div class="col-4"><input type="text" class="form-control" name="listEmptyLabel" placeholder="Nothing to add"></div>
         </div>
         <div class="row mt-2 align-items-center">
-        <div class="col-auto"><small class="text-muted">Per-item choices: questions the annotator answers for every item</small></div>
+        <div class="col-auto"><small class="text-muted">Per-item choices: questions ${mode === "llm_eval" ? "the model" : "the annotator"} answers for every item</small></div>
         <div class="col-auto"><button type="button" class="btn btn-outline-secondary btn-sm" onclick="$(this).closest('.text-list').find('.text-list-groups').append(createChoiceGroupElem({}));">+</button></div>
         </div>
         <div class="text-list-groups"></div>

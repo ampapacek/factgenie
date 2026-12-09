@@ -378,7 +378,10 @@ function updateCampaignBlocks(shownIds) {
         const shown = boxes.filter((box) => box.style.display !== "none");
         const setup_id = $(this).closest(".output-group").attr("data-setup-id");
         const campaign_id = $(this).attr("data-campaign");
-        for (const kind of ["missing", "skipped"]) {
+        // an output no annotator of the campaign has a record of was not part of it (e.g. a reference output):
+        // nobody is named as missing there
+        const inCampaign = boxes.some((box) => box.getAttribute("data-empty") !== "missing");
+        for (const kind of inCampaign ? ["missing", "skipped"] : ["skipped"]) {
             const names = boxes
                 .filter((box) => box.getAttribute("data-empty") === kind && selected.has(box.getAttribute("data-ann-col")))
                 .map((box) => ({ column: current_columns.get(box.getAttribute("data-ann-col")), reason: box.getAttribute("data-skip-reason") }))
@@ -414,8 +417,8 @@ function updateCampaignBlocks(shownIds) {
             .map((name) => [name.getAttribute("data-ann-col"), name.classList.contains(MatchHighlights.FOCUS_CLASS)]));
         note.empty();
         if (notes) {
-            setupNote(note, "no annotation", notes.missing, withCampaign);
-            setupNote(note, "skipped", notes.skipped, withCampaign);
+            setupNote(note, "not annotated by", notes.missing, withCampaign);
+            setupNote(note, "skipped by", notes.skipped, withCampaign);
         }
         note.find(".setup-note-name").each(function () {
             const column = this.getAttribute("data-ann-col");
