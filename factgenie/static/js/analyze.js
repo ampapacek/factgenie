@@ -629,9 +629,16 @@ const Analyze = {
         return `${prefix}/analyze/compare?${ids.map(id => `campaign=${encodeURIComponent(id)}`).join('&')}`;
     },
 
+    // One line naming the campaign of each letter ("A = id · B = id"), repeated above the joint tables so the letters
+    // can be read without scrolling back to the list at the top. Same markup as `campaign_legend` in the templates.
+    jointLegendHtml(campaigns) {
+        const items = campaigns.map(c => `<b>${this.escape(c.letter)}</b> = ${this.escape(c.id)}`).join(' · ');
+        return `<div class="small text-muted joint-legend mb-1">${items}</div>`;
+    },
+
     // A table with a column group per campaign: `keys` are the leading columns (`{title, cell(row)}`), `values` the
     // columns repeated for each campaign (`{title, cell(value, row), tooltip?}`, `value` being `campaignOf(row, id)`).
-    // The first header row names the campaigns by letter, the second the columns.
+    // The first header row names the campaigns by letter, the second the columns; a legend line comes first.
     jointTableHtml(id, keys, campaigns, values, rows, campaignOf = (row, cid) => (row.campaigns || {})[cid]) {
         const head1 = keys.map(k => `<th rowspan="2">${this.escape(k.title)}</th>`).join('') +
             campaigns.map(c => `<th colspan="${values.length}" class="text-center joint-campaign joint-group-start" title="${this.escape(c.id)}">${this.escape(c.letter)}</th>`).join('');
@@ -646,7 +653,7 @@ const Analyze = {
                 const value = campaignOf(row, c.id);
                 return `<td class="text-end${start(i)}">${value === undefined || value === null ? '' : v.cell(value, row)}</td>`;
             }).join('')).join('') + '</tr>').join('');
-        return `<table id="${id}" class="table table-bordered table-hover table-sm joint-table"><thead><tr>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody></table>`;
+        return this.jointLegendHtml(campaigns) + `<table id="${id}" class="table table-bordered table-hover table-sm joint-table"><thead><tr>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody></table>`;
     },
 
     categoryBadge(categories, index) {

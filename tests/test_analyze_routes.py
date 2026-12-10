@@ -415,6 +415,11 @@ def test_compare_page_has_what_its_script_fills(setup):
         html,
     )
     assert "Not compared: slider <i>Quality</i> (only in A)" in html
+    # the letter legend is repeated above the Agreement tables (across/within and by pair)
+    legend = '<div class="small text-muted joint-legend mb-1"><b>A</b> = human · <b>B</b> = judges</div>'
+    assert html.count(legend) == 2
+    assert html.index(legend, html.index('id="pane-agreement"')) < html.index('id="agreement-groups"')
+    assert "joint-legend" not in setup.get("/analyze/detail/human?tab=agreement").get_data(as_text=True)
     statistics = json.loads(re.search(r"window\.statistics = (\{.*\});", html).group(1))
     assert statistics["spans"]["span"][0]["campaigns"].keys() == {"human", "judges"}
     assert statistics["agreement"]["matrix"]["raters"][-2:] == ["judges/g0", "judges/g1"]

@@ -303,6 +303,11 @@ test('a joint table has a column group per campaign', () => {
     // a campaign without a row in a group has empty cells
     const setupCells = tables.eq(1).find('tbody td').map((_, td) => $(td).text()).get();
     assertEqual(setupCells.slice(-4), ['', '', '', '']);
+    // each table has the letter legend right above it
+    const legends = $('<div>').html(html).find('.joint-legend');
+    assertEqual(legends.length, 3);
+    assertEqual(legends.first().text(), 'A = hum · B = llm');
+    assertEqual(legends.first().next()[0].id, 'joint-span-table');
 });
 
 test('joint extra fields and sliders read the right campaign', () => {

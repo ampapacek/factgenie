@@ -8,6 +8,10 @@
           key %}{{ a.alias or a.label }}{% else %}?{% endfor %}</span>{% endmacro %}
       {% macro letter(campaign_id) %}{% for c in page.campaigns or [] if c.id == campaign_id %}{{ c.letter }}{% endfor
       %}{% endmacro %}
+      {# the letters of the joint page in one line above a table (as `Analyze.jointLegendHtml`); nothing for one campaign #}
+      {% macro campaign_legend() %}{% if page.campaigns %}<div class="small text-muted joint-legend mb-1">{% for c in
+        page.campaigns %}<b>{{ c.letter }}</b> = {{ c.id }}{{ ' · ' if not loop.last }}{% endfor %}</div>{% endif %}{%
+      endmacro %}
       {% set no_f1 = 'Neither ' ~ who ~ ' of the pair marked a span here, so F1 says nothing.' %}
       {% set no_r = 'Needs two or more shared values that vary on both sides.' %}
       {% macro num2(value, why) %}{% if value is none %}<span class="text-muted" title="{{ why }}">—</span>{% else
@@ -77,6 +81,7 @@
         {% if ag.groups %}
         {% set no_within = 'No pair of raters here: a campaign with one selected rater has no pair within it.' %}
         <h5 class="mt-4">Across and within campaigns</h5>
+        {{ campaign_legend() }}
         <div class="table-responsive">
         <table class="table table-bordered table-sm w-auto" id="agreement-groups">
           <thead>
@@ -210,6 +215,7 @@
             {% endfor %}
           </select>
         </div>
+        {% if ag.matrix.groups %}{{ campaign_legend() }}{% endif %}
         {# the first rater of each campaign: its column starts with the double line #}
         {% set group_starts = (ag.matrix.groups or []) | map(attribute='raters') | map('first') | list %}
         {% for m in ag.matrix.measures %}
