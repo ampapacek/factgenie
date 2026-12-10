@@ -179,3 +179,26 @@ def preview_text(texts, preview_part, input_text, limit=PREVIEW_FALLBACK_CHARS):
         if text:
             return text
     return _collapse(input_text)[:limit]
+
+
+def prompt_input(example, texts, input_parts=None):
+    """
+    What an LLM prompt gets of an example: `(data, parts)`, the values of `{data}` and `{parts[<name>]}`.
+
+    `texts` are the named parts of the example (`dataset.get_parts(example)["texts"]`). Without named parts, `data` is
+    the example as it is and `parts` is empty. With named parts, `parts` holds the plain text of every part, and `data`
+    is the plain text of the parts named in `input_parts` (None: all), in document order, each under its name as a
+    heading line ("## <name>", a blank line, the text; parts separated by a blank line). A chosen part the example
+    does not have is left out; an example that has none of the chosen parts raises `ValueError`.
+    """
+    texts = dict(texts or {})
+    if not texts:
+        return example, {}
+    chosen = [name for name in texts if input_parts is None or name in input_parts]
+    if not chosen:
+        raise ValueError(
+            f"the example has none of the input parts {', '.join(map(repr, input_parts))}"
+            f" (its parts: {', '.join(map(repr, texts))})"
+        )
+    data = "\n\n".join(f"## {name}\n\n{texts[name]}" for name in chosen)
+    return data, texts

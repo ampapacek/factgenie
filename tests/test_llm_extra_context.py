@@ -50,6 +50,9 @@ class FakeDataset:
     def get_example(self, split, idx):
         return {"text": "x"}
 
+    def get_parts(self, example):
+        return {"id": None, "texts": {}}
+
 
 def process(model, config, idx=0):
     row = {"dataset": "ds", "split": "test", "example_idx": idx, "setup_id": "main"}
@@ -65,7 +68,7 @@ def test_context_reaches_the_template():
 def test_context_is_loaded_and_passed_to_the_model(outputs):
     model = FakeModel()
     res = process(model, CONFIG)
-    assert model.kwargs == {"context": {"notes": "context text"}}
+    assert model.kwargs == {"context": {"notes": "context text"}, "parts": {}}
     assert res["output"] == "main text"
 
 
@@ -79,7 +82,7 @@ def test_missing_context_output_is_an_error(outputs):
 def test_nothing_changes_without_the_key(outputs, config):
     model = FakeModel()
     process(model, config)
-    assert model.kwargs == {}
+    assert model.kwargs == {"parts": {}}
     assert load_additional_context_for_example(None, "ds", "test", 0, config) == {}
 
 

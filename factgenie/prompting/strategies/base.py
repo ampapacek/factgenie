@@ -68,6 +68,8 @@ class InvalidOutputLengthException(Exception):
 class SequentialStrategy(PromptingStrategy):
     # Constants to be used by derived sequential strategies to avoid any typo mistakes (and become rename-proof).
     DATA = "data"
+    # the named input parts of the example, `{parts[<name>]}` in a prompt (empty for a dataset without parts)
+    PARTS = "parts"
     TEXT = "text"
     OUTPUT = "output"
     ANNOTATIONS = "annotations"
@@ -92,10 +94,10 @@ class SequentialStrategy(PromptingStrategy):
 
     def verify_sequence(self):
         if self.mode == CampaignMode.LLM_GEN:
-            current_keys = {self.DATA}
+            current_keys = {self.DATA, self.PARTS}
             expected_outputs = {self.OUTPUT}
         elif self.mode == CampaignMode.LLM_EVAL:
-            current_keys = {self.DATA, self.TEXT}
+            current_keys = {self.DATA, self.PARTS, self.TEXT}
             if self.config.get("additional_context_sources"):
                 current_keys.add("context")
 
@@ -155,8 +157,8 @@ class SequentialStrategy(PromptingStrategy):
 
     def get_output(self, api: ModelAPI, data, text=None, **extra_fields):
         try:
-            # Initial condition
-            current = [{**extra_fields, "data": data}]
+            # Initial condition; `parts` is always there, so that `{parts[...]}` fails loudly for an unknown part
+            current = [{self.PARTS: {}, **extra_fields, "data": data}]
             if text is not None:
                 current[0]["text"] = text
 

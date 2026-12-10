@@ -22,6 +22,9 @@ class FakeDataset:
     def get_example(self, split, example_idx):
         return {"text": f"example {example_idx}"}
 
+    def get_parts(self, example):
+        return {"id": None, "texts": {}}
+
 
 class FakeModel:
     def __init__(self, fail_on=None, on_call=None):
@@ -29,7 +32,7 @@ class FakeModel:
         self.fail_on = fail_on
         self.on_call = on_call
 
-    def generate_output(self, data):
+    def generate_output(self, data, parts=None):
         self.calls.append(data)
         if self.on_call is not None:
             self.on_call(len(self.calls))

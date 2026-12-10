@@ -29,7 +29,7 @@ from types import SimpleNamespace
 
 import factgenie.campaign_config as campaign_config
 import factgenie.workflows as workflows
-from factgenie import OUTPUT_DIR
+from factgenie import OUTPUT_DIR, example_parts
 from factgenie.campaign import (
     CampaignMode,
     CampaignStatus,
@@ -363,7 +363,12 @@ def _process_example(app, mode, campaign_id, row, datasets, model, config=None):
     dataset_id = row["dataset"]
     split = row["split"]
     example_idx = row["example_idx"]
-    example = datasets[dataset_id].get_example(split, example_idx)
+    dataset = datasets[dataset_id]
+    example = dataset.get_example(split, example_idx)
+    # `{data}`: the chosen input parts as plain text (the example as it is without parts); `{parts[name]}`: one part
+    data, parts = example_parts.prompt_input(
+        example, dataset.get_parts(example)["texts"], (config or {}).get("input_parts")
+    )
 
     if mode == CampaignMode.LLM_EVAL:
         setup_id = row.get("setup_id")
@@ -381,11 +386,11 @@ def _process_example(app, mode, campaign_id, row, datasets, model, config=None):
             )
         context = load_additional_context_for_example(app, dataset_id, split, example_idx, config)
         extra = {"context": context} if context else {}
-        res = model.generate_output(data=example, text=generated_output["output"], **extra)
+        res = model.generate_output(data=data, text=generated_output["output"], parts=parts, **extra)
         # keep the annotated text in the object
         res["output"] = generated_output["output"]
     else:
-        res = model.generate_output(data=example)
+        res = model.generate_output(data=data, parts=parts)
 
     return res
 
