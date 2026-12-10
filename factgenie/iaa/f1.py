@@ -57,6 +57,9 @@ def compute_span_counts(example_index, combinations):
     return dataset_level_counts, example_level_counts
 
 
+EXAMPLE_KEY = ("dataset", "split", "setup_id", "example_idx")
+
+
 def compute_f1_scores(span_index, annotator_groups, example_list, match_mode="hard", category_breakdown=False):
     """
     Compute precision, recall, and F1-score between reference and hypothesis spans.
@@ -79,9 +82,18 @@ def compute_f1_scores(span_index, annotator_groups, example_list, match_mode="ha
     categories = sorted(span_index["annotation_type"].unique())
     metrics = _initialize_metrics(categories=categories)
 
+    # Split the spans into reference and hypothesis and group them by example once: filtering the whole index for
+    # every example made many pairs very slow
+    ref_spans, hyp_spans = get_ref_hyp_spans(span_index, annotator_groups)
+    ref_by_example, hyp_by_example = _by_example(ref_spans), _by_example(hyp_spans)
+    no_spans = span_index.iloc[0:0]
+
     # Process each example
     for example_tuple in example_list.itertuples(index=False):
-        metrics = _process_example(example_tuple, span_index, annotator_groups, metrics, match_mode)
+        key = tuple(example_tuple)
+        metrics = _process_example(
+            ref_by_example.get(key, no_spans), hyp_by_example.get(key, no_spans), metrics, match_mode
+        )
 
     # Calculate final scores
     _calculate_results(metrics)
@@ -112,19 +124,13 @@ def _initialize_metrics(categories):
     return metrics
 
 
-def _process_example(example_tuple, span_index, annotator_groups, metrics, match_mode):
-    """Process a single example and update metrics."""
-    dataset, split, setup_id, example_idx = example_tuple
+def _by_example(spans):
+    """`{(dataset, split, setup_id, example_idx): spans of that example}`."""
+    return {tuple(key): group for key, group in spans.groupby(list(EXAMPLE_KEY), sort=False, observed=True)}
 
-    # Filter spans for this example
-    example_spans = span_index[
-        (span_index["dataset"] == dataset)
-        & (span_index["split"] == split)
-        & (span_index["setup_id"] == setup_id)
-        & (span_index["example_idx"] == example_idx)
-    ]
-    example_ref_spans, example_hyp_spans = get_ref_hyp_spans(example_spans, annotator_groups)
 
+def _process_example(example_ref_spans, example_hyp_spans, metrics, match_mode):
+    """Process the reference and hypothesis spans of a single example and update metrics."""
     metrics["ref_count"] += example_ref_spans.shape[0]
     metrics["hyp_count"] += example_hyp_spans.shape[0]
 
