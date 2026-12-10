@@ -18,6 +18,7 @@ const window = createWindow(['utils.js', 'campaigns.js'], ['gatherConfig', 'fill
       <div id="context-sources"></div>
       <button type="button" id="add-context-source"></button>
       <div id="context-sources-warning" style="display: none;"></div>
+      <small id="prompt-inputs-summary"></small>
       <table><tbody id="selectedDatasetsContent"></tbody></table>`;
 });
 const { test, finish } = runner();
@@ -50,6 +51,10 @@ const options = () => $("#context-sources .context-setup").first().find("option"
         $("#context-sources .context-setup").val('reference-answers').trigger("change");
         assertEqual(sent(), [{ field: 'reference', setupId: 'reference-answers', description: '' }], 'sent');
         assertEqual($("#context-sources .context-placeholder").text(), '{context[reference]}', 'placeholder');
+    });
+
+    test('the summary next to the collapsed block names the output sent', () => {
+        assertEqual($("#prompt-inputs-summary").text(), '{context[reference]} = reference-answers', 'summary');
     });
 
     test('a row not used in the prompt, and a placeholder without a row, are warned about', () => {

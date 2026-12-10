@@ -1669,13 +1669,15 @@ th.cov-shade-1 {
 }
 
 /* Advanced settings toggle of the LLM campaign forms: the chevron turns down when open */
-#advanced-settings-toggle .advanced-chevron {
+#advanced-settings-toggle .advanced-chevron,
+#prompt-inputs-toggle .advanced-chevron {
   width: 0.8em;
   font-size: 0.8em;
   transition: transform 0.15s;
 }
 
-#advanced-settings-toggle[aria-expanded="true"] .advanced-chevron {
+#advanced-settings-toggle[aria-expanded="true"] .advanced-chevron,
+#prompt-inputs-toggle[aria-expanded="true"] .advanced-chevron {
   transform: rotate(90deg);
 }
 

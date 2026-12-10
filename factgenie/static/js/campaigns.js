@@ -1521,6 +1521,7 @@ function renderInputParts() {
     });
     $("#input-parts-row").toggle(names.length > 0);
     updateInputPartsWarning();
+    updatePromptInputsSummary();
 }
 
 // A box was (un)ticked: the ticked parts become the choice (null when all are), at least one stays ticked.
@@ -1534,6 +1535,7 @@ function onInputPartChange() {
     }
     inputPartsChoice = ticked.length === boxes.length ? null : ticked;
     updateInputPartsWarning();
+    updatePromptInputsSummary();
 }
 
 // The names used as {parts[name]} in a prompt.
@@ -1697,6 +1699,23 @@ function updateContextSources() {
     warning.empty();
     problems.forEach((problem) => warning.append($("<div>").text(problem)));
     warning.toggle(problems.length > 0);
+    updatePromptInputsSummary();
+}
+
+// The line next to the collapsed "Prompt inputs" toggle: what {data} gets and which other outputs are sent.
+function updatePromptInputsSummary() {
+    const summary = $("#prompt-inputs-summary");
+    if (summary.length === 0) return;
+    const items = [];
+    if (selectedPartNames().length > 0) {
+        items.push(`{data}: ${inputPartsChoice === null ? "all parts" : inputPartsChoice.join(", ")}`);
+    }
+    if ($("#context-sources").length > 0) {
+        getContextSources().filter((s) => s.field).forEach((s) => {
+            items.push(`{context[${s.field}]} = ${s.setupId || "?"}`);
+        });
+    }
+    summary.text(items.join(" · "));
 }
 
 function initContextSources() {

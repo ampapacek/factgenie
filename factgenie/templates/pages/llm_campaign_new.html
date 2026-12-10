@@ -251,41 +251,58 @@
                 </div>
               </div>
 
-              <div class="row g-3 mb-3 align-items-center" id="input-parts-row" style="display: none;">
-                <div class="col-auto">
-                  <i class="fa fa-columns"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Input parts sent as <code>{data}</code></span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">The named parts of the selected datasets. At least one stays
-                      ticked; <code>{parts[name]}</code> gives any part, ticked or not.</small>
+              <div class="mt-2 mb-2">
+                <a class="text-decoration-none" id="prompt-inputs-toggle" data-bs-toggle="collapse"
+                  href="#prompt-inputs" role="button" aria-expanded="false" aria-controls="prompt-inputs">
+                  <i class="fa fa-chevron-right advanced-chevron" aria-hidden="true"></i> <i class="fa fa-columns"></i>
+                  Prompt inputs: parts{% if mode == 'llm_eval' %} and other outputs{% endif %}
+                </a>
+                <small class="text-muted ms-2" id="prompt-inputs-summary"></small>
+              </div>
+              <div class="collapse" id="prompt-inputs">
+                <div class="mb-2">
+                  <small class="form-text text-muted">Select the datasets in the Data tab first: the parts and the
+                    outputs offered here come from them.</small>
+                </div>
+
+                <div class="row g-3 mb-3 align-items-center" id="input-parts-row" style="display: none;">
+                  <div class="col-auto">
+                    <span style="margin-right: 10px;">Input parts sent as <code>{data}</code></span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted">The named parts of the selected datasets, all ticked by
+                        default. At least one stays ticked; <code>{parts[name]}</code> gives any part, ticked or
+                        not.</small>
+                    </div>
+                  </div>
+                  <div class="form-group mt-1">
+                    <div id="input-parts"></div>
                   </div>
                 </div>
-                <div class="form-group mt-1">
-                  <div id="input-parts"></div>
+
+                {% if mode == 'llm_eval' %}
+                <div class="row g-3 mb-3 align-items-center" id="context-sources-row">
+                  <div class="col-auto">
+                    <span style="margin-right: 10px;">Other outputs in the prompt</span>
+                    <div class="mb-2">
+                      <small class="form-text text-muted">Each row puts the same example's output of another setup
+                        into the prompt as <code>{context[name]}</code>, e.g. a reference answer: name
+                        <code>reference</code>, output <code>reference-answers</code>, and
+                        <code>{context[reference]}</code> in the prompt. An example without that output gets an empty
+                        text. The description is a note for you; it is not sent to the model. Do not also evaluate
+                        that output.</small>
+                    </div>
+                  </div>
+                  <div class="form-group mt-1">
+                    <div id="context-sources"></div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary mt-1" id="add-context-source">
+                      <i class="fa fa-plus"></i> Add output
+                    </button>
+                  </div>
                 </div>
+                {% endif %}
               </div>
               <div id="input-parts-warning" class="alert alert-warning small mb-3 py-1" style="display: none;"></div>
-
               {% if mode == 'llm_eval' %}
-              <div class="row g-3 mb-3 align-items-center" id="context-sources-row">
-                <div class="col-auto">
-                  <i class="fa fa-files-o"></i>
-                  <span style="margin-left: 5px; margin-right: 10px;">Other outputs in the prompt</span>
-                  <div class="mb-2">
-                    <small class="form-text text-muted">Each row puts the same example's output of another setup
-                      into the prompt as <code>{context[name]}</code>, e.g. a reference answer: name
-                      <code>reference</code>, output <code>reference-answers</code>, and
-                      <code>{context[reference]}</code> in the prompt. An example without that output gets an empty text.
-                      Do not also evaluate that output.</small>
-                  </div>
-                </div>
-                <div class="form-group mt-1">
-                  <div id="context-sources"></div>
-                  <button type="button" class="btn btn-sm btn-outline-secondary mt-1" id="add-context-source">
-                    <i class="fa fa-plus"></i> Add output
-                  </button>
-                </div>
-              </div>
               <div id="context-sources-warning" class="alert alert-warning small mb-3 py-1" style="display: none;"></div>
               {% endif %}
 
