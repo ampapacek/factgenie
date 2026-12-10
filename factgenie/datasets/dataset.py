@@ -211,6 +211,24 @@ class Dataset(ABC):
         """
         return {"id": None, "texts": {}}
 
+    def get_part_names(self):
+        """
+        The names of the named parts of the dataset, in the order they first appear: the configured part fields, or
+        the parts found in the examples of every split (read once, then kept). Empty for a dataset without parts.
+        """
+        if self.has_part_fields:
+            return list(self.part_config["parts"])
+        if getattr(self, "_part_names", None) is None:
+            names = []
+            for split in self.splits:
+                self._ensure_split_loaded(split)
+                for example in self.examples[split] or []:
+                    for name in self.get_parts(example)["texts"]:
+                        if name not in names:
+                            names.append(name)
+            self._part_names = names
+        return list(self._part_names)
+
     def find_example_by_id(self, split, example_id):
         """
         The index of the first example of the split with this ID, or None (no ID, unknown ID or unknown split).

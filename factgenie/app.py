@@ -1618,6 +1618,9 @@ def llm_campaign_new():
 
     datasets = workflows.get_local_dataset_overview(app)
     datasets = {k: v for k, v in datasets.items() if v["enabled"]}
+    # the form offers the named input parts of the selected datasets (`input_parts`)
+    for dataset_id, overview in datasets.items():
+        overview["part_names"] = workflows.dataset_part_names(app, dataset_id)
 
     if mode == CampaignMode.LLM_EVAL:
         available_data = workflows.get_model_outputs_overview(app, datasets)

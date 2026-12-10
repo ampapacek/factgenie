@@ -207,3 +207,23 @@ def test_html_parts_tolerates_control_characters():
     assert parts["id"] == "a1"
     assert parts["texts"] == {"p": "x y z"}
     assert ep.text_of("a\x1fb") == "a b"
+
+
+def test_part_names_of_an_html_dataset_in_order_of_appearance(data_dir):
+    folder = data_dir / "h" / "train"
+    folder.mkdir(parents=True)
+    (folder / "0.html").write_text("<div data-part='question'>q</div>")
+    (folder / "1.html").write_text("<div data-part='sources'>s</div><div data-part='question'>q</div>")
+    (data_dir / "h" / "dev").mkdir()
+    (data_dir / "h" / "dev" / "0.html").write_text("<div data-part='notes'>n</div>")
+    data = basic.HTMLDataset("h", splits=["train", "dev"])
+    assert data.get_part_names() == ["question", "sources", "notes"]
+
+
+def test_part_names_of_field_and_part_less_datasets(data_dir):
+    (data_dir / "l").mkdir()
+    (data_dir / "l" / "train.jsonl").write_text('{"a": "x"}\n')
+    assert basic.JSONLDataset("l", splits=["train"], parts=["a", "b"]).get_part_names() == ["a", "b"]
+    (data_dir / "p").mkdir()
+    (data_dir / "p" / "train.txt").write_text("one\n")
+    assert basic.PlainTextDataset("p", splits=["train"]).get_part_names() == []

@@ -521,6 +521,18 @@ def get_local_dataset_overview(app):
     return overview
 
 
+def dataset_part_names(app, dataset_id):
+    """The names of the named input parts of a loaded dataset; empty when it has none or cannot be read."""
+    dataset = app.db.get("datasets_obj", {}).get(dataset_id)
+    if dataset is None:
+        return []
+    try:
+        return dataset.get_part_names()
+    except Exception:
+        logger.exception(f"Dataset {dataset_id}: could not read the names of its parts")
+        return []
+
+
 def get_dataset_class(submodule, class_name):
     # Dynamically import the class
     module = importlib.import_module("factgenie.datasets")
