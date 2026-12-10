@@ -901,3 +901,49 @@ def test_form_problems_name_the_form_fields():
     )
     assert wording("text_lists[0].choice_groups[1].default_values: x") == "Text list 1, choice 2, default values: x"
     assert wording("api_provider: required") == "API provider: required"
+
+
+# -----------------
+# input_parts: the named input parts an LLM campaign sends as {data}
+# -----------------
+
+GEN = {"api_provider": "openai", "model": "m", "prompt_template": "{data}"}
+GEN_FORM = {"apiProvider": "openai", "modelName": "m", "promptTemplate": "{data}"}
+
+
+def test_input_parts_is_optional_and_null_means_all():
+    assert "input_parts" not in normalize(GEN, "llm_gen")
+    assert normalize({**GEN, "input_parts": None}, "llm_gen")["input_parts"] is None
+    assert normalize({**GEN, "input_parts": ["question"]}, "llm_gen")["input_parts"] == ["question"]
+
+
+def test_input_parts_must_be_a_non_empty_list_of_distinct_names():
+    assert problems_of({**GEN, "input_parts": []}, "llm_gen") == [
+        "input_parts: needs at least one part (null: all parts)"
+    ]
+    assert problems_of({**GEN, "input_parts": "question"}, "llm_gen") == ["input_parts: must be a list"]
+    assert problems_of({**GEN, "input_parts": ["question", ""]}, "llm_gen") == [
+        "input_parts[1]: must be a non-empty string"
+    ]
+    assert problems_of({**GEN, "input_parts": ["a", "a"]}, "llm_gen") == ["input_parts: part 'a' is used twice"]
+
+
+def test_input_parts_is_a_key_of_llm_campaigns_only():
+    warnings = []
+    normalize(
+        {"service": "local", "sort_order": "keep-all", "flags": ["f"], "input_parts": ["q"]}, "crowdsourcing", warnings
+    )
+    assert warnings == ["input_parts: unknown key"]
+
+
+def test_form_input_parts():
+    assert from_form({**GEN_FORM, "inputParts": ["question"]}, "llm_gen")["input_parts"] == ["question"]
+    # null (every part ticked, or no parts) removes the key, also the one of the loaded config
+    assert "input_parts" not in from_form(
+        {**GEN_FORM, "inputParts": None}, "llm_gen", base={"input_parts": ["sources"]}
+    )
+    # a form that does not send the key keeps the loaded config's value
+    assert from_form(GEN_FORM, "llm_gen", base={"input_parts": ["sources"]})["input_parts"] == ["sources"]
+    with pytest.raises(ConfigError) as e:
+        from_form({**GEN_FORM, "inputParts": []}, "llm_gen")
+    assert e.value.problems == ["Input parts: needs at least one part (null: all parts)"]

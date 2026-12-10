@@ -709,6 +709,18 @@ def _api_provider(value, path, report):
     return value
 
 
+def _input_parts(value, path, report):
+    """The named input parts sent as `{data}`: null (all parts), or a non-empty list of distinct part names."""
+    if value is None:
+        return value
+    value = _list_of(_non_empty_string)(value, path, report)
+    if isinstance(value, list):
+        if not value:
+            report.problem(path, "needs at least one part (null: all parts)")
+        _duplicates(value, path, "part", report)
+    return value
+
+
 def _prompt_strat(value, path, report):
     # imported here, so this module stays importable without the model libraries
     from factgenie.models import ModelFactory
@@ -742,6 +754,11 @@ def _form_int(value):
         except ValueError:
             return value
     return value
+
+
+def _form_input_parts(value):
+    """`null`: all parts, the key is removed (also from the base config); a list is stored as it is."""
+    return _REMOVE if value is None else value
 
 
 def _form_skip(value):
@@ -868,6 +885,15 @@ _ROWS = [
     Key("model", "modelName", (LLM_GEN,), _non_empty_string, REQUIRED),
     Key("models", "models", E, _models, REQUIRED, "one judge per model; each annotates every output"),
     Key("prompt_template", "promptTemplate", EG, _non_empty_string, REQUIRED),
+    Key(
+        "input_parts",
+        "inputParts",
+        EG,
+        _input_parts,
+        ABSENT,
+        "the named input parts sent as {data}; missing or null: all parts",
+        form_parse=_form_input_parts,
+    ),
     Key("prompt_strat", "promptStrat", EG, _prompt_strat, "default"),
     Key("system_msg", "systemMessage", EG, _text_or_null, None),
     Key("api_url", "apiUrl", EG, _text_or_null, None),
@@ -990,6 +1016,7 @@ _FORM_TITLES = {
     "extra_args": "Extra arguments",
     "system_msg": "System message",
     "prompt_strat": "Prompting strategy",
+    "input_parts": "Input parts",
 }
 # The name of one element of a list, by the key of the list.
 _FORM_ITEMS = {
@@ -1002,6 +1029,7 @@ _FORM_ITEMS = {
     "text_lists": "text list",
     "choice_groups": "choice",
     "models": "model",
+    "input_parts": "part",
 }
 _FORM_PATH = re.compile(
     r"\b(" + "|".join(sorted(map(re.escape, KEYS), key=len, reverse=True)) + r")((?:\[\d+\]|\.\w+)*)"
