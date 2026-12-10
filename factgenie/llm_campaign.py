@@ -179,16 +179,22 @@ def suggest_openrouter_models(model_name, model_ids, limit=3):
 
 
 def load_additional_context_for_example(app, dataset_id, split, example_idx, config):
-    """The outputs of the `additional_context_sources` setups for one example, as {field: output}."""
+    """The outputs of the `additional_context_sources` setups for one example, as {field: output}.
+
+    An example without the output gets an empty string, so the run goes on (with a warning in the log).
+    """
     context = {}
     for source in (config or {}).get("additional_context_sources") or []:
         output = workflows.get_output_for_setup(
             dataset_id, split, example_idx, source["setup_id"], app=app, force_reload=False
         )
         if output is None:
-            raise ValueError(
-                f"Missing additional context output {source['setup_id']!r} for {dataset_id}/{split}/{example_idx}."
+            logger.warning(
+                f"No output {source['setup_id']!r} for {dataset_id}/{split}/{example_idx}: "
+                f"{{context[{source['field']}]}} is empty."
             )
+            context[source["field"]] = ""
+            continue
         context[source["field"]] = output["output"]
     return context
 

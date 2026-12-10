@@ -72,10 +72,12 @@ def test_context_is_loaded_and_passed_to_the_model(outputs):
     assert res["output"] == "main text"
 
 
-def test_missing_context_output_is_an_error(outputs):
+def test_missing_context_output_is_empty(outputs):
     outputs[("main", 1)] = "other main"
-    with pytest.raises(ValueError, match="other"):
-        process(FakeModel(), CONFIG, idx=1)
+    model = FakeModel()
+    res = process(model, CONFIG, idx=1)
+    assert model.kwargs["context"] == {"notes": ""}
+    assert res["output"] == "other main"
 
 
 @pytest.mark.parametrize("config", [{}, {"additional_context_sources": []}, None])
