@@ -11,6 +11,8 @@ import lxml.html
 
 ID_MARKER = "example-id"
 PART_ATTRIBUTE = "data-part"
+# an element inside a part whose text is left out of the part (a button label, a "show more" toggle)
+SKIP_ATTRIBUTE = "data-part-skip"
 DEFAULT_LABEL = "example"
 
 
@@ -70,10 +72,82 @@ def text_of(html):
     return _collapse(document.text_content())
 
 
+# blocks set off by an empty line; the other BLOCK_TAGS start a new line
+PARAGRAPH_TAGS = {"p", "pre", "h1", "h2", "h3", "h4", "h5", "h6"}
+LIST_TAGS = {"ol", "ul"}
+
+
+# what the markup adds between texts: a line break, an empty line; adjacent breaks merge into the larger one
+LINE, GAP = "\x01", "\x02"
+
+
+def _tidy(text):
+    """The markers turned into line breaks, spaces collapsed, lines stripped."""
+    text = re.sub(f"[ {LINE}{GAP}]*[{LINE}{GAP}][ {LINE}{GAP}]*", lambda m: "\n\n" if GAP in m.group() else "\n", text)
+    return "\n".join(re.sub(r" +", " ", line).strip() for line in text.split("\n")).strip()
+
+
+def _inner_text(element):
+    pieces = [_collapse_keep_edges(element.text)]
+    for child in element:
+        pieces.append(_element_text(child))
+        pieces.append(_collapse_keep_edges(child.tail))
+    return "".join(pieces)
+
+
+def _collapse_keep_edges(text):
+    # whitespace in the source, line breaks included, is one space: only the markup makes lines
+    return re.sub(r"\s+", " ", text or "")
+
+
+def _list_text(element):
+    try:
+        number = int(element.get("start", 1))
+    except ValueError:
+        number = 1
+    items = []
+    for child in element:
+        if not isinstance(child.tag, str) or child.get(SKIP_ATTRIBUTE) is not None:
+            continue
+        text = _tidy(_element_text(child) if child.tag != "li" else _inner_text(child))
+        if not text:
+            continue
+        if child.tag == "li":
+            text = f"{number}. {text}" if element.tag == "ol" else f"- {text}"
+            number += 1
+        items.append(text)
+    # items of more than one line are set off by an empty line
+    separator = GAP if any("\n" in item for item in items) else LINE
+    return GAP + separator.join(items) + GAP
+
+
+def _element_text(element):
+    """The text of an element (without its tail) with its structure as line breaks: a block on its own line, a
+    paragraph or a list set off by an empty line, a list item numbered ("1. ") or bulleted ("- ")."""
+    if not isinstance(element.tag, str) or element.tag in HIDDEN_TAGS or element.get(SKIP_ATTRIBUTE) is not None:
+        return ""
+    if element.tag == "br":
+        return LINE
+    if element.tag in LIST_TAGS:
+        return _list_text(element)
+    text = _inner_text(element)
+    if element.tag in PARAGRAPH_TAGS:
+        return f"{GAP}{text}{GAP}"
+    if element.tag in BLOCK_TAGS:
+        return f"{LINE}{text}{LINE}"
+    return text
+
+
+def part_text(element):
+    """The text of a part element for a prompt: its line structure kept (see `_element_text`), elements marked
+    `data-part-skip` left out."""
+    return _tidy(_element_text(element))
+
+
 def html_parts(html):
     """`{"id": str | None, "texts": {name: text}}` read from `<meta name="example-id" content=...>` and from every
-    element with `data-part="<name>"`. Elements with the same name are joined by a newline; the order of `texts` is
-    the order in the document."""
+    element with `data-part="<name>"`. A text keeps its lines (`part_text`); elements with the same name are joined
+    by an empty line; the order of `texts` is the order in the document."""
     parts = {"id": None, "texts": {}}
     document = _document(html)
     if document is None:
@@ -88,8 +162,8 @@ def html_parts(html):
         name = element.get(PART_ATTRIBUTE).strip()
         if not name:
             continue
-        text = _collapse(element.text_content())
-        parts["texts"][name] = f"{parts['texts'][name]}\n{text}" if name in parts["texts"] else text
+        text = part_text(element)
+        parts["texts"][name] = f"{parts['texts'][name]}\n\n{text}" if name in parts["texts"] else text
     return parts
 
 
@@ -174,10 +248,10 @@ def preview_text(texts, preview_part, input_text, limit=PREVIEW_FALLBACK_CHARS):
     else its first part, else the first `limit` characters of the input text (`""` when there is none)."""
     texts = texts or {}
     if preview_part and texts.get(preview_part):
-        return texts[preview_part]
+        return _collapse(texts[preview_part])
     for text in texts.values():
         if text:
-            return text
+            return _collapse(text)
     return _collapse(input_text)[:limit]
 
 

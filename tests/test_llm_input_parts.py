@@ -35,16 +35,16 @@ class EchoAPI(MockingAPI):
 
 def test_all_parts_by_default():
     data, parts = example_parts.prompt_input(PAGE, TEXTS)
-    assert data == "## question\n\nQuestion Who built the bridge?\n\n## sources\n\nSource one. Source two."
-    assert parts == {"question": "Question Who built the bridge?", "sources": "Source one. Source two."}
+    assert data == "## question\n\nQuestion\n\nWho built the bridge?\n\n## sources\n\n- Source one.\n- Source two."
+    assert parts == {"question": "Question\n\nWho built the bridge?", "sources": "- Source one.\n- Source two."}
 
 
 def test_chosen_parts_keep_document_order():
     data, parts = example_parts.prompt_input(PAGE, TEXTS, ["question"])
-    assert data == "## question\n\nQuestion Who built the bridge?"
+    assert data == "## question\n\nQuestion\n\nWho built the bridge?"
     assert "Source" not in data
     # one part's text stays available whatever `input_parts` says
-    assert parts["sources"] == "Source one. Source two."
+    assert parts["sources"] == "- Source one.\n- Source two."
 
     data, _ = example_parts.prompt_input(PAGE, TEXTS, ["sources", "question"])
     assert data.index("## question") < data.index("## sources")
@@ -59,7 +59,7 @@ def test_without_parts_data_is_the_example_as_it_is():
 
 def test_a_chosen_part_the_example_lacks_is_left_out():
     data, _ = example_parts.prompt_input(PAGE, TEXTS, ["question", "notes"])
-    assert data == "## question\n\nQuestion Who built the bridge?"
+    assert data == "## question\n\nQuestion\n\nWho built the bridge?"
 
 
 def test_an_example_with_none_of_the_chosen_parts_is_an_error():
@@ -133,7 +133,7 @@ def prompt_sent(template, config, examples=(PAGE,)):
 
 def test_process_example_sends_only_the_chosen_parts():
     prompt = prompt_sent("Input:\n{data}", {"input_parts": ["question"]})
-    assert prompt == "Input:\n## question\n\nQuestion Who built the bridge?"
+    assert prompt == "Input:\n## question\n\nQuestion\n\nWho built the bridge?"
     assert "Source" not in prompt and "<" not in prompt
 
 
@@ -143,7 +143,7 @@ def test_process_example_without_input_parts_sends_all_parts_as_text():
 
 
 def test_process_example_parts_placeholder():
-    assert prompt_sent("{parts[sources]}", {"input_parts": ["question"]}) == "Source one. Source two."
+    assert prompt_sent("{parts[sources]}", {"input_parts": ["question"]}) == "- Source one.\n- Source two."
     with pytest.raises(KeyError):
         prompt_sent("{parts[notes]}", {})
 
@@ -164,6 +164,6 @@ def test_process_example_llm_eval_gets_the_parts(monkeypatch):
     row = {"dataset": "ds", "split": "test", "example_idx": 0, "setup_id": "s"}
     datasets = {"ds": HTMLLikeDataset([PAGE])}
     llm_runs._process_example(None, CampaignMode.LLM_EVAL, "c", row, datasets, Model(), {"input_parts": ["sources"]})
-    assert seen["data"] == "## sources\n\nSource one. Source two."
+    assert seen["data"] == "## sources\n\n- Source one.\n- Source two."
     assert seen["text"] == "The text."
     assert set(seen["parts"]) == {"question", "sources"}

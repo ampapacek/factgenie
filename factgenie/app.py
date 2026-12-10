@@ -1072,7 +1072,11 @@ def campaign_tables(campaign):
 def _example_inputs(dataset, split, example_idx):
     """`{"text", "parts"}` of one dataset input: the plain text of its rendered view and its named parts."""
     example = dataset.get_example(split, example_idx)
-    parts = dict((dataset.get_parts(example) or {}).get("texts") or {})
+    # one line each, as the input text: a filter matches across the line breaks of a part
+    parts = {
+        name: " ".join(text.split())
+        for name, text in ((dataset.get_parts(example) or {}).get("texts") or {}).items()
+    }
     try:
         html = dataset.render(example=example)
     except Exception:

@@ -25,12 +25,36 @@ def test_text_of_leaves_out_text_a_reader_never_sees():
 def test_html_parts_reads_id_and_parts_in_document_order():
     parts = ep.html_parts(PAGE)
     assert parts["id"] == "item-1"
-    assert list(parts["texts"].items()) == [("Intro", "First line second"), ("Notes", "a b")]
+    assert list(parts["texts"].items()) == [("Intro", "First line second"), ("Notes", "- a\n- b")]
 
 
 def test_html_parts_joins_elements_with_one_name():
     parts = ep.html_parts('<div data-part="P">one</div><div data-part="P">two</div>')
-    assert parts["texts"] == {"P": "one\ntwo"}
+    assert parts["texts"] == {"P": "one\n\ntwo"}
+
+
+def test_html_parts_keep_lines_of_blocks_and_number_list_items():
+    html = (
+        '<ol data-part="sources" start="3">'
+        "<li><div><b>Title A</b> <a data-part-skip>Open</a></div>"
+        "<details><summary data-part-skip>Expand</summary><div>first\n  page   text</div></details></li>"
+        "<li><div><b>Title B</b></div><div>second<br>line</div></li>"
+        "</ol>"
+    )
+    assert ep.html_parts(html)["texts"]["sources"] == "3. Title A\nfirst page text\n\n4. Title B\nsecond\nline"
+
+
+def test_html_parts_leave_out_skipped_elements_and_list_items():
+    html = '<div data-part="p"><p>kept</p><p data-part-skip>gone</p><ul><li>a</li><li data-part-skip>x</li></ul></div>'
+    assert ep.html_parts(html)["texts"]["p"] == "kept\n\n- a"
+
+
+def test_text_of_still_reads_skipped_elements():
+    assert ep.text_of('<div data-part="p">a <span data-part-skip>b</span></div>') == "a b"
+
+
+def test_preview_text_is_one_line():
+    assert ep.preview_text({"q": "one\n\ntwo"}, "q", "") == "one two"
 
 
 def test_html_parts_without_markers():
