@@ -12,6 +12,8 @@ A rater of the joint page is `<campaign_id>/<key>`, so the same key in two campa
 Agreement tabs show.
 """
 
+import collections
+import threading
 from dataclasses import dataclass
 
 import pandas as pd
@@ -353,6 +355,31 @@ def joint_agreement(joint):
     return result
 
 
+STATISTICS_CACHE_SIZE = 8
+_statistics_cache = collections.OrderedDict()
+_statistics_cache_lock = threading.Lock()
+
+
+def cached_joint_statistics(joint, source_tables, selected):
+    """`joint_statistics`, kept for the last `STATISTICS_CACHE_SIZE` requests of the process. `source_tables` are the
+    campaigns' tables as `annotation_tables.tables` gives them: it returns the same objects until a source file
+    changes, so the entry is used only while every one of them is still the same object. `selected` is the annotator
+    selection. The caller must not change the result."""
+    key = (tuple(source_tables), tuple((c, tuple(k)) for c, k in sorted(selected.items())))
+    with _statistics_cache_lock:
+        entry = _statistics_cache.get(key)
+        if entry is not None and all(entry[0][c] is t for c, t in source_tables.items()):
+            _statistics_cache.move_to_end(key)
+            return entry[1]
+    result = joint_statistics(joint)
+    with _statistics_cache_lock:
+        _statistics_cache[key] = (dict(source_tables), result)
+        _statistics_cache.move_to_end(key)
+        while len(_statistics_cache) > STATISTICS_CACHE_SIZE:
+            _statistics_cache.popitem(last=False)
+    return result
+
+
 def joint_statistics(joint):
     """What the three tabs read: `{"shared_outputs", "spans", "extra_fields", "sliders", "agreement"}`. With no shared
     output only `shared_outputs` (0). The annotator selection is already in `joint`."""
@@ -373,11 +400,14 @@ def joint_statistics(joint):
     }
 
 
-def joint_gamma(joint):
+def joint_gamma(joint, cache_dir=None):
     """Gamma of the Agreement tab (`agreement.gamma_scores` on the joined tables) with `groups` like the other measures,
-    or None."""
-    result = agreement.gamma_scores(joint.joined, joint.categories)
-    if result is None:
-        return None
+    or None. With `cache_dir` it does not wait: `agreement.gamma_job`, so `{"pending": True, ...}` until it is ready."""
+    if cache_dir is None:
+        result = agreement.gamma_scores(joint.joined, joint.categories)
+    else:
+        result = agreement.gamma_job(joint.joined, joint.categories, None, cache_dir)
+    if result is None or result.get("pending"):
+        return result
     result["groups"] = agreement.pair_groups(result["pairs"], rater_campaigns(joint), joint.campaign_ids, ["gamma"])
     return result

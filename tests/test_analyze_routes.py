@@ -1,8 +1,10 @@
 import json
 import re
+import time
 
 import pytest
 
+import factgenie.agreement as agreement
 import factgenie.app as app_module
 import factgenie.utils as utils
 import factgenie.workflows as workflows
@@ -55,6 +57,7 @@ def setup(tmp_path, monkeypatch):
     campaigns = {"human": human, "llm": llm, "judges": judges}
     monkeypatch.setattr(utils, "load_dataset_config", lambda: DATASETS)
     monkeypatch.setattr(app_module, "ANALYZE_COMPARISONS_PATH", str(tmp_path / "analyze_comparisons.yml"))
+    monkeypatch.setattr(app_module, "GAMMA_CACHE_DIR", tmp_path / "gamma-cache")
     monkeypatch.setattr(workflows, "load_campaign", lambda app, campaign_id: campaigns.get(campaign_id))
     monkeypatch.setattr(workflows, "get_dataset", lambda app, dataset_id: FakeDataset())
     monkeypatch.setattr(
@@ -69,6 +72,17 @@ def setup(tmp_path, monkeypatch):
         yield client
     for campaign in campaigns.values():
         annotation_tables.drop(campaign.dir)
+
+
+def gamma_of(client, url, timeout=60):
+    """The answer of a gamma route once its background job is done."""
+    deadline = time.time() + timeout
+    while True:
+        result = client.get(url).get_json()
+        if not (result and result.get("pending")):
+            return result
+        assert time.time() < deadline, "gamma job did not finish"
+        time.sleep(0.05)
 
 
 def login(client):
@@ -336,7 +350,10 @@ def test_agreement_tab_with_no_annotator_selected(setup):
 
 def test_gamma_route_follows_the_selection_and_names_only_keys(setup):
     pytest.importorskip("pygamma_agreement")
-    result = setup.get("/analyze/agreement/gamma/judges").get_json()
+    agreement._gamma_cache.clear()
+    first = setup.get("/analyze/agreement/gamma/judges").get_json()
+    assert first == {"pending": True, "done": 0, "total": 1}
+    result = gamma_of(setup, "/analyze/agreement/gamma/judges")
     assert [(p["a"], p["b"]) for p in result["pairs"]] == [("g0", "g1")]
     assert setup.get("/analyze/agreement/gamma/judges?annotator=g1").get_json() is None
     assert setup.get("/analyze/agreement/gamma/judges?filter=1").get_json() is None
@@ -441,10 +458,10 @@ def test_compare_without_shared_output_says_so(setup, tmp_path, monkeypatch):
 
 
 def test_compare_gamma_route_names_only_prefixed_keys(setup):
-    response = setup.get("/analyze/compare/agreement/gamma?campaign=human&campaign=judges")
-    assert response.status_code == 200
-    result = response.get_json()
-    text = response.get_data(as_text=True)
+    url = "/analyze/compare/agreement/gamma?campaign=human&campaign=judges"
+    assert setup.get(url).status_code == 200
+    result = gamma_of(setup, url)
+    text = json.dumps(result)
     for secret in REAL_IDS + ("model-a", "model-b"):
         assert secret not in text
     if result is not None:  # pygamma-agreement may be missing

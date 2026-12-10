@@ -176,6 +176,8 @@ const fullTableColumns = ['dataset', 'split', 'setup_id', 'example_count', 'anno
 const spanTableColumns = ['example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
 const setupTableColumns = ['setup_id', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
 const datasetTableColumns = ['dataset', 'split', 'example_count', 'annotation_count', 'annotation_type', 'ann_count', 'avg_count', 'prevalence'];
+// how often the Agreement tab asks again while gamma is computed in the background
+const GAMMA_POLL_MS = 3000;
 
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -465,7 +467,15 @@ const Analyze = {
         const value = (v, why) => (v === null || v === undefined) ? dash(why) : this.escape(v);
         const noGamma = 'No shared output where both marked spans.';
         const gammaFailed = 'Gamma could not be computed for this pair.';
-        $.getJSON(url).done(result => {
+        const gammaCells = '#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean, .agreement-gamma-group';
+        const ask = () => $.getJSON(url).done(result => {
+            // a background job on the server: show its progress and ask again
+            if (result && result.pending) {
+                const progress = result.total ? ` ${this.escape(result.done)}/${this.escape(result.total)} pairs` : '';
+                $(gammaCells).html(`<span class="text-muted" title="Gamma is computed in the background.">computing…${progress}</span>`);
+                setTimeout(ask, GAMMA_POLL_MS);
+                return;
+            }
             if (!result) {
                 $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean, .agreement-gamma-group').html(dash('Gamma could not be computed.'));
                 return;
@@ -495,8 +505,9 @@ const Analyze = {
                 $(el).html(value(mean, noGamma));
             });
         }).fail(() => {
-            $('#agreement-gamma-value, .agreement-gamma-cell, .agreement-gamma-mean, .agreement-gamma-group').html(dash('Gamma could not be computed.'));
+            $(gammaCells).html(dash('Gamma could not be computed.'));
         });
+        ask();
     },
 
     renderSliders() {

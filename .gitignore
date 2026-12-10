@@ -18,6 +18,7 @@ factgenie/campaigns
 factgenie/templates/campaigns/*
 factgenie/data/datasets.yml
 factgenie/data/analyze_comparisons.yml
+factgenie/data/cache
 factgenie/data/inputs
 factgenie/data/outputs
 factgenie/config/config.yml

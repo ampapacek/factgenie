@@ -1,5 +1,10 @@
 """The Agreement tab of Analyze: `factgenie.agreement` on temporary campaigns."""
 
+import json
+import os
+import threading
+import time
+
 import pytest
 
 from factgenie import agreement, annotation_tables
@@ -220,3 +225,78 @@ def test_a_failed_gamma_is_not_a_zero(tables_of, monkeypatch):
     (pair,) = agreement.gamma_scores(tables, CATEGORIES)["pairs"]
     assert pair["gamma"] is None and pair["failed"] is True
     agreement._gamma_cache.clear()
+
+
+# ----- gamma as a background job (`gamma_job`) -----
+
+
+def wait_for_job(tables, cache_dir, timeout=30):
+    deadline = time.time() + timeout
+    while True:
+        result = agreement.gamma_job(tables, CATEGORIES, None, cache_dir)
+        if not (result and result.get("pending")):
+            return result
+        assert time.time() < deadline, "gamma job did not finish"
+        time.sleep(0.02)
+
+
+@pytest.fixture
+def fake_gamma(monkeypatch):
+    """`_gamma` without pygamma: 0.5 for every pair, after `gate` is set."""
+    agreement._gamma_cache.clear()
+    monkeypatch.setattr(agreement, "gamma_available", lambda: True)
+    gate = threading.Event()
+    calls = []
+
+    def fake(spans, a, b, example_list):
+        assert gate.wait(10)
+        calls.append((a, b))
+        return 0.5, False
+
+    monkeypatch.setattr(agreement, "_gamma", fake)
+    yield gate, calls
+    gate.set()
+    agreement._gamma_cache.clear()
+
+
+def test_gamma_job_is_pending_then_ready(tables_of, fake_gamma, tmp_path):
+    gate, calls = fake_gamma
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0]), record(0, "c", [0])])
+    assert agreement.gamma_job(tables, CATEGORIES, None, tmp_path) == {"pending": True, "done": 0, "total": 3}
+    # asked again while it runs: no second job
+    assert agreement.gamma_job(tables, CATEGORIES, None, tmp_path)["pending"] is True
+    gate.set()
+    result = wait_for_job(tables, tmp_path)
+    assert [p["gamma"] for p in result["pairs"]] == [0.5, 0.5, 0.5] and result["average"]["value"] == 0.5
+    assert len(calls) == 3 and not list(tmp_path.glob("*.running"))
+
+
+def test_gamma_job_result_is_shared_through_the_file(tables_of, fake_gamma, tmp_path):
+    gate, calls = fake_gamma
+    gate.set()
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0])])
+    wait_for_job(tables, tmp_path)
+    agreement._gamma_cache.clear()  # another worker process: nothing in memory
+    assert agreement.gamma_job(tables, CATEGORIES, None, tmp_path)["pairs"][0]["gamma"] == 0.5
+    assert len(calls) == 1
+
+
+def test_gamma_job_of_another_process_reports_its_progress(tables_of, fake_gamma, tmp_path):
+    gate, calls = fake_gamma
+    tables = tables_of([record(0, "a", [0]), record(0, "b", [0])])
+    key, _, _ = agreement._gamma_plan(tables, CATEGORIES, None)
+    _, marker = agreement._job_files(tmp_path, key)
+    marker.write_text(json.dumps({"done": 0, "total": 1}))
+    assert agreement.gamma_job(tables, CATEGORIES, None, tmp_path) == {"pending": True, "done": 0, "total": 1}
+    assert calls == []
+
+    # a marker nobody touched for long is a dead job: it is started again
+    old = time.time() - agreement.GAMMA_JOB_STALE_SECONDS - 1
+    os.utime(marker, (old, old))
+    gate.set()
+    assert wait_for_job(tables, tmp_path)["pairs"][0]["gamma"] == 0.5
+    assert len(calls) == 1
+
+
+def test_gamma_job_with_nothing_to_compare(tables_of, fake_gamma, tmp_path):
+    assert agreement.gamma_job(tables_of([record(0, "a", [0])]), CATEGORIES, None, tmp_path) is None

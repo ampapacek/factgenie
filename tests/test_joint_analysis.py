@@ -193,3 +193,22 @@ def test_pair_groups():
 
 def test_campaign_letters():
     assert [joint_analysis.campaign_letter(i) for i in (0, 1, 25, 26)] == ["A", "B", "Z", "AA"]
+
+
+def test_statistics_are_cached_while_the_tables_stay_the_same(campaigns, monkeypatch):
+    calls = []
+    real = joint_analysis.joint_statistics
+    monkeypatch.setattr(joint_analysis, "joint_statistics", lambda joint: calls.append(1) or real(joint))
+    joint_analysis._statistics_cache.clear()
+    source = {c: tables_of(campaigns[c]) for c in ("human", "judge")}
+    selected = {"human": human_keys(campaigns), "judge": ["g0"]}
+    first = joint_analysis.cached_joint_statistics(joint_of(campaigns), source, selected)
+    assert joint_analysis.cached_joint_statistics(joint_of(campaigns), source, selected) is first
+    assert len(calls) == 1
+
+    # another selection, or tables rebuilt after a file changed: computed again
+    joint_analysis.cached_joint_statistics(joint_of(campaigns), source, {**selected, "judge": []})
+    rebuilt = {**source, "judge": annotation_tables.Tables(**vars(source["judge"]))}
+    joint_analysis.cached_joint_statistics(joint_of(campaigns), rebuilt, selected)
+    assert len(calls) == 3
+    joint_analysis._statistics_cache.clear()

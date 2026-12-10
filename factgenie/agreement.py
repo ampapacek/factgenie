@@ -14,11 +14,16 @@ page makes when the tab is opened. Sliders: mean absolute difference and Pearson
 
 import collections
 import copy
+import hashlib
 import importlib.util
 import itertools
+import json
 import logging
 import math
+import os
 import threading
+import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -411,30 +416,135 @@ def _gamma_key(spans, pairs):
     return (digest, len(spans), tuple((a, b, tuple(map(tuple, shared))) for a, b, shared in pairs))
 
 
-def gamma_scores(tables, categories, selected_keys=None):
-    """Gamma of the span agreement: `{"average": {"value", "pairs"}, "pairs": [{"a", "b", "gamma"}]}`, or None when
-    the packages are missing or there is nothing to compare. A pair's gamma is the mean over the shared outputs where
-    both marked spans (as `iaa/gamma.py` computes it); None when there is no such output, or when the computation
-    raised (`failed` is True then, the page says so instead of showing a number). It takes seconds, so the
-    last `GAMMA_CACHE_SIZE` results are kept in the process; the caller may change the returned dict."""
+def _gamma_plan(tables, categories, selected_keys):
+    """`(key, spans, pairs)` of a gamma request, or None when there is nothing to compute."""
     if not gamma_available():
         return None
     reason, tables, pairs = _selected_pairs(tables, selected_keys)
     if reason:
         return None
     spans = _span_frame(tables, categories)
-    key = _gamma_key(spans, pairs)
+    return _gamma_key(spans, pairs), spans, pairs
+
+
+def _gamma_compute(spans, pairs, progress=None):
+    rows = []
+    for i, (a, b, shared) in enumerate(pairs):
+        value, failed = _gamma(_pair_spans(spans, a, b, shared), a, b, pd.DataFrame(shared, columns=UNIT))
+        rows.append({"a": a, "b": b, "gamma": value, "failed": failed})
+        if progress:
+            progress(i + 1, len(pairs))
+    return {"average": _summary(r["gamma"] for r in rows), "pairs": rows}
+
+
+def _remember(key, result):
+    with _gamma_cache_lock:
+        _gamma_cache[key] = copy.deepcopy(result)
+        _gamma_cache.move_to_end(key)
+        while len(_gamma_cache) > GAMMA_CACHE_SIZE:
+            _gamma_cache.popitem(last=False)
+
+
+def _recalled(key):
     with _gamma_cache_lock:
         if key in _gamma_cache:
             _gamma_cache.move_to_end(key)
             return copy.deepcopy(_gamma_cache[key])
-    rows = []
-    for a, b, shared in pairs:
-        value, failed = _gamma(_pair_spans(spans, a, b, shared), a, b, pd.DataFrame(shared, columns=UNIT))
-        rows.append({"a": a, "b": b, "gamma": value, "failed": failed})
-    result = {"average": _summary(r["gamma"] for r in rows), "pairs": rows}
-    with _gamma_cache_lock:
-        _gamma_cache[key] = copy.deepcopy(result)
-        while len(_gamma_cache) > GAMMA_CACHE_SIZE:
-            _gamma_cache.popitem(last=False)
+    return None
+
+
+def gamma_scores(tables, categories, selected_keys=None):
+    """Gamma of the span agreement: `{"average": {"value", "pairs"}, "pairs": [{"a", "b", "gamma"}]}`, or None when
+    the packages are missing or there is nothing to compare. A pair's gamma is the mean over the shared outputs where
+    both marked spans (as `iaa/gamma.py` computes it); None when there is no such output, or when the computation
+    raised (`failed` is True then, the page says so instead of showing a number). It takes seconds, so the
+    last `GAMMA_CACHE_SIZE` results are kept in the process; the caller may change the returned dict. Computes in the
+    calling thread: the web routes use `gamma_job`."""
+    plan = _gamma_plan(tables, categories, selected_keys)
+    if plan is None:
+        return None
+    key, spans, pairs = plan
+    result = _recalled(key)
+    if result is None:
+        result = _gamma_compute(spans, pairs)
+        _remember(key, result)
     return result
+
+
+# A job whose marker file was not touched for this long is taken as dead (its worker was stopped) and started again.
+GAMMA_JOB_STALE_SECONDS = 600
+
+
+def _job_files(cache_dir, key):
+    digest = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()[:32]
+    return Path(cache_dir) / f"{digest}.json", Path(cache_dir) / f"{digest}.running"
+
+
+def _write_json(path, value):
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(value), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _claim(marker):
+    """Create the marker of a job; False when another thread or process runs it (a stale marker is taken over)."""
+    try:
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            age = time.time() - marker.stat().st_mtime
+        except FileNotFoundError:
+            return _claim(marker)
+        if age < GAMMA_JOB_STALE_SECONDS:
+            return False
+        logger.warning(f"Gamma job {marker.name} looks dead (no progress for {int(age)} s): starting it again.")
+        _write_json(marker, {"done": 0, "total": None})
+        return True
+    os.close(fd)
+    return True
+
+
+def _run_job(key, spans, pairs, result_file, marker):
+    try:
+        result = _gamma_compute(
+            spans, pairs, progress=lambda done, total: _write_json(marker, {"done": done, "total": total})
+        )
+        _remember(key, result)
+        _write_json(result_file, result)
+    except Exception:
+        logger.exception("Gamma job failed.")
+        _write_json(result_file, None)
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+def gamma_job(tables, categories, selected_keys, cache_dir):
+    """Gamma for a web request that must not wait for it: the result of `gamma_scores` (None when there is nothing to
+    compute) once it is ready, else `{"pending": True, "done", "total"}` (pairs computed so far) while a background
+    thread computes it. The result is kept as a file in `cache_dir`, so all worker processes share one computation
+    and it survives a restart; the file name comes from the spans and pairs, so changed annotations start a new
+    job."""
+    plan = _gamma_plan(tables, categories, selected_keys)
+    if plan is None:
+        return None
+    key, spans, pairs = plan
+    result = _recalled(key)
+    if result is not None:
+        return result
+    Path(cache_dir).mkdir(parents=True, exist_ok=True)
+    result_file, marker = _job_files(cache_dir, key)
+    if result_file.exists():
+        result = json.loads(result_file.read_text(encoding="utf-8"))
+        if result is not None:
+            _remember(key, result)
+        return copy.deepcopy(result)
+    if _claim(marker):
+        threading.Thread(
+            target=_run_job, args=(key, spans, pairs, result_file, marker), name="gamma-job", daemon=True
+        ).start()
+        return {"pending": True, "done": 0, "total": len(pairs)}
+    try:
+        progress = json.loads(marker.read_text(encoding="utf-8") or "{}")
+    except (FileNotFoundError, ValueError):
+        progress = {}
+    return {"pending": True, "done": progress.get("done") or 0, "total": len(pairs)}

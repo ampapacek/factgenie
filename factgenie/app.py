@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import copy
 import datetime
 import json
 import logging
@@ -45,6 +46,7 @@ import factgenie.workflows as workflows
 from factgenie import (
     ANALYZE_COMPARISONS_PATH,
     CAMPAIGN_DIR,
+    GAMMA_CACHE_DIR,
     INPUT_DIR,
     PACKAGE_DIR,
     STATIC_DIR,
@@ -363,20 +365,24 @@ def analyze_detail(campaign_id):
 @app.route("/analyze/agreement/gamma/<campaign_id>", methods=["GET"])
 @login_required
 def analyze_agreement_gamma(campaign_id):
-    """Gamma of the Agreement tab, asked by the page when the tab is opened (it takes seconds): `agreement.gamma_scores`
-    for the annotator selection of the request, or `null`."""
+    """Gamma of the Agreement tab, asked by the page when the tab is opened (it takes seconds to minutes):
+    `agreement.gamma_job` for the annotator selection of the request, so `{"pending": true, "done", "total"}` until a
+    background thread has it; the page asks again then. `null` when there is nothing to compute."""
     viewer = access.viewer(app, request)
     campaign = analyze_campaign(viewer, campaign_id)
     tables = campaign_tables(campaign)
     _, _, selected = analyze_selection(viewer, campaign, tables)
     if not selected:
         return jsonify(None)
-    return jsonify(agreement.gamma_scores(tables, campaign.metadata["config"]["annotation_span_categories"], selected))
+    categories = campaign.metadata["config"]["annotation_span_categories"]
+    return jsonify(agreement.gamma_job(tables, categories, selected, GAMMA_CACHE_DIR))
 
 
 def analyze_compare_request(viewer):
     """The campaigns of a joint Analyze request (`campaign` arguments, in order) made comparable:
-    `(campaigns, page_annotators, selected_ids, none_selected, filtered, joint)`. 400 for fewer than two distinct
+    `(campaigns, page_annotators, selected_ids, none_selected, filtered, joint, source)`, `source` the campaigns'
+    tables and selected annotator keys (`(tables, selected)`, for `joint_analysis.cached_joint_statistics`). 400 for
+    fewer than two distinct
     campaigns, 404 when one is unknown or hidden (as for one campaign). A rater is `<campaign_id>/<key>`; its label
     follows the access rules of its campaign and is shown under its campaign's letter, not prefixed with it."""
     campaign_ids = list(dict.fromkeys(c for c in request.args.getlist("campaign") if c))
@@ -398,7 +404,7 @@ def analyze_compare_request(viewer):
             page_annotators.append({**a, "key": a["id"], "campaign": campaign_id})
     configs = {c.metadata["id"]: c.metadata["config"] for c in campaigns}
     joint = joint_analysis.joint_tables(tables, configs, selected)
-    return campaigns, page_annotators, selected_ids, none_selected, filtered, joint
+    return campaigns, page_annotators, selected_ids, none_selected, filtered, joint, (tables, selected)
 
 
 @app.route("/analyze/compare", methods=["GET"])
@@ -406,9 +412,10 @@ def analyze_compare_request(viewer):
 def analyze_compare():
     """Several campaigns on one Analyze page, compared on the outputs all of them annotated."""
     viewer = access.viewer(app, request)
-    campaigns, page_annotators, selected_ids, none_selected, filtered, joint = analyze_compare_request(viewer)
+    campaigns, page_annotators, selected_ids, none_selected, filtered, joint, source = analyze_compare_request(viewer)
 
-    statistics = {} if none_selected else joint_analysis.joint_statistics(joint)
+    # a copy: the previews below are added to it, the cached result stays as computed
+    statistics = {} if none_selected else copy.deepcopy(joint_analysis.cached_joint_statistics(joint, *source))
     if statistics.get("sliders"):
         datasets = {}
         for campaign in campaigns:
@@ -461,12 +468,12 @@ def analyze_compare():
 @login_required
 def analyze_compare_agreement_gamma():
     """Gamma of the Agreement tab of the joint page, with the same arguments as the page: `joint_analysis.joint_gamma`
-    or `null`."""
+    as a background job (`{"pending": true, ...}` until it is ready, as for one campaign) or `null`."""
     viewer = access.viewer(app, request)
-    _, _, _, none_selected, _, joint = analyze_compare_request(viewer)
+    _, _, _, none_selected, _, joint, _ = analyze_compare_request(viewer)
     if none_selected or not joint.shared_units:
         return jsonify(None)
-    return jsonify(joint_analysis.joint_gamma(joint))
+    return jsonify(joint_analysis.joint_gamma(joint, GAMMA_CACHE_DIR))
 
 
 def annotator_registry(campaign):
@@ -1074,8 +1081,7 @@ def _example_inputs(dataset, split, example_idx):
     example = dataset.get_example(split, example_idx)
     # one line each, as the input text: a filter matches across the line breaks of a part
     parts = {
-        name: " ".join(text.split())
-        for name, text in ((dataset.get_parts(example) or {}).get("texts") or {}).items()
+        name: " ".join(text.split()) for name, text in ((dataset.get_parts(example) or {}).get("texts") or {}).items()
     }
     try:
         html = dataset.render(example=example)
