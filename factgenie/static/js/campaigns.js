@@ -537,6 +537,7 @@ function gatherConfig() {
         config.systemMessage = $("#system-message").val();
         config.annotationOverlapAllowed = $("#annotationOverlapAllowed").is(":checked");
         config.apiUrl = $("#api-url").val();
+        config.inputParts = inputPartsChoice === null ? null : inputPartsChoice.slice();
         config.modelArguments = getKeysAndValues($("#model-arguments"));
         config.extraArguments = getKeysAndValues($("#extra-arguments"));
 
@@ -1172,6 +1173,7 @@ function updateLLMMetricConfig() {
         setPresetsSwitch(false);
         $("#extra-arguments").empty();
         $("#annotationOverlapAllowed").prop("checked", false);
+        setInputPartsChoice(null);
         updatePromptPlaceholder();
         if (mode == "llm_eval") {
             fillExtraFields({});
@@ -1219,6 +1221,7 @@ function fillLLMForm(cfg, partial) {
     if (has("system_msg")) $("#system-message").val(system_msg);
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
     if (has("api_url")) $("#api-url").val(api_url);
+    if (has("input_parts")) setInputPartsChoice(Array.isArray(cfg.input_parts) ? cfg.input_parts : null);
     if (has("model_args")) $("#model-arguments").empty();
     // a partial fill (config import) merges into the extra arguments instead of replacing them
     if (has("extra_args") && !partial) $("#extra-arguments").empty();
@@ -1294,6 +1297,7 @@ function fillLLMForm(cfg, partial) {
     } else {
         updatePromptWarning();
     }
+    updateInputPartsWarning();  // the prompt may have changed without its input event
     scheduleOpenRouterValidation();
     if (advancedSettingsUsed(cfg)) openAdvancedSettings();
 }
@@ -1464,8 +1468,124 @@ $(document).on("change", "#prompt-strat", function () {
     updateExtraFieldsPromptEditor();
 });
 
+// Input parts: the named parts of the selected datasets that the prompt gets as {data} (`input_parts`).
+// The choice is null (every part) or a list of names; it is kept while no dataset with parts is selected,
+// so that a loaded config keeps it when saved again.
+let inputPartsChoice = null;
+
+// The selected datasets (in the table of selected combinations), each once.
+function selectedDatasetIds() {
+    const ids = [];
+    $("#selectedDatasetsContent tr").each(function () {
+        const id = $(this).find("td:eq(0)").text();
+        if (id && !ids.includes(id)) ids.push(id);
+    });
+    return ids;
+}
+
+function datasetPartNames(datasetId) {
+    const dataset = (window.datasets || {})[datasetId];
+    return (dataset && Array.isArray(dataset.part_names)) ? dataset.part_names : [];
+}
+
+// The part names of the selected datasets, in the order they first appear.
+function selectedPartNames() {
+    const names = [];
+    selectedDatasetIds().forEach((id) => {
+        datasetPartNames(id).forEach((name) => {
+            if (!names.includes(name)) names.push(name);
+        });
+    });
+    return names;
+}
+
+function setInputPartsChoice(choice) {
+    inputPartsChoice = Array.isArray(choice) && choice.length > 0 ? choice.slice() : null;
+    renderInputParts();
+}
+
+// One checkbox per part of the selected datasets; the row is hidden when they have none.
+function renderInputParts() {
+    const container = $("#input-parts");
+    if (container.length === 0) return;
+    const names = selectedPartNames();
+    container.empty();
+    names.forEach((name, i) => {
+        const id = `input-part-${i}`;
+        const ticked = inputPartsChoice === null || inputPartsChoice.includes(name);
+        const box = $('<input class="form-check-input input-part" type="checkbox">').attr("id", id).val(name).prop("checked", ticked);
+        const label = $('<label class="form-check-label">').attr("for", id).text(name);
+        container.append($('<div class="form-check form-check-inline">').append(box, label));
+    });
+    $("#input-parts-row").toggle(names.length > 0);
+    updateInputPartsWarning();
+}
+
+// A box was (un)ticked: the ticked parts become the choice (null when all are), at least one stays ticked.
+function onInputPartChange() {
+    const boxes = $("#input-parts .input-part");
+    const ticked = boxes.filter(":checked").map(function () { return $(this).val(); }).get();
+    if (ticked.length === 0) {
+        $(this).prop("checked", true);
+        alert("At least one input part must stay ticked.");
+        return;
+    }
+    inputPartsChoice = ticked.length === boxes.length ? null : ticked;
+    updateInputPartsWarning();
+}
+
+// The names used as {parts[name]} in a prompt.
+function promptPartNames(prompt) {
+    const names = [];
+    for (const match of (prompt || "").matchAll(/\{parts\[([^\[\]{}]*)\]\}/g)) {
+        if (!names.includes(match[1])) names.push(match[1]);
+    }
+    return names;
+}
+
+// What the form can see to be wrong with the parts: a {parts[name]} that a selected dataset does not have,
+// chosen parts that no selected dataset has. Empty when fine or when no dataset is selected.
+function inputPartsProblems() {
+    const datasets = selectedDatasetIds();
+    if (datasets.length === 0) return [];
+    const problems = [];
+    promptPartNames($("#prompt-template").val()).forEach((name) => {
+        const missing = datasets.filter((id) => !datasetPartNames(id).includes(name));
+        if (missing.length > 0) {
+            problems.push(`{parts[${name}]}: no part "${name}" in ${missing.join(", ")}; its examples will fail.`);
+        }
+    });
+    const names = selectedPartNames();
+    if (inputPartsChoice !== null && names.length > 0 && !inputPartsChoice.some((name) => names.includes(name))) {
+        problems.push(`The chosen input parts (${inputPartsChoice.join(", ")}) are not parts of the selected datasets.`);
+    }
+    return problems;
+}
+
+function updateInputPartsWarning() {
+    const warning = $("#input-parts-warning");
+    if (warning.length === 0) return;
+    const problems = inputPartsProblems();
+    warning.empty();
+    problems.forEach((problem) => warning.append($("<div>").text(problem)));
+    warning.toggle(problems.length > 0);
+}
+
+function initInputParts() {
+    if ($("#input-parts").length === 0) return;
+    $(document).on("change", "#input-parts .input-part", onInputPartChange);
+    $("#prompt-template").on("input", updateInputPartsWarning);
+    const selected = document.getElementById("selectedDatasetsContent");
+    if (selected) {
+        // rows are replaced when the selection changes and removed by their delete buttons
+        new MutationObserver(renderInputParts).observe(selected, { childList: true, subtree: true });
+    }
+    renderInputParts();
+}
+
 $(document).ready(function () {
     initPromptHelp();
+    initInputParts();
     if ($("#model-names").length && $("#model-names .model-field").length === 0) {
         setModelNames([]);
     }

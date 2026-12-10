@@ -211,6 +211,7 @@
       },
       "extraFieldsPromptTemplate": "",
       "flags": [],
+      "inputParts": null,
       "modelArguments": {},
       "models": [
         "model-a"
@@ -368,6 +369,7 @@
       "flags": [
         "Is it fluent?"
       ],
+      "inputParts": null,
       "modelArguments": {
         "seed": "42",
         "temperature": "0"
@@ -463,6 +465,7 @@
       "flags": [
         "Is it fluent?"
       ],
+      "inputParts": null,
       "modelArguments": {},
       "models": [],
       "options": [
@@ -539,6 +542,7 @@
       "flags": [
         "Is it fluent?"
       ],
+      "inputParts": null,
       "modelArguments": {},
       "models": [
         "model-a"
@@ -617,6 +621,7 @@
       },
       "extraFieldsPromptTemplate": "",
       "flags": [],
+      "inputParts": null,
       "modelArguments": {},
       "models": [
         "model-a"
@@ -656,6 +661,7 @@
       "extraArguments": {
         "remove_suffix": "\""
       },
+      "inputParts": null,
       "modelArguments": {
         "num_ctx": "32768",
         "temperature": "1"

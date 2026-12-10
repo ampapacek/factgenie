@@ -236,6 +236,10 @@
 
                 <div class="form-group mt-1">
                   <textarea class="form-control" id="prompt-template" name="prompt-template" rows="8"></textarea>
+                  <small class="form-text text-muted d-block">Placeholders: <code>{data}</code> is the input of the
+                    example (for a dataset with named parts: the parts ticked below, as text, each under its name);
+                    <code>{parts[name]}</code> is the text of one part, ticked or not{% if mode == 'llm_eval' %};
+                    <code>{text}</code> is the evaluated output{% endif %}.</small>
                   {% if mode == 'llm_eval' %}
                   <small class="form-text text-muted">Press Tab in the empty field to accept the grey text.</small>
                   <div id="prompt-warning" class="alert alert-warning small mt-2 mb-0 py-1" style="display: none;">
@@ -245,6 +249,21 @@
                   {% endif %}
                 </div>
               </div>
+
+              <div class="row g-3 mb-3 align-items-center" id="input-parts-row" style="display: none;">
+                <div class="col-auto">
+                  <i class="fa fa-columns"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Input parts sent as <code>{data}</code></span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">The named parts of the selected datasets. At least one stays
+                      ticked; <code>{parts[name]}</code> gives any part, ticked or not.</small>
+                  </div>
+                </div>
+                <div class="form-group mt-1">
+                  <div id="input-parts"></div>
+                </div>
+              </div>
+              <div id="input-parts-warning" class="alert alert-warning small mb-3 py-1" style="display: none;"></div>
 
               {% if mode == 'llm_eval' %}
               <div class="row mt-4 mb-3 align-items-center" id="extra-fields-prompt-editor" style="display: none;">
