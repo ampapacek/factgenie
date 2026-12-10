@@ -173,3 +173,11 @@ def test_create_tells_the_final_id_when_it_differs_from_the_typed_one(client, ur
     data["campaignId"] = "plain-id"
     answer = client.post(url, json=data).get_json()
     assert not any("campaign ID" in w for w in answer["warnings"])
+
+
+def test_save_config_keeps_input_parts(client, monkeypatch):
+    saved = {}
+    monkeypatch.setattr(utils, "save_config", lambda filename, config, mode: saved.update(config=config))
+    data = {"filename": "tmp.yaml", "mode": "llm_eval", "config": {**FORM_E, "inputParts": ["question"]}}
+    assert client.post("/save_config", json=data).get_json()["success"] is True
+    assert saved["config"]["input_parts"] == ["question"]
