@@ -194,6 +194,7 @@
       "prompt_template": "Annotate {text}."
     },
     "config": {
+      "additionalContextSources": [],
       "annotationGranularity": "words",
       "annotationOverlapAllowed": true,
       "annotationSpanCategories": [
@@ -327,6 +328,7 @@
       ]
     },
     "config": {
+      "additionalContextSources": [],
       "annotationGranularity": "chars",
       "annotationOverlapAllowed": true,
       "annotationSpanCategories": [
@@ -431,6 +433,7 @@
   },
   "llm_eval human": {
     "config": {
+      "additionalContextSources": [],
       "annotationGranularity": "words",
       "annotationOverlapAllowed": true,
       "annotationSpanCategories": [
@@ -508,6 +511,7 @@
   },
   "llm_eval plain then human": {
     "config": {
+      "additionalContextSources": [],
       "annotationGranularity": "words",
       "annotationOverlapAllowed": true,
       "annotationSpanCategories": [
@@ -604,6 +608,7 @@
       "prompt_template": "Annotate {text}."
     },
     "config": {
+      "additionalContextSources": [],
       "annotationGranularity": "words",
       "annotationOverlapAllowed": false,
       "annotationSpanCategories": [

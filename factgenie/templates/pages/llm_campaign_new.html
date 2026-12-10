@@ -239,7 +239,8 @@
                   <small class="form-text text-muted d-block">Placeholders: <code>{data}</code> is the input of the
                     example (for a dataset with named parts: the parts ticked below, as text, each under its name);
                     <code>{parts[name]}</code> is the text of one part, ticked or not{% if mode == 'llm_eval' %};
-                    <code>{text}</code> is the evaluated output{% endif %}.</small>
+                    <code>{text}</code> is the evaluated output; <code>{context[name]}</code> is another output
+                    of the example, set under "Other outputs in the prompt"{% endif %}.</small>
                   {% if mode == 'llm_eval' %}
                   <small class="form-text text-muted">Press Tab in the empty field to accept the grey text.</small>
                   <div id="prompt-warning" class="alert alert-warning small mt-2 mb-0 py-1" style="display: none;">
@@ -264,6 +265,29 @@
                 </div>
               </div>
               <div id="input-parts-warning" class="alert alert-warning small mb-3 py-1" style="display: none;"></div>
+
+              {% if mode == 'llm_eval' %}
+              <div class="row g-3 mb-3 align-items-center" id="context-sources-row">
+                <div class="col-auto">
+                  <i class="fa fa-files-o"></i>
+                  <span style="margin-left: 5px; margin-right: 10px;">Other outputs in the prompt</span>
+                  <div class="mb-2">
+                    <small class="form-text text-muted">Each row puts the same example's output of another setup
+                      into the prompt as <code>{context[name]}</code>, e.g. a reference answer: name
+                      <code>reference</code>, output <code>reference-answers</code>, and
+                      <code>{context[reference]}</code> in the prompt. An example without that output fails.
+                      Do not also evaluate that output.</small>
+                  </div>
+                </div>
+                <div class="form-group mt-1">
+                  <div id="context-sources"></div>
+                  <button type="button" class="btn btn-sm btn-outline-secondary mt-1" id="add-context-source">
+                    <i class="fa fa-plus"></i> Add output
+                  </button>
+                </div>
+              </div>
+              <div id="context-sources-warning" class="alert alert-warning small mb-3 py-1" style="display: none;"></div>
+              {% endif %}
 
               {% if mode == 'llm_eval' %}
               <div class="row mt-4 mb-3 align-items-center" id="extra-fields-prompt-editor" style="display: none;">

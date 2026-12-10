@@ -947,3 +947,16 @@ def test_form_input_parts():
     with pytest.raises(ConfigError) as e:
         from_form({**GEN_FORM, "inputParts": []}, "llm_gen")
     assert e.value.problems == ["Input parts: needs at least one part (null: all parts)"]
+
+
+def test_form_context_sources():
+    form = {**FORM_E, "additionalContextSources": [{"field": "reference", "setupId": "ref", "description": ""}]}
+    assert from_form(form, "llm_eval")["additional_context_sources"] == [{"field": "reference", "setup_id": "ref"}]
+    form["additionalContextSources"][0]["description"] = "by historians"
+    assert from_form(form, "llm_eval")["additional_context_sources"][0]["description"] == "by historians"
+    # no rows removes the key, also the one of the loaded config
+    base = {"additional_context_sources": [{"field": "a", "setup_id": "s"}]}
+    out = from_form({**FORM_E, "additionalContextSources": []}, "llm_eval", base=base)
+    assert out.get("additional_context_sources", []) == []
+    with pytest.raises(ConfigError):
+        from_form({**FORM_E, "additionalContextSources": [{"field": "", "setupId": "s"}]}, "llm_eval")

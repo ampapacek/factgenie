@@ -756,6 +756,25 @@ def _form_int(value):
     return value
 
 
+def _form_context_sources(value):
+    """A list of `{field, setupId, description}` rows: stored as `{field, setup_id, description?}`, the empty
+    description left out; an empty list removes the key (also from the base config)."""
+    if not isinstance(value, list):
+        return value
+    if not value:
+        return _REMOVE
+    out = []
+    for row in value:
+        if not isinstance(row, dict):
+            out.append(row)
+            continue
+        item = {"field": row.get("field"), "setup_id": row.get("setupId", row.get("setup_id"))}
+        if row.get("description"):
+            item["description"] = row["description"]
+        out.append(item)
+    return out
+
+
 def _form_input_parts(value):
     """`null`: all parts, the key is removed (also from the base config); a list is stored as it is."""
     return _REMOVE if value is None else value
@@ -874,11 +893,12 @@ _ROWS = [
     Key("analyze_tabs", None, CE, _analyze_tabs, [], "YAML only; extra Analyze tabs"),
     Key(
         "additional_context_sources",
-        None,
+        "additionalContextSources",
         E,
         _list_of(_CONTEXT_SOURCE),
         [],
-        "YAML only; {field, setup_id, description}",
+        "{field, setup_id, description}: the same example's output of `setup_id` in the prompt as {context[field]}",
+        form_parse=_form_context_sources,
     ),
     Key("api_provider", "apiProvider", EG, _api_provider, REQUIRED),
     Key("type", None, EG, _non_empty_string, ABSENT, "deprecated", alias_of="api_provider"),
@@ -1017,6 +1037,7 @@ _FORM_TITLES = {
     "system_msg": "System message",
     "prompt_strat": "Prompting strategy",
     "input_parts": "Input parts",
+    "additional_context_sources": "Other outputs in the prompt",
 }
 # The name of one element of a list, by the key of the list.
 _FORM_ITEMS = {
@@ -1030,6 +1051,7 @@ _FORM_ITEMS = {
     "choice_groups": "choice",
     "models": "model",
     "input_parts": "part",
+    "additional_context_sources": "output",
 }
 _FORM_PATH = re.compile(
     r"\b(" + "|".join(sorted(map(re.escape, KEYS), key=len, reverse=True)) + r")((?:\[\d+\]|\.\w+)*)"

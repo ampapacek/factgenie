@@ -538,6 +538,7 @@ function gatherConfig() {
         config.annotationOverlapAllowed = $("#annotationOverlapAllowed").is(":checked");
         config.apiUrl = $("#api-url").val();
         config.inputParts = inputPartsChoice === null ? null : inputPartsChoice.slice();
+        if (window.mode == "llm_eval") config.additionalContextSources = getContextSources();
         config.modelArguments = getKeysAndValues($("#model-arguments"));
         config.extraArguments = getKeysAndValues($("#extra-arguments"));
 
@@ -1222,6 +1223,7 @@ function fillLLMForm(cfg, partial) {
     if (has("annotation_overlap_allowed")) $("#annotationOverlapAllowed").prop("checked", annotation_overlap_allowed);
     if (has("api_url")) $("#api-url").val(api_url);
     if (has("input_parts")) setInputPartsChoice(Array.isArray(cfg.input_parts) ? cfg.input_parts : null);
+    if (mode === "llm_eval" && has("additional_context_sources")) setContextSources(cfg.additional_context_sources || []);
     if (has("model_args")) $("#model-arguments").empty();
     // a partial fill (config import) merges into the extra arguments instead of replacing them
     if (has("extra_args") && !partial) $("#extra-arguments").empty();
@@ -1583,9 +1585,142 @@ function initInputParts() {
     renderInputParts();
 }
 
+// Other outputs in the prompt: the same example's output of another setup as {context[name]}
+// (`additional_context_sources`, rows {field, setup_id, description}).
+
+// The outputs (setups) of the selected datasets, each once, for the output selects.
+function selectedDatasetSetups() {
+    const datasets = selectedDatasetIds();
+    const setups = [];
+    (window.available_data || []).forEach((row) => {
+        if (datasets.includes(row.dataset) && !setups.includes(row.setup_id)) setups.push(row.setup_id);
+    });
+    return setups;
+}
+
+function contextSourceRow(source) {
+    const setups = selectedDatasetSetups();
+    const setupId = source.setup_id || "";
+    if (setupId && !setups.includes(setupId)) setups.push(setupId);
+    const select = $('<select class="form-select form-select-sm context-setup">');
+    select.append($("<option>").val("").text("(output)"));
+    setups.forEach((id) => select.append($("<option>").val(id).text(id)));
+    select.val(setupId);
+    const name = $('<input type="text" class="form-control form-control-sm context-field" placeholder="name">')
+        .val(source.field || "");
+    const description = $('<input type="text" class="form-control form-control-sm context-description" placeholder="description (optional)">')
+        .val(source.description || "");
+    const placeholder = $('<code class="context-placeholder small text-nowrap">');
+    const remove = $('<button type="button" class="btn btn-sm btn-outline-danger context-remove" title="Remove">')
+        .append('<i class="fa fa-trash"></i>');
+    const row = $('<div class="d-flex gap-2 align-items-center mb-1 context-source">').append(
+        $('<div style="width: 9rem;">').append(name),
+        $('<div style="width: 14rem;">').append(select),
+        $('<div class="flex-grow-1" style="min-width: 12rem;">').append(description),
+        placeholder,
+        remove,
+    );
+    return row;
+}
+
+function getContextSources() {
+    const sources = [];
+    $("#context-sources .context-source").each(function () {
+        const field = ($(this).find(".context-field").val() || "").trim();
+        const setupId = $(this).find(".context-setup").val() || "";
+        const description = ($(this).find(".context-description").val() || "").trim();
+        if (field || setupId) sources.push({ field: field, setupId: setupId, description: description });
+    });
+    return sources;
+}
+
+function setContextSources(sources) {
+    const container = $("#context-sources");
+    if (container.length === 0) return;
+    container.empty();
+    (Array.isArray(sources) ? sources : []).forEach((source) => container.append(contextSourceRow(source || {})));
+    updateContextSources();
+}
+
+// The rows' selects follow the selected datasets; their placeholders and the warning follow the rows.
+function refreshContextSetupOptions() {
+    const rows = getContextSources().map((s) => ({ field: s.field, setup_id: s.setupId, description: s.description }));
+    if (rows.length > 0) setContextSources(rows);
+}
+
+// The names used as {context[name]} in a prompt.
+function promptContextNames(prompt) {
+    const names = [];
+    for (const match of (prompt || "").matchAll(/\{context\[([^\[\]{}]*)\]\}/g)) {
+        if (!names.includes(match[1])) names.push(match[1]);
+    }
+    return names;
+}
+
+function contextSourcesProblems() {
+    const problems = [];
+    const sources = getContextSources();
+    const fields = sources.map((s) => s.field);
+    sources.forEach((s, i) => {
+        if (!s.field) problems.push(`Row ${i + 1}: give a name.`);
+        else if (!/^[A-Za-z0-9_-]+$/.test(s.field)) problems.push(`Row ${i + 1}: use only letters, digits, - and _ in the name.`);
+        if (!s.setupId) problems.push(`Row ${i + 1}: choose an output.`);
+        if (s.field && fields.indexOf(s.field) !== i) problems.push(`The name "${s.field}" is used twice.`);
+    });
+    const prompt = $("#prompt-template").val() || "";
+    promptContextNames(prompt).forEach((name) => {
+        if (!fields.includes(name)) problems.push(`{context[${name}]} is in the prompt, but no row has the name "${name}".`);
+    });
+    sources.forEach((s) => {
+        if (s.field && !promptContextNames(prompt).includes(s.field)) {
+            problems.push(`"${s.field}" is not used: add {context[${s.field}]} to the prompt.`);
+        }
+    });
+    const evaluated = (typeof gatherSelectedCombinations === "function" ? gatherSelectedCombinations() : [])
+        .map((c) => c.setup_id);
+    sources.forEach((s) => {
+        if (s.setupId && evaluated.includes(s.setupId)) {
+            problems.push(`The output "${s.setupId}" is also selected for evaluation; it would be compared with itself.`);
+        }
+    });
+    return problems;
+}
+
+function updateContextSources() {
+    $("#context-sources .context-source").each(function () {
+        const field = ($(this).find(".context-field").val() || "").trim();
+        $(this).find(".context-placeholder").text(field ? `{context[${field}]}` : "");
+    });
+    const warning = $("#context-sources-warning");
+    if (warning.length === 0) return;
+    const problems = contextSourcesProblems();
+    warning.empty();
+    problems.forEach((problem) => warning.append($("<div>").text(problem)));
+    warning.toggle(problems.length > 0);
+}
+
+function initContextSources() {
+    if ($("#context-sources").length === 0) return;
+    $("#add-context-source").on("click", function () {
+        $("#context-sources").append(contextSourceRow({}));
+        updateContextSources();
+    });
+    $(document).on("click", "#context-sources .context-remove", function () {
+        $(this).closest(".context-source").remove();
+        updateContextSources();
+    });
+    $(document).on("input change", "#context-sources input, #context-sources select", updateContextSources);
+    $("#prompt-template").on("input", updateContextSources);
+    const selected = document.getElementById("selectedDatasetsContent");
+    if (selected) {
+        new MutationObserver(refreshContextSetupOptions).observe(selected, { childList: true, subtree: true });
+    }
+}
+
 $(document).ready(function () {
     initPromptHelp();
     initInputParts();
+    initContextSources();
     if ($("#model-names").length && $("#model-names .model-field").length === 0) {
         setModelNames([]);
     }
